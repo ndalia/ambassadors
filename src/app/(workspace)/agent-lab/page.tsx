@@ -1,2 +1,38 @@
 import { PageTitle } from '@/components/PageTitle';
-export default function AgentLab(){return <><PageTitle eyebrow="AGENT-TO-AGENT CHANNEL" title="Ready when your next customer is an agent." description="A personal shopping agent requests recommendations and proposed actions through a governed business agent."/><div className="notice">The starter is not a protocol-compliant A2A server. Developer A adds an Agent Card, official SDK transport, and agent client; B connects this UI.</div><div className="two-up"><div className="panel"><div className="eyebrow">PERSONAL AGENT REQUEST</div><pre className="code-panel">{JSON.stringify({customerId:'maya',budgetCents:15000,preferredStyles:['minimal','wide-leg'],intent:'recommend_and_prepare_cart',customerApprovalRequired:true},null,2)}</pre></div><div className="panel"><div className="eyebrow">BUSINESS AGENT RESPONSE</div><h2>Structured offers, with permission boundaries.</h2><p>Personal agents may request recommendations. Purchase execution must require scoped authorization and customer approval.</p><div className="chip-row"><span className="chip">A2A protocol</span><span className="chip">Delegated scope</span><span className="chip">Receipts</span></div></div></div></>}
+
+export default function AgentLab() {
+  const exampleRequest = {
+    customerId: 'maya',
+    budgetCents: 15000,
+    preferredStyles: ['minimal', 'wide-leg'],
+    intent: 'recommend_and_prepare_cart',
+    customerApprovalRequired: true,
+  };
+
+  return (
+    <>
+      <PageTitle
+        eyebrow="PERSONAL AGENT CHANNEL"
+        title="A governed path for agent customers."
+        description="This page shows the intended request and permission boundary while the browser experience remains an internal simulation."
+      />
+      <div className="notice">No A2A or MCP request is sent from this page. The current local UI has no verified browser-to-server protocol bridge.</div>
+      <div className="two-up">
+        <section className="panel">
+          <div className="eyebrow">ILLUSTRATIVE REQUEST · NOT SENT</div>
+          <pre className="code-panel">{JSON.stringify(exampleRequest, null, 2)}</pre>
+        </section>
+        <section className="panel">
+          <div className="eyebrow">PERMISSION BOUNDARY</div>
+          <h2>Recommendations are separate from purchase approval.</h2>
+          <p>A personal agent may request options within customer-authorized preferences and budget. A simulated purchase still requires a customer-selected local persona and a fresh, product-scoped confirmation.</p>
+          <div className="protocol-status">
+            <span className="source-badge">A2A browser bridge · unavailable</span>
+            <span className="source-badge">MCP browser bridge · unavailable</span>
+          </div>
+          <p className="muted-small">The platform's protocol adapters, if enabled on the backend, must be verified separately through their official clients. This UI does not claim interoperability.</p>
+        </section>
+      </div>
+    </>
+  );
+}
