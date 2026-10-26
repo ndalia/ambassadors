@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "lint": "eslint .",
-    "seed": "echo \"Apply scripts/seed.sql to your demo Supabase database; see docs/09_LOCAL_SETUP.md\""
+    "seed": "node scripts/reset-demo.mjs --confirm-demo-reset"
   },
   "dependencies": {
     "@a2a-js/sdk": "^1.3.0",
