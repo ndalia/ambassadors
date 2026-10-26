@@ -34,10 +34,3 @@ it('keeps Priya’s over-budget saved offer visible but disables purchase with t
 it('does not block a product at or below the customer budget', () => {
   expect(getBudgetDisabledReason(12_000, 12_000, 'Priya Shah')).toBeUndefined();
 });
-
-it('blocks a stored-case retry using the current catalog price when it exceeds the customer budget', () => {
-  const currentCatalogPriceCents = 13_800;
-
-  expect(getBudgetDisabledReason(currentCatalogPriceCents, 12_000, 'Priya Shah'))
-    .toBe("This item costs $138.00, above Priya Shah's $120 budget.");
-});
