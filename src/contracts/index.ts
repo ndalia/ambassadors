@@ -1,0 +1,19 @@
+/** Integrator-owned, FROZEN shared DTOs. No unilateral changes. */
+export type ID = string;
+export type Result<T> = { ok: true; data: T } | { ok: false; error: { code: string; message: string; details?: unknown } };
+export type Customer = { id: ID; name: string; segment: 'high_value' | 'new' | 'loyal'; preferredStyles: string[]; preferredColors: string[]; size: string; budgetCents: number; lastPurchased?: string; consented: boolean };
+export type Product = { id: ID; name: string; category: string; color: string; tags: string[]; priceCents: number; isSale: boolean; imageHint: string };
+export type Recommendation = { productId: ID; score: number; reason: string };
+export type RecommendationSet = { campaignId: ID; customerId: ID; generatedAt: string; recommendations: Recommendation[] };
+export type Campaign = { id: ID; title: string; message: string; status: 'draft' | 'sent' };
+export type CampaignLaunchReceipt = { campaignId: ID; eventIds: ID[]; customersTargeted: number; simulated: true };
+export type AgentEvent = { id: ID; runId: ID; type: 'requested' | 'tool_called' | 'tool_failed' | 'human_case_created' | 'human_resolved' | 'playbook_proposed' | 'playbook_approved' | 'completed' | 'failed'; actor: 'customer' | 'personal_agent' | 'brand_agent' | 'operator' | 'manager'; timestamp: string; summary: string; metadata?: Record<string, unknown> };
+export type AgentRun = { id: ID; customerId: ID; state: 'requested' | 'running' | 'needs_human' | 'completed' | 'failed'; task: string; events: AgentEvent[]; receiptId?: ID };
+export type HumanCase = { id: ID; runId: ID; customerId: ID; failureCode: string; state: 'pending' | 'in_progress' | 'resolved'; productId: ID; summary: string; locationSuggestion?: string; operatorMinutes?: number; resolution?: string; evidence?: string };
+export type Playbook = { id: ID; code: string; status: 'proposed' | 'approved' | 'rejected'; description: string; constraints: { maxOrderValueCents: number; storeStockGte: number; customerConsentRequired: boolean }; approvedBy?: ID; sourceCaseId: ID; enabled: boolean };
+export type DemoPurchaseConsent = { authorizationToken: string; customerId: ID; productId: ID; maxPriceCents: number; expiresAt: string; simulated: true };
+export type ActionReceipt = { id: ID; runId: ID; kind: 'simulated_order' | 'simulated_store_fulfillment'; completedAt: string; simulated: true; totalCents: number; status: 'completed' | 'human_required'; productId: ID };
+export type OrderAttempt = { run: AgentRun; orderId?: ID; receipt?: ActionReceipt; humanCase?: HumanCase };
+export type DashboardMetrics = { totalRequests: number; completedOutcomes: number; orders: number; escalations: number; operatorMinutes: number; automatedPlaybookReuses: number; a2aRequests: number; topFailureCodes: { code: string; count: number }[]; dataMode: 'seeded' | 'live_demo' };
+export type PersonalAgentRequest = { customerId: ID; budgetCents: number; preferredStyles: string[]; intent: 'recommend_and_prepare_cart'; customerApprovalRequired: true };
+export type PersonalAgentResponse = { proposals: { productId: ID; priceCents: number; rationale: string }[]; requiresCustomerApproval: true; simulated: true };

@@ -1,0 +1,2 @@
+import type { Product } from '@/contracts';
+export function ProductCard({product,reason}:{product:Product,reason:string}) { return <div className="product-card"><div className="product-image"><span>{product.category}</span><div className="product-shape"/></div><div className="product-detail"><strong>{product.name}</strong><span>${(product.priceCents/100).toFixed(0)} · {product.color}</span><small>{reason}</small></div><div className="product-cta">Purchase approval will appear when backend is connected</div></div>; }

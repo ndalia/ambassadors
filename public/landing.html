@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#071725" />
+  <meta name="description" content="Ambassadors is the customer relationship and execution layer for the agentic era. Proactive engagement, agent-to-agent commerce, managed human resolution, and intelligence that improves with every interaction." />
+  <meta property="og:title" content="Ambassadors — The customer relationship layer for the agentic era" />
+  <meta property="og:description" content="One relationship layer for every human and AI customer. Personalized growth. End-to-end execution. Human-backed reliability." />
+  <title>Ambassadors — Customer relationships, rearchitected.</title>
+  <style>
+    :root {
+      --ink: #081926; --ink-2: #0e2633; --ink-3: #153442;
+      --text: #101d27; --muted: #62727b; --quiet: #93a5ad;
+      --paper: #f8faf8; --white: #fff; --line: #e0e9e9;
+      --mint: #b8f2d6; --green: #216e5a; --lime: #d9f99e; --sky: #c9e9ff;
+      --font: 'Inter', 'Segoe UI', Arial, sans-serif; --display: 'Inter', 'Segoe UI', Arial, sans-serif; --mono: 'IBM Plex Mono', 'SFMono-Regular', Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 88px; }
+    body { margin: 0; min-width: 320px; background: var(--paper); color: var(--text); font-family: var(--font); -webkit-font-smoothing: antialiased; }
+    body, button, input, textarea { font-family: var(--font); }
+    a { text-decoration: none; color: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible, a:focus-visible { outline: 3px solid #45bd92; outline-offset: 4px; }
+    .wrap { width: min(1180px, calc(100% - 64px)); margin: 0 auto; }
+    .mono { font-family: var(--mono); letter-spacing: -.015em; }
+    .eyebrow { color: #397560; text-transform: uppercase; letter-spacing: .11em; font-size: 11px; font-weight: 600; font-family: var(--mono); }
+    .muted { color: var(--muted); }
+    .light-muted { color: #9db3be; }
+    .sr { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+    .arrow { font-size: 17px; line-height: 1; margin-left: 9px; }
+    .icon { width: 19px; height: 19px; display: inline-block; flex: none; }
+
+    /* Navigation */
+    .nav { position: sticky; z-index: 30; top: 0; background: rgba(7,23,37,.96); backdrop-filter: blur(18px); border-bottom: 1px solid rgba(194,226,225,.13); }
+    .nav-wrap { height: 76px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+    .brand { display: inline-flex; align-items: center; gap: 11px; color: #fff; font-size: 19px; font-weight: 800; font-family: var(--display); letter-spacing: -.065em; }
+    .brand-mark { width: 30px; height: 30px; display: grid; place-items: center; position: relative; border: 1px solid #7adcb7; border-radius: 8px; transform: rotate(-9deg); background: rgba(184,242,214,.08); }
+    .brand-mark svg { transform: rotate(9deg); }
+    .nav-links { display: flex; align-items: center; gap: 34px; margin-left: auto; }
+    .nav-links a { color: #c4d1d8; font-size: 13px; font-weight: 600; transition: color .2s; }
+    .nav-links a:hover { color: #fff; }
+    .nav-cta { color: #102d2b; background: var(--mint); display: inline-flex; justify-content: center; align-items: center; border: 1px solid var(--mint); border-radius: 7px; padding: 11px 17px; font-size: 12px; font-weight: 800; white-space: nowrap; transition: transform .2s, background .2s; }
+    .nav-cta:hover { transform: translateY(-2px); background: #c9fce5; }
+    .menu-button { display: none; border: 1px solid #33505b; background: transparent; color: white; border-radius: 8px; height: 39px; width: 43px; justify-content: center; align-items: center; }
+
+    /* Hero */
+    .hero { background: var(--ink); color: #fff; position: relative; overflow: hidden; padding: 84px 0 96px; isolation: isolate; }
+    .hero::before { content: ''; position: absolute; z-index: -1; width: 900px; height: 750px; border-radius: 50%; top: -325px; right: -425px; pointer-events: none; background: radial-gradient(ellipse, rgba(45,140,119,.21), transparent 67%); }
+    .hero::after { content: ''; position: absolute; z-index: -1; inset: 0; opacity: .22; background-image: linear-gradient(rgba(178,216,217,.08) 1px, transparent 1px),linear-gradient(90deg,rgba(178,216,217,.08) 1px,transparent 1px); background-size: 58px 58px; mask-image: linear-gradient(90deg,transparent 15%,black 95%); pointer-events: none; }
+    .hero-layout { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.15fr); gap: 46px; align-items: center; }
+    .hero-text { position: relative; z-index: 1; padding-bottom: 16px; }
+    .pill { display: inline-flex; align-items: center; gap: 10px; color: #c7eade; font-size: 10px; letter-spacing: .1em; text-transform: uppercase; font-family: var(--mono); border: 1px solid #355b59; padding: 9px 11px; background: rgba(56,123,109,.16); border-radius: 99px; }
+    .pulse { width: 7px; height: 7px; display: inline-block; background: #a5f2c8; border-radius: 50%; box-shadow: 0 0 0 4px rgba(165,242,200,.12); }
+    h1,h2,h3,h4,p { margin-top: 0; }
+    h1,h2,h3 { font-family: var(--display); }
+    h1 { margin: 27px 0 22px; font-size: clamp(49px,5vw,74px); font-weight: 700; line-height: 1.105; letter-spacing: -.07em; }
+    h1 span { color: #b9f0d9; }
+    .hero-lede { color: #aec3cd; font-size: 16px; line-height: 1.82; max-width: 505px; margin-bottom: 29px; }
+    .hero-buttons { display: flex; gap: 11px; flex-wrap: wrap; }
+    .btn { border-radius: 8px; border: 1px solid transparent; min-height: 46px; padding: 12px 17px; display: inline-flex; justify-content: center; align-items: center; font-weight: 800; font-size: 12px; transition: transform .2s, background .2s, border-color .2s; }
+    .btn:hover { transform: translateY(-2px); }
+    .btn-primary { background: var(--mint); color: #143d31; }
+    .btn-primary:hover { background: #d2ffe8; }
+    .btn-outline { color: #e9f2f3; background: rgba(255,255,255,.035); border-color: #45616b; }
+    .btn-outline:hover { border-color: #91b3ba; }
+    .hero-proof { margin-top: 38px; display: flex; align-items: center; gap: 11px; flex-wrap: wrap; color: #8eaab4; font-family: var(--mono); font-size: 10px; }
+    .hero-proof b { font-size: 11px; color: #c6f2de; font-weight: 500; }
+    .proof-divider { width: 3px; height: 3px; background: #7c959f; border-radius: 50%; }
+
+    /* Product UI */
+    .product-shell { color: #132630; border: 1px solid rgba(156,207,209,.37); border-radius: 15px; box-shadow: 0 32px 88px rgba(0,0,0,.34),0 0 0 7px rgba(147,219,204,.045); overflow: hidden; background: #f7f9f9; min-width: 0; }
+    .window-bar { height: 35px; background: #eef3f2; border-bottom: 1px solid #e2e9e9; display: flex; align-items: center; justify-content: space-between; padding: 0 13px; }
+    .window-dots { display: flex; align-items: center; gap: 5px; }
+    .window-dots i { width: 7px; height: 7px; border: 1px solid #b8c9c8; border-radius: 50%; }
+    .window-url { color: #92a3a5; font-size: 9px; font-family: var(--mono); }
+    .demo-main { min-height: 465px; display: grid; grid-template-columns: 142px minmax(0,1fr); }
+    .demo-sidebar { background: #102937; color: #e8f4f3; padding: 18px 10px; border-right: 1px solid #d9e5e3; }
+    .demo-mini-logo { font-size: 11px; font-weight: 800; letter-spacing: -.025em; margin: 0 8px 23px; }
+    .demo-mini-logo span { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-right: 5px; background: #baf5d9; color: #123329; border-radius: 6px; }
+    .demo-sidebar-label { font-size: 8px; font-family: var(--mono); letter-spacing: .09em; color: #7da1a9; text-transform: uppercase; margin: 18px 9px 9px; }
+    .mini-nav { display: flex; gap: 7px; align-items: center; width: 100%; border-radius: 6px; border: 0; background: transparent; color: #a9bec5; padding: 11px 8px; font-size: 10px; text-align: left; }
+    .mini-nav svg { width: 13px; height: 13px; }
+    .mini-nav.active { background: rgba(190,246,222,.12); color: #c7ffe3; }
+    .mini-nav:hover { background: rgba(190,246,222,.08); }
+    .demo-body { padding: 22px; min-width: 0; }
+    .demo-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 14px; }
+    .demo-overline { font-family: var(--mono); color: #81969b; text-transform: uppercase; letter-spacing: .08em; font-size: 8px; margin-bottom: 5px; }
+    .demo-header h3 { font-size: 20px; letter-spacing: -.06em; margin: 0; }
+    .demo-badge { white-space: nowrap; font-family: var(--mono); font-size: 9px; padding: 5px 8px; border: 1px solid #d9e5e3; background: white; border-radius: 99px; color: #67827f; }
+    .demo-badge i { background: #55a67c; display: inline-block; width: 5px; height: 5px; border-radius: 50%; margin-right: 4px; }
+    .metrics { display: grid; grid-template-columns: repeat(3,1fr); gap: 8px; margin-bottom: 15px; }
+    .metric { padding: 11px 10px; border-radius: 8px; border: 1px solid #e0e8e7; background: #fff; }
+    .metric small { display: block; font-size: 8px; color: #70858a; margin-bottom: 9px; }
+    .metric strong { display: block; font-size: 19px; font-family: var(--display); letter-spacing: -.06em; color: #132c34; }
+    .metric em { font-size: 8px; color: #5c8b77; font-style: normal; }
+    .demo-tabs { display: flex; border-bottom: 1px solid #e0e8e7; gap: 17px; margin-bottom: 13px; }
+    .demo-tab { padding: 0 1px 10px; white-space: nowrap; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #899a9b; font-size: 10px; font-weight: 700; }
+    .demo-tab[aria-selected="true"] { color: #123f37; border-color: #46a884; }
+    .demo-panel { min-height: 178px; }
+    .person-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px; border: 1px solid #e3ebea; border-radius: 9px; background: #fff; }
+    .person { display: flex; align-items: center; gap: 10px; }
+    .avatar { width: 31px; height: 31px; background: #deeae6; color: #28594a; border-radius: 9px; display: grid; place-items: center; font-size: 10px; font-weight: 800; }
+    .person b { display: block; font-size: 10px; }
+    .person span { display: block; margin-top: 3px; color: #87999c; font-size: 8px; }
+    .tag { border: 1px solid #c5e5d5; background: #effaf4; color: #39715c; padding: 5px 7px; font-size: 8px; border-radius: 5px; white-space: nowrap; }
+    .personalized-box { background: #edf5f1; border: 1px solid #dbece3; border-radius: 8px; margin-top: 9px; padding: 11px; }
+    .personalized-box h4 { font-size: 11px; margin: 0 0 5px; }
+    .personalized-box p { font-size: 9px; color: #69837c; line-height: 1.5; margin: 0; }
+    .items { margin-top: 9px; display: grid; grid-template-columns: repeat(3,1fr); gap: 7px; }
+    .item { height: 41px; border: 1px solid #d5dfdf; background: white; border-radius: 6px; display: flex; align-items: center; gap: 7px; padding: 5px; min-width: 0; }
+    .item-visual { height: 27px; width: 23px; border-radius: 4px; flex: none; background: linear-gradient(130deg,#e9d4c8,#bb9f99); }
+    .item:nth-child(2) .item-visual { background: linear-gradient(130deg,#d0d9d3,#8c9c8e); }
+    .item:nth-child(3) .item-visual { background: linear-gradient(130deg,#c6d0db,#526a82); }
+    .item b { display: block; font-size: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .item span { display: block; color: #879a9a; font-size: 7px; margin-top: 3px; }
+    .demo-action-line { display: flex; align-items: center; justify-content: space-between; gap: 7px; margin-top: 10px; }
+    .demo-action-line span { color: #86989a; font-size: 9px; }
+    .demo-action { background: #184c3e; border: none; color: #fff; border-radius: 6px; padding: 9px 11px; font-size: 9px; font-weight: 700; }
+    .demo-action:hover { background: #26735c; }
+    .demo-feedback { display: none; color: #2e8060; font-family: var(--mono); font-size: 8px; margin-top: 7px; }
+    .demo-feedback.show { display: block; }
+    .trace-row { display: flex; align-items: flex-start; gap: 10px; padding: 9px 0; border-bottom: 1px solid #e6eded; }
+    .trace-step { width: 21px; height: 21px; flex: none; display: grid; place-items: center; border-radius: 6px; background: #e3eee9; color: #286b50; font-size: 9px; font-family: var(--mono); }
+    .trace-row strong { font-size: 10px; display: block; }
+    .trace-row small { color: #8da0a1; font-size: 8px; display: block; margin-top: 3px; line-height: 1.5; }
+    .case { border: 1px solid #e2e9e8; background: #fff; border-radius: 9px; padding: 11px; }
+    .case-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; margin-bottom: 9px; }
+    .case-head b { font-size: 11px; }
+    .case-head span { font-family: var(--mono); font-size: 8px; color: #8b683f; background: #fff4e6; border-radius: 99px; padding: 5px; }
+    .case p { font-size: 9px; color: #627c80; line-height: 1.6; }
+    .case-action { font-family: var(--mono); background: #eef7f0; border-radius: 5px; color: #32725d; padding: 8px; font-size: 8px; margin-bottom: 8px; }
+    .demo-bottom { border-top: 1px solid #e3eae8; background: #eff4f2; color: #68817e; font-size: 9px; display: flex; justify-content: space-between; gap: 10px; padding: 10px 15px; font-family: var(--mono); }
+    .demo-bottom span:first-child::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: #67b893; }
+    .under-hero { background: #0b2230; border-top: 1px solid #244150; border-bottom: 1px solid #244150; color: #adc4c9; }
+    .under-hero .wrap { display: flex; justify-content: space-between; align-items: center; gap: 22px; padding: 19px 0; }
+    .under-hero span { font-size: 10px; font-weight: 600; letter-spacing: .03em; }
+    .under-hero .line-label { color: #8cb3ae; font-family: var(--mono); font-size: 9px; text-transform: uppercase; letter-spacing: .1em; }
+    .under-hero .pipe { color: #49616e; }
+
+    /* Main Sections */
+    section.section { padding: 116px 0; }
+    .section-heading { max-width: 740px; margin-bottom: 48px; }
+    h2 { font-size: clamp(34px,4vw,54px); line-height: 1.18; letter-spacing: -.062em; font-weight: 700; margin: 14px 0 16px; }
+    .section-lede { color: #60747d; font-size: 15px; line-height: 1.85; max-width: 670px; margin-bottom: 0; }
+    .kicker-line { display: flex; align-items: center; gap: 10px; }
+    .kicker-line::before { content: ''; width: 16px; height: 1px; background: #418f6f; }
+
+    .feature-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .feature-card { border: 1px solid var(--line); background: white; border-radius: 13px; padding: 29px; min-height: 256px; position: relative; overflow: hidden; transition: transform .2s,border-color .2s; }
+    .feature-card:hover { transform: translateY(-4px); border-color: #a6c9bc; }
+    .feature-icon { width: 42px; height: 42px; background: #edf6f0; border: 1px solid #d5ebe0; display: grid; place-items: center; border-radius: 9px; margin-bottom: 29px; color: #277659; }
+    .feature-icon svg { height: 20px; width: 20px; }
+    .feature-card .number { position: absolute; right: 28px; top: 29px; font-family: var(--mono); font-size: 10px; color: #bbc7c7; }
+    .feature-card h3 { font-size: 17px; letter-spacing: -.04em; margin-bottom: 12px; }
+    .feature-card p { color: #687c84; font-size: 13px; line-height: 1.78; margin: 0; }
+
+    /* Agent shift */
+    .dark-section { background: #0b2230; color: white; position: relative; overflow: hidden; }
+    .dark-section::before { content: ''; position: absolute; top: -250px; right: -250px; width: 800px; height: 800px; background: radial-gradient(circle,rgba(65,169,139,.1), transparent 64%); pointer-events: none; }
+    .dark-section h2 { color: #f3f9f8; }
+    .dark-section .section-lede { color: #a4b9c1; }
+    .agent-architecture { display: grid; grid-template-columns: 1fr 60px 1.12fr 60px 1fr; gap: 9px; align-items: stretch; margin-top: 53px; }
+    .architecture-node { background: #112f3c; border: 1px solid #31505b; border-radius: 14px; padding: 25px 20px; min-height: 214px; position: relative; }
+    .architecture-node.featured { background: linear-gradient(170deg,#174337,#12332f); border-color: #579985; box-shadow: 0 0 0 5px rgba(127,219,183,.04); }
+    .node-top { display: flex; align-items: center; gap: 8px; font-size: 10px; font-family: var(--mono); color: #93bbb8; text-transform: uppercase; letter-spacing: .07em; margin-bottom: 25px; }
+    .architecture-node h3 { font-size: 21px; margin-bottom: 10px; letter-spacing: -.05em; }
+    .architecture-node p { color: #b3c7cc; font-size: 12px; line-height: 1.7; margin: 0; }
+    .node-foot { margin-top: 17px; display: flex; flex-wrap: wrap; gap: 6px; }
+    .node-foot span { font-size: 9px; font-family: var(--mono); border: 1px solid #416873; padding: 6px 7px; border-radius: 5px; color: #b8d0d0; }
+    .architecture-node.featured .node-foot span { border-color: #4a8672; color: #d1ffeb; }
+    .connector { display: grid; place-items: center; color: #96c6bb; font-size: 18px; font-family: var(--mono); }
+    .connector span { display: grid; place-items: center; width: 48px; height: 30px; border: 1px dashed #466974; border-radius: 9px; }
+    .architecture-caption { color: #92aeb6; font-size: 12px; line-height: 1.65; margin: 24px 0 0; text-align: center; }
+
+    /* How it works */
+    .journey { display: grid; grid-template-columns: minmax(0,1.06fr) minmax(0,.94fr); gap: 64px; align-items: center; }
+    .journey-list { display: grid; gap: 0; margin-top: 32px; }
+    .journey-item { display: grid; grid-template-columns: 42px 1fr; gap: 16px; position: relative; padding-bottom: 28px; }
+    .journey-item:not(:last-child)::after { content: ''; position: absolute; width: 1px; background: #c9dbd7; top: 40px; bottom: 0; left: 20px; }
+    .journey-number { height: 40px; width: 40px; display: grid; place-items: center; background: #e7f4ec; color: #317a5d; font-family: var(--mono); border-radius: 10px; font-size: 12px; border: 1px solid #cfe5d9; }
+    .journey-item h3 { margin: 3px 0 7px; font-size: 17px; letter-spacing: -.04em; }
+    .journey-item p { color: #667a81; margin-bottom: 0; font-size: 13px; line-height: 1.76; }
+    .execution-card { background: white; border: 1px solid #d9e5e3; border-radius: 16px; box-shadow: 0 24px 64px rgba(15,49,52,.055); padding: 25px; }
+    .execution-card-top { display: flex; justify-content: space-between; gap: 15px; align-items: flex-start; margin-bottom: 30px; }
+    .execution-card-top h3 { font-size: 16px; margin: 4px 0 0; letter-spacing: -.04em; }
+    .tiny-status { font-family: var(--mono); font-size: 9px; color: #1c7d56; background: #eaf8ed; border-radius: 4px; padding: 6px 9px; }
+    .execution-step { display: flex; gap: 12px; min-height: 77px; position: relative; }
+    .execution-step:not(:last-child)::before { content: ''; position: absolute; left: 11px; top: 27px; bottom: 0; border-left: 1px dashed #b2cec1; }
+    .step-dot { width: 23px; height: 23px; flex: none; background: #e8f8ef; border: 1px solid #b9e2d1; border-radius: 50%; display: grid; place-items: center; font-size: 10px; color: #26845c; z-index: 1; }
+    .step-dot.human { background: #fff5e9; color: #b27a3d; border-color: #f5ddba; }
+    .execution-step strong { display: block; font-size: 12px; padding-top: 2px; }
+    .execution-step small { display: block; font-size: 10px; margin-top: 6px; color: #778b91; line-height: 1.6; }
+    .learned-banner { background: #102d2b; color: #c9f1de; border-radius: 9px; padding: 14px; margin-top: 6px; display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: 10px; line-height: 1.6; }
+    .learned-banner span { color: #70dcac; }
+
+    /* observability */
+    .observe { background: #ecf3f0; }
+    .observe-layout { display: grid; grid-template-columns: .7fr 1.3fr; align-items: center; gap: 52px; }
+    .observe-visual { border: 1px solid #d9e2df; box-shadow: 0 25px 50px rgba(18,56,52,.055); background: white; border-radius: 14px; padding: 23px; }
+    .observe-head { display: flex; justify-content: space-between; gap: 10px; align-items: center; margin-bottom: 22px; }
+    .observe-head h3 { margin: 0; font-size: 16px; letter-spacing: -.04em; }
+    .observe-head span { font-family: var(--mono); color: #889a9e; font-size: 9px; }
+    .analytics-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 12px; }
+    .analytics-main { border: 1px solid #e4ece8; border-radius: 9px; padding: 17px; }
+    .analytics-small { display: grid; gap: 12px; }
+    .analytics-box { border: 1px solid #e4ece8; border-radius: 9px; padding: 15px; }
+    .analytics-label { color: #849599; font-size: 10px; }
+    .big-num { font-family: var(--display); font-size: 36px; letter-spacing: -.08em; font-weight: 700; margin: 8px 0 0; }
+    .analytic-tag { font-family: var(--mono); font-size: 9px; color: #277d54; margin-left: 6px; }
+    .chartbars { height: 117px; margin-top: 18px; display: flex; gap: 7px; align-items: flex-end; border-bottom: 1px solid #d7e7de; }
+    .chartbars span { flex: 1; border-radius: 4px 4px 0 0; background: linear-gradient(0deg,#43ad88,#b5ead1); min-height: 7px; }
+    .analytics-box .big-num { font-size: 25px; margin: 4px 0; }
+    .risk-line { display: flex; gap: 7px; margin-top: 12px; }
+    .risk-line span { height: 6px; flex: 1; background: #e4ebea; border-radius: 99px; }
+    .risk-line span:nth-child(-n+3) { background: #4eb38e; }
+    .event-list { margin-top: 12px; padding: 14px 15px; border-radius: 9px; background: #f3f8f5; }
+    .event-title { font-size: 9px; color: #788f8a; font-family: var(--mono); margin-bottom: 12px; }
+    .event-row { font-size: 10px; display: flex; justify-content: space-between; gap: 12px; margin-top: 10px; }
+    .event-row span:nth-child(2) { font-family: var(--mono); color: #528879; }
+    .observe-copy .note { border-left: 2px solid #3f9e75; padding: 4px 0 4px 18px; margin-top: 30px; font-size: 13px; color: #47645d; line-height: 1.7; }
+
+    /* CTA */
+    .cta-section { padding: 107px 0; background: var(--ink); color: #fff; position: relative; overflow: hidden; }
+    .cta-section::before { content:''; position:absolute; inset:0; opacity:.18; pointer-events:none; background:radial-gradient(ellipse at 82% 40%,rgba(96,229,170,.35),transparent 48%); }
+    .cta-layout { display: flex; justify-content: space-between; align-items: flex-end; gap: 32px; position: relative; }
+    .cta-section h2 { color: #fff; margin: 15px 0; max-width: 710px; font-size: clamp(36px,4.3vw,57px); }
+    .cta-section p { color: #aabfc7; font-size: 14px; line-height: 1.8; max-width: 650px; margin: 0; }
+    .cta-section .eyebrow { color: #a5eccb; }
+    .cta-bottom { margin-top: 44px; border-top: 1px solid #28414c; padding-top: 19px; display: flex; justify-content: space-between; gap: 20px; align-items: center; color: #93aab3; font-size: 10px; font-family: var(--mono); }
+    .cta-bottom a:hover { color: white; }
+    @media (max-width: 1100px) {
+      .hero-layout { grid-template-columns: .84fr 1.16fr; gap: 25px; }
+      h1 { font-size: clamp(42px,5vw,60px); }
+      .demo-main { grid-template-columns: 116px 1fr; }
+      .demo-body { padding: 15px; }
+      .hero { padding: 62px 0 80px; }
+      .item { gap: 4px; }
+      .item-visual { width: 17px; }
+    }
+    @media (max-width: 860px) {
+      .wrap { width: min(720px,calc(100% - 40px)); }
+      .nav-wrap { height: 66px; }
+      .nav-links { gap: 18px; }
+      .hero-layout { grid-template-columns: 1fr; gap: 40px; }
+      .hero-text { max-width: 650px; }
+      h1 { font-size: clamp(48px,8vw,67px); }
+      .hero-lede { max-width: 625px; }
+      .product-shell { max-width: 705px; }
+      .demo-main { grid-template-columns: 142px 1fr; }
+      .demo-body { padding: 22px; }
+      .feature-grid { grid-template-columns: repeat(2,1fr); }
+      .agent-architecture { grid-template-columns: 1fr; gap: 15px; }
+      .architecture-node { min-height: 0; }
+      .connector { height: 22px; transform: rotate(90deg); }
+      .journey { grid-template-columns: 1fr; gap: 12px; }
+      .observe-layout { grid-template-columns: 1fr; gap: 35px; }
+      .observe-visual { max-width: 630px; }
+      section.section { padding: 85px 0; }
+    }
+    @media (max-width: 620px) {
+      .wrap { width: calc(100% - 36px); }
+      .brand { font-size: 18px; }
+      .nav-wrap { height: 64px; }
+      .nav-cta { display:none; }
+      .menu-button { margin-left: auto; }
+      .menu-button { display: flex; }
+      .nav-links { display: none; position: absolute; top: 64px; left: 0; right: 0; margin: 0; padding: 18px; gap: 8px; flex-direction: column; align-items: stretch; background: #0a2230; border-bottom: 1px solid #294651; }
+      .nav-links.open { display: flex; }
+      .nav-links a { display: block; padding: 13px; }
+      .hero { padding: 50px 0 65px; }
+      .hero-text { padding: 0; }
+      h1 { font-size: clamp(42px,11vw,54px); line-height: 1.11; margin-top: 22px; }
+      .hero-lede { font-size: 14px; line-height: 1.78; }
+      .hero-proof { line-height: 1.8; margin-top: 25px; }
+      .product-shell { border-radius: 10px; }
+      .demo-main { grid-template-columns: 1fr; }
+      .demo-sidebar { display: none; }
+      .demo-body { padding: 16px 13px; }
+      .demo-header h3 { font-size: 18px; }
+      .demo-bottom { font-size: 7.5px; }
+      .demo-tabs { gap: 12px; }
+      .demo-tab { font-size: 9px; }
+      .metric { padding: 10px 8px; }
+      .metric strong { font-size: 16px; }
+      .metric small { line-height: 1.4; font-size: 7px; margin-bottom: 5px; }
+      .items { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px; }
+      .item { height: 40px; gap: 4px; padding: 4px; }
+      .item-visual { width: 12px; height: 28px; }
+      .item b { font-size: 7px; }
+      .item span { font-size: 6px; }
+      .under-hero .wrap { flex-wrap: wrap; justify-content: center; column-gap: 12px; row-gap: 8px; padding: 14px 0; }
+      .under-hero .line-label { width: 100%; text-align: center; }
+      .under-hero span { font-size: 9px; }
+      .under-hero .pipe { display: none; }
+      section.section { padding: 73px 0; }
+      h2 { font-size: 35px; }
+      .section-lede { font-size: 14px; }
+      .section-heading { margin-bottom: 30px; }
+      .feature-grid { grid-template-columns: 1fr; gap: 10px; }
+      .feature-card { min-height: 0; padding: 25px; }
+      .feature-icon { margin-bottom: 19px; }
+      .agent-architecture { margin-top: 35px; }
+      .architecture-node { padding: 22px; }
+      .analytics-grid { grid-template-columns: 1fr; }
+      .chartbars { height: 95px; }
+      .observe-visual { padding: 16px; }
+      .cta-section { padding: 70px 0 34px; }
+      .cta-layout { flex-direction: column; align-items: flex-start; }
+      .cta-bottom { align-items: flex-start; flex-direction: column; }
+    }
+    @media (prefers-reduced-motion: reduce) { *,*::before,*::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } }
+  </style>
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap nav-wrap">
+      <a class="brand" href="#top" aria-label="Ambassadors, home">
+        <span class="brand-mark"><svg aria-hidden="true" width="23" height="23" viewBox="0 0 23 23" fill="none"><path d="M4 17.5 10.2 5h2.4L19 17.5M6.6 13h9.8" stroke="#B8F2D6" stroke-width="1.7" stroke-linecap="round"/><circle cx="18.8" cy="4.3" r="1.5" fill="#B8F2D6"/></svg></span>
+        ambassadors
+      </a>
+      <nav class="nav-links" id="navLinks" aria-label="Main navigation">
+        <a href="#platform">Platform</a><a href="#agent-ready">Agent-ready</a><a href="#how-it-works">How it works</a><a href="#intelligence">Intelligence</a>
+      </nav>
+      <a class="nav-cta" href="#contact">Contact us <span class="arrow">↗</span></a>
+      <button class="menu-button" id="mobileMenu" aria-label="Open navigation" aria-controls="navLinks" aria-expanded="false"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </div>
+  </header>
+  <main>
+    <section class="hero" id="top">
+      <div class="wrap hero-layout">
+        <div class="hero-text">
+          <div class="pill"><span class="pulse"></span> The customer execution layer</div>
+          <h1>Customer relationships, <span>rearchitected.</span></h1>
+          <p class="hero-lede">Turn every customer interaction into a personalized, completed outcome. Proactive growth, agent-to-agent commerce, and human-backed execution—on one self-improving platform.</p>
+          <div class="hero-buttons">
+            <a href="#contact" class="btn btn-primary">Contact us <span class="arrow">↗</span></a>
+            <a href="#platform" class="btn btn-outline">Explore the platform <span class="arrow">↓</span></a>
+          </div>
+          <div class="hero-proof"><b>Built for what comes next</b><span class="proof-divider"></span><span>Human-first experiences</span><span class="proof-divider"></span><span>Agent-native execution</span></div>
+        </div>
+        <div class="product-shell" id="heroProduct" aria-label="Interactive sample product dashboard">
+          <div class="window-bar"><div class="window-dots"><i></i><i></i><i></i></div><span class="window-url">demo.ambassadors / workspace</span><span class="window-url">↗</span></div>
+          <div class="demo-main">
+            <aside class="demo-sidebar">
+              <div class="demo-mini-logo"><span>A</span> NORTHLINE</div>
+              <div class="demo-sidebar-label">Workspace</div>
+              <button class="mini-nav active" data-tab="customers"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="7" r="3"/><path d="M4 17c0-3 2.4-5 6-5s6 2 6 5"/></svg>Customers</button>
+              <button class="mini-nav" data-tab="agents"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="5" width="14" height="12" rx="2"/><path d="M10 2v3M7 10h.01M13 10h.01M7 14h6"/></svg>Agent activity</button>
+              <button class="mini-nav" data-tab="operators"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M7 8h6M7 12h4"/></svg>Human review</button>
+              <div class="demo-sidebar-label">Intelligence</div>
+              <div class="mini-nav"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m3 13 4-4 4 3 6-7M4 17h13"/></svg>Observability</div>
+            </aside>
+            <div class="demo-body">
+              <div class="demo-header"><div><div class="demo-overline">Northline / Overview</div><h3>Customer workspace</h3></div><span class="demo-badge"><i></i> Demo environment</span></div>
+              <div class="metrics"><div class="metric"><small>Personalized outreach</small><strong>1,248</strong><em>↑ Active journeys</em></div><div class="metric"><small>Tasks completed</small><strong>92.4%</strong><em>Across channels</em></div><div class="metric"><small>Needs review</small><strong>08</strong><em>Human-assisted</em></div></div>
+              <div class="demo-tabs" role="tablist" aria-label="Demo workflows">
+                <button class="demo-tab" role="tab" data-tab="customers" aria-selected="true">Personalized growth</button>
+                <button class="demo-tab" role="tab" data-tab="agents" aria-selected="false">A2A requests</button>
+                <button class="demo-tab" role="tab" data-tab="operators" aria-selected="false">Human resolution</button>
+              </div>
+              <div class="demo-panel" id="demoPanel" role="tabpanel" aria-live="polite"></div>
+              <div class="demo-feedback" id="demoFeedback" aria-live="polite"></div>
+            </div>
+          </div>
+          <div class="demo-bottom"><span>Orchestration active · 3 tools connected</span><span>All figures illustrative</span></div>
+        </div>
+      </div>
+    </section>
+    <div class="under-hero"><div class="wrap"><span class="line-label">One continuous relationship layer</span><span>A2UI for people</span><span class="pipe">/</span><span>A2A for their agents</span><span class="pipe">/</span><span>MCP for business actions</span><span class="pipe">/</span><span>Humans for the hard parts</span></div></div>
+
+    <section class="section" id="platform">
+      <div class="wrap">
+        <div class="section-heading"><div class="eyebrow kicker-line">The platform</div><h2>Not another chatbot.<br/>A system that moves relationships forward.</h2><p class="section-lede">A single layer for proactive engagement, customer context, and getting real work done. No disconnected campaigns, dead-end conversations, or forgotten follow-ups.</p></div>
+        <div class="feature-grid">
+          <article class="feature-card"><span class="number">01 / GROW</span><div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M3 17 9 11l4 4 8-9M15 6h6v6"/></svg></div><h3>Proactive, personal growth</h3><p>Understand each customer's tastes and intent, then deliver relevant offers, recommendations, rebooking, and loyalty moments before they have to ask.</p></article>
+          <article class="feature-card"><span class="number">02 / EXECUTE</span><div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M5 12h14m-7-7 7 7-7 7M4 5v14"/></svg></div><h3>From intent to done</h3><p>Connect to existing systems and act across purchasing, scheduling, returns, fulfillment, and multi-step workflows—with authorization and verification.</p></article>
+          <article class="feature-card"><span class="number">03 / RESOLVE</span><div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><circle cx="12" cy="8" r="4"/><path d="M4 22c0-4.5 3-7 8-7s8 2.5 8 7"/></svg></div><h3>Humans who finish the job</h3><p>When automation reaches its limits, your team or managed operators step in with full context. The work gets completed—not simply escalated.</p></article>
+          <article class="feature-card"><span class="number">04 / LEARN</span><div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8m7.2 7.2 2.8 2.8M18.4 5.6l-2.8 2.8m-7.2 7.2-2.8 2.8"/><circle cx="12" cy="12" r="4"/></svg></div><h3>Learn from every exception</h3><p>Capture outcomes, human decisions, and action traces as structured knowledge—then evaluate and deploy better workflows over time.</p></article>
+          <article class="feature-card"><span class="number">05 / UNDERSTAND</span><div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M3 3v18h18M7 15l4-4 4 2 5-7"/></svg></div><h3>See every failure point</h3><p>Understand conversion, retention, task completion, agent demand, human effort, and the bottlenecks standing between intent and outcome.</p></article>
+          <article class="feature-card"><span class="number">06 / SCALE</span><div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="m7.8 7.2 3.3 8.7M16.2 7.2l-3.3 8.7M8 6h8"/></svg></div><h3>Ready for agent-scale demand</h3><p>Serve more requests from people and autonomous agents through consistent, permission-aware workflows—without scaling headcount linearly.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section dark-section" id="agent-ready">
+      <div class="wrap">
+        <div class="section-heading"><div class="eyebrow" style="color:#9aeac6">The agent shift</div><h2>Your next customer<br/>might be an agent.</h2><p class="section-lede">The storefront is no longer the only front door. People will increasingly delegate discovery and decisions to personal AI agents. Ambassadors makes your brand ready for both interfaces—without duplicating the business underneath.</p></div>
+        <div class="agent-architecture">
+          <div class="architecture-node"><div class="node-top"><span class="pulse"></span> Human customers</div><h3>Experiences, not prompts.</h3><p>Personalized cards, embedded actions, voice, and messaging make the next step obvious and effortless.</p><div class="node-foot"><span>A2UI</span><span>One-click actions</span></div></div>
+          <div class="connector"><span>⇄</span></div>
+          <div class="architecture-node featured"><div class="node-top"><span class="pulse"></span> Ambassadors</div><h3>The relationship &amp; execution layer</h3><p>Persistent customer context, proactive orchestration, policy-aware execution, human resolution, and a continuously improving intelligence loop.</p><div class="node-foot"><span>Memory</span><span>Execution</span><span>Learning</span></div></div>
+          <div class="connector"><span>⇄</span></div>
+          <div class="architecture-node"><div class="node-top"><span class="pulse"></span> Personal AI agents</div><h3>Agent-native commerce.</h3><p>Structured offers, authenticated requests, delegated permissions, and auditable actions enable machine-to-machine journeys.</p><div class="node-foot"><span>A2A</span><span>Scoped authority</span></div></div>
+        </div>
+        <p class="architecture-caption">Behind the scenes, Ambassadors acts through authorized MCP tools, APIs, and your existing commerce, CRM, and operational systems.</p>
+      </div>
+    </section>
+
+    <section class="section" id="how-it-works">
+      <div class="wrap journey">
+        <div>
+          <div class="eyebrow kicker-line">The execution advantage</div><h2>Built to finish what automation starts.</h2>
+          <p class="section-lede">The value isn't another answer. It's a completed outcome—and a system that needs less help the next time.</p>
+          <div class="journey-list">
+            <div class="journey-item"><div class="journey-number">01</div><div><h3>Recognize the opportunity</h3><p>Identify a customer need, a relevant offer, or an outstanding task using authorized customer and business context.</p></div></div>
+            <div class="journey-item"><div class="journey-number">02</div><div><h3>Take action across systems</h3><p>Use governed tools to execute the workflow and verify the result. Keep the customer informed without unnecessary back-and-forth.</p></div></div>
+            <div class="journey-item"><div class="journey-number">03</div><div><h3>Bring in a human when necessary</h3><p>Company staff or managed operators intervene at the precise blocked step, with context and authority.</p></div></div>
+            <div class="journey-item"><div class="journey-number">04</div><div><h3>Turn the resolution into intelligence</h3><p>Capture decision traces and approval paths, create reusable playbooks, evaluate them, and improve future execution.</p></div></div>
+          </div>
+        </div>
+        <div class="execution-card">
+          <div class="execution-card-top"><div><div class="eyebrow">Example / Order exception</div><h3>From failed action to reusable workflow</h3></div><span class="tiny-status">Resolved</span></div>
+          <div class="execution-step"><span class="step-dot">✓</span><div><strong>Customer requests alternate fulfillment</strong><small>Preferred size is out of stock online. Agent checks connected inventory sources.</small></div></div>
+          <div class="execution-step"><span class="step-dot">✓</span><div><strong>Agent identifies missing approval path</strong><small>Store transfer is possible, but requires a manager exception.</small></div></div>
+          <div class="execution-step"><span class="step-dot human">H</span><div><strong>Human operator completes the exception</strong><small>Manager approves the transfer; operator finishes the order and records the steps.</small></div></div>
+          <div class="execution-step"><span class="step-dot">✓</span><div><strong>Resolution captured for review</strong><small>Structured policy, tool sequence, approval requirement, and verified outcome.</small></div></div>
+          <div class="learned-banner"><span>↻</span><div>Approved playbook → faster, more autonomous handling of the next similar request</div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section observe" id="intelligence">
+      <div class="wrap observe-layout">
+        <div class="observe-copy"><div class="eyebrow kicker-line">The compounding advantage</div><h2>Every interaction teaches the system.</h2><p class="section-lede">Capture what customers want, which actions work, where agents fail, and what humans do to make things right. Turn that evidence into better experiences, smarter operations, and increasingly autonomous workflows.</p><p class="note">Measure outcomes—not just conversation volume. Find friction. Improve conversion and loyalty. Reduce human effort per completed task.</p></div>
+        <div class="observe-visual" aria-label="Illustrative observability dashboard">
+          <div class="observe-head"><h3>Relationship intelligence</h3><span>Illustrative data / last 30 days</span></div>
+          <div class="analytics-grid">
+            <div class="analytics-main"><div class="analytics-label">Completed customer outcomes</div><div class="big-num">8,492 <span class="analytic-tag">↑ 18.6%</span></div><div class="chartbars" role="img" aria-label="Illustrative weekly outcomes trend rising over time"><span style="height:37%"></span><span style="height:52%"></span><span style="height:44%"></span><span style="height:66%"></span><span style="height:61%"></span><span style="height:74%"></span><span style="height:68%"></span><span style="height:89%"></span><span style="height:83%"></span><span style="height:100%"></span></div></div>
+            <div class="analytics-small"><div class="analytics-box"><div class="analytics-label">Autonomous completion</div><div class="big-num">84.1%</div><div class="risk-line"><span></span><span></span><span></span><span></span><span></span></div></div><div class="analytics-box"><div class="analytics-label">Human minutes / outcome</div><div class="big-num">1.8 <span class="analytic-tag">↓ 24%</span></div><div class="analytics-label">Fewer manual steps over time</div></div></div>
+          </div>
+          <div class="event-list"><div class="event-title">TOP OPPORTUNITIES IDENTIFIED</div><div class="event-row"><span>Checkout exception · Manager approval</span><span>42 cases</span></div><div class="event-row"><span>Personalized re-engagement · High intent</span><span>118 signals</span></div><div class="event-row"><span>Agent request · Product information gap</span><span>27 events</span></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="cta-section" id="contact">
+      <div class="wrap"><div class="cta-layout"><div><div class="eyebrow">Building the next customer interface</div><h2>Be ready for every kind of customer.</h2><p>We're working with ambitious consumer-facing businesses to build personalized, proactive customer relationships that scale across humans and agents.</p></div><a class="btn btn-primary" href="mailto:hello@tryambassadors.com?subject=Learn%20more%20about%20Ambassadors">Contact us <span class="arrow">↗</span></a></div><div class="cta-bottom"><a class="brand" href="#top" style="font-size:15px"><span class="brand-mark" style="width:25px;height:25px"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 23 23" fill="none"><path d="M4 17.5 10.2 5h2.4L19 17.5M6.6 13h9.8" stroke="#B8F2D6" stroke-width="1.7" stroke-linecap="round"/><circle cx="18.8" cy="4.3" r="1.5" fill="#B8F2D6"/></svg></span>ambassadors</a><span>Personal for people. Built for agents.</span><span>© 2026 Ambassadors</span></div></div>
+    </section>
+  </main>
+  <script>
+    const panel = document.querySelector('#demoPanel');
+    const feedback = document.querySelector('#demoFeedback');
+    const tabs = Array.from(document.querySelectorAll('.demo-tab'));
+    const sideTabs = Array.from(document.querySelectorAll('button.mini-nav[data-tab]'));
+    const views = {
+      customers: `<div class="person-row"><div class="person"><div class="avatar">MR</div><div><b>Maya R.</b><span>Repeat customer · Interested in autumn essentials</span></div></div><span class="tag">High affinity</span></div><div class="personalized-box"><h4>Personalized fall edit, ready to send</h4><p>Curated from preferences, purchase history, and current product availability.</p><div class="items"><div class="item"><span class="item-visual"></span><div style="min-width:0"><b>Ribbed knit</b><span>Style match</span></div></div><div class="item"><span class="item-visual"></span><div style="min-width:0"><b>Everyday layer</b><span>Back in stock</span></div></div><div class="item"><span class="item-visual"></span><div style="min-width:0"><b>Relaxed denim</b><span>Preferred fit</span></div></div></div></div><div class="demo-action-line"><span>Suggested next best action</span><button class="demo-action" data-action="customers">Send personalized edit ↗</button></div>`,
+      agents: `<div class="person-row"><div class="person"><div class="avatar" style="background:#dfeafa;color:#3b5e87">AI</div><div><b>Incoming personal agent</b><span>Authorized shopper · Customer Maya R.</span></div></div><span class="tag">Scoped request</span></div><div class="trace-row"><span class="trace-step">01</span><div><strong>A2A request received</strong><small>Find 3 items under $150 matching saved fit and style preferences.</small></div></div><div class="trace-row"><span class="trace-step">02</span><div><strong>Evaluate offers + available inventory</strong><small>Business tools provide product data, customer-specific eligibility, and stock.</small></div></div><div class="trace-row"><span class="trace-step">03</span><div><strong>Return structured recommendations</strong><small>Personal agent can present options and seek customer purchase authorization.</small></div></div><div class="demo-action-line"><span>Permission-aware · Auditable</span><button class="demo-action" data-action="agents">Simulate A2A request ↗</button></div>`,
+      operators: `<div class="case"><div class="case-head"><b>Case #1042 · Order exception</b><span>Needs operator</span></div><p>Customer requested local pickup for an item unavailable online. Agent found store inventory but needs manager-approved transfer.</p><div class="case-action">AI context: Inventory checked · Manager approval required · Store available</div><div class="person-row" style="padding:0;border:0"><div class="person"><div class="avatar">OP</div><div><b>Human operator</b><span>Confirm transfer approval + complete order</span></div></div><span class="tag">Assisted</span></div></div><div class="demo-action-line"><span>Captured as a reusable workflow</span><button class="demo-action" data-action="operators">Resolve &amp; capture ↗</button></div>`
+    };
+    function selectDemo(tab) {
+      if (!views[tab]) return;
+      panel.innerHTML = views[tab];
+      feedback.classList.remove('show');
+      feedback.textContent = '';
+      tabs.forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+      sideTabs.forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+      const copy = { customers: '✓ Personalized offer prepared and added to the outreach log (demo).', agents: '✓ Structured response delivered to simulated personal agent (demo).', operators: '✓ Case resolved; new playbook captured for human review (demo).' };
+      const action = panel.querySelector('[data-action]');
+      if (action) action.addEventListener('click', () => { feedback.textContent = copy[tab]; feedback.classList.add('show'); action.textContent = 'Completed ✓'; action.disabled = true; action.style.opacity = '.75'; });
+    }
+    [...tabs,...sideTabs].forEach(btn => btn.addEventListener('click', () => selectDemo(btn.dataset.tab)));
+    selectDemo('customers');
+    const menuBtn = document.querySelector('#mobileMenu');
+    const menu = document.querySelector('#navLinks');
+    menuBtn.addEventListener('click', () => {
+      const opened = menu.classList.toggle('open');
+      menuBtn.setAttribute('aria-expanded', String(opened));
+      menuBtn.setAttribute('aria-label', opened ? 'Close navigation' : 'Open navigation');
+    });
+    menu.querySelectorAll('a').forEach(link => link.addEventListener('click', () => { menu.classList.remove('open'); menuBtn.setAttribute('aria-expanded', 'false'); menuBtn.setAttribute('aria-label','Open navigation'); }));
+  </script>
+</body>
+</html>
