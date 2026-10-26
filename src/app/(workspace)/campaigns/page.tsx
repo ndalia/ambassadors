@@ -45,14 +45,12 @@ export default function Campaigns() {
       setProducts([]);
       setPreviews({});
       setLaunchReceipt(null);
-      setCampaignAlreadySent(false);
       setLoading(false);
       return;
     }
     let active = true;
     setLoading(true);
     setError(null);
-    setCampaignAlreadySent(false);
     Promise.all([getCustomers(), getCatalog()])
       .then(async ([customerResult, catalogResult]) => {
         if (!active) return;
