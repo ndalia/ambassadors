@@ -1,3 +1,6 @@
-import { sampleCases } from '@/fixtures/demo-data';
-import { NextResponse } from 'next/server';
-export async function GET() { return NextResponse.json({ok:true,data:sampleCases}); }
+import { getCases } from '../../../../server/repositories/reads';
+import { handle } from '../../../../server/http';
+
+export async function GET(request: Request) {
+  return handle(request, () => getCases(), { role: 'staff' });
+}

@@ -1,0 +1,190 @@
+import { execFileSync, spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+const database = process.env.AMBASSADORS_TEST_DATABASE_URL;
+const psql = process.env.AMBASSADORS_PSQL || 'psql';
+const literal = (value: unknown) => `'${String(value).replaceAll("'", "''")}'`;
+const json = (value: unknown) => `${literal(JSON.stringify(value))}::jsonb`;
+function sql<T = unknown>(statement: string): T {
+  try {
+    const result = execFileSync(psql, ['-X', '-qAt', '-d', database!, '-v', 'ON_ERROR_STOP=1'], { input: statement, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+    return (result === 't' ? true : result === 'f' ? false : result ? JSON.parse(result) : undefined) as T;
+  } catch (error) {
+    const stderr = (error as { stderr?: string }).stderr || '';
+    throw new Error(stderr.match(/ERROR:\s+([^\n]+)/)?.[1] || 'Database test query failed');
+  }
+}
+function call<T = any>(name: string, actor: string, payload: object, extra = ''): T {
+  return sql<T>(`select public.${name}('northline',${literal(actor)},${json(payload)}${extra});`);
+}
+const consent = (productId = 'denim-wide-01', key = 'consent-test-001', customerId = 'maya') => call('ambassadors_consent', customerId, { customerId, productId, maxPriceCents: 15000, idempotencyKey: key });
+const order = (token: string, key = 'purchase-test-001', productId = 'denim-wide-01', qty = 1) => call('ambassadors_order', 'maya', { customerId: 'maya', productId, qty, authorizationToken: token, idempotencyKey: key });
+function pendingCase() {
+  const approval = consent();
+  return order(approval.authorizationToken);
+}
+function resolve(attempt: any, key = 'resolve-test-001') {
+  const input = { operatorId: 'operator_demo', resolution: 'Complete under existing Northline store fulfillment policy.', storeId: 'SF-STORE', evidence: 'SF-STORE stock verified; standing policy permits orders under $100.', idempotencyKey: key };
+  return sql<any>(`select public.ambassadors_resolve('northline','operator_demo',${literal(attempt.humanCase.id)}::uuid,${json(input)});`);
+}
+function approve(playbookId: string, actor = 'manager_demo') {
+  return sql<any>(`select public.ambassadors_approve('northline',${literal(actor)},${literal(playbookId)}::uuid,${json({ approverId: actor, decision: 'approve', notes: 'Reviewed narrow scope and negative policy evaluations.', idempotencyKey: 'approve-test-001' })});`);
+}
+function count(table: string) { return sql<number>(`select count(*) from ${table} where org_id='northline';`); }
+
+describe.skipIf(!database)('real Postgres persisted workflow', () => {
+  beforeEach(() => {
+    if (sql<string>('select to_json(current_database());') !== 'ambassadors_backend_test') throw new Error('Refusing to reset a database other than ambassadors_backend_test');
+    sql(readFileSync(new URL('../../scripts/seed.sql', import.meta.url), 'utf8'));
+  });
+
+  it('persists Maya escalation, operator receipt, independent approval, and automatic reuse', () => {
+    const attempt = pendingCase();
+    expect(attempt.run.state).toBe('needs_human');
+    expect(attempt.humanCase.failureCode).toBe('STORE_FULFILLMENT_RULE_MISSING');
+    expect(attempt.receipt).toBeUndefined();
+    expect(resolve(attempt).state).toBe('resolved');
+    const playbookId = sql<string>("select to_json(id) from playbooks where org_id='northline';");
+    expect(approve(playbookId)).toMatchObject({ enabled: true, status: 'approved', approvedBy: 'manager_demo' });
+    const approval = consent('denim-wide-01', 'consent-repeat-001');
+    const repeated = call('ambassadors_order', 'maya', { customerId: 'maya', productId: 'denim-wide-01', qty: 1, authorizationToken: approval.authorizationToken, idempotencyKey: 'purchase-repeat-001' }, ',true');
+    expect(repeated.run.state).toBe('completed');
+    expect(repeated.receipt).toMatchObject({ kind: 'simulated_store_fulfillment', simulated: true, totalCents: 8900, status: 'completed' });
+    expect(count('orders')).toBe(2);
+    expect(count('action_receipts')).toBe(2);
+    expect(count('human_cases')).toBe(1);
+    expect(count('human_interventions')).toBe(1);
+    expect(sql<number>("select qty from inventory where org_id='northline' and product_id='denim-wide-01' and location_id='SF-STORE';")).toBe(1);
+    expect(sql<number>("select count(*) from agent_events where org_id='northline' and event_type='playbook_reused';")).toBe(1);
+    expect(sql<number>("select count(*) from agent_runs r left join action_receipts a on a.run_id=r.id and a.org_id=r.org_id where r.org_id='northline' and r.state='completed' and a.id is null;")).toBe(0);
+    expect(sql<number>("select count(*) from agent_events where org_id='northline' and (redacted_data::text like '%authorizationToken%' or redacted_data::text like '%token_hash%');")).toBe(0);
+    expect(sql<boolean>("select (structured_steps->'confirmedOutcome'->'receipt'->>'id')::uuid = (select receipt_id from agent_runs where id=hc.run_id) from human_interventions hi join human_cases hc on hc.id=hi.case_id where hi.org_id='northline';")).toBe(true);
+  });
+
+  it('uses server prices and replays exactly one completed order', () => {
+    const approval = consent('tee-black-01');
+    const first = order(approval.authorizationToken, 'purchase-test-001', 'tee-black-01');
+    const second = order(approval.authorizationToken, 'purchase-test-001', 'tee-black-01');
+    expect(second).toEqual(first);
+    expect(first.receipt.totalCents).toBe(3200);
+    expect(count('orders')).toBe(1);
+    expect(sql<number>("select qty from inventory where org_id='northline' and product_id='tee-black-01' and location_id='ONLINE';")).toBe(11);
+    expect(() => order(approval.authorizationToken, 'purchase-test-001', 'tee-black-01', 2)).toThrow('CONFLICT');
+    expect(() => order(approval.authorizationToken, 'purchase-test-002', 'tee-black-01')).toThrow('CONSENT_REQUIRED');
+  });
+
+  it('rejects forged customer identity, wrong organization, and expired consent', () => {
+    expect(() => call('ambassadors_consent', 'jordan', { customerId: 'maya', productId: 'denim-wide-01', maxPriceCents: 8900, idempotencyKey: 'forged-consent-001' })).toThrow('UNAUTHORIZED');
+    const approval = consent();
+    expect(() => sql(`select ambassadors_order('other-org','maya',${json({ customerId: 'maya', productId: 'denim-wide-01', qty: 1, authorizationToken: approval.authorizationToken, idempotencyKey: 'wrong-org-order' })},false);`)).toThrow();
+    sql("update demo_consents set expires_at=now()-interval '1 second' where org_id='northline';");
+    expect(() => order(approval.authorizationToken)).toThrow('CONSENT_REQUIRED');
+    expect(count('orders')).toBe(0);
+  });
+
+  it('rejects operator approval and unapproved retries', () => {
+    const attempt = pendingCase();
+    resolve(attempt);
+    const id = sql<string>("select to_json(id) from playbooks where org_id='northline';");
+    expect(() => approve(id, 'operator_demo')).toThrow('UNAUTHORIZED');
+    const approval = consent('denim-wide-01', 'retry-before-approval');
+    const result = call('ambassadors_order', 'maya', { customerId: 'maya', productId: 'denim-wide-01', qty: 1, authorizationToken: approval.authorizationToken, idempotencyKey: 'purchase-before-approval' }, ',true');
+    expect(result.run.state).toBe('needs_human');
+    expect(result.receipt).toBeUndefined();
+    expect(count('action_receipts')).toBe(1);
+  });
+
+  it('keeps absent stock and expired consent unresolved', () => {
+    const attempt = pendingCase();
+    sql("update inventory set qty=0 where org_id='northline' and product_id='denim-wide-01';");
+    expect(() => resolve(attempt)).toThrow('INSUFFICIENT_STOCK');
+    expect(count('action_receipts')).toBe(0);
+    sql("update inventory set qty=3 where org_id='northline' and product_id='denim-wide-01' and location_id='SF-STORE';");
+    sql("update demo_consents set expires_at=now()-interval '1 second' where org_id='northline';");
+    expect(() => resolve(attempt)).toThrow('CONSENT_REQUIRED');
+    expect(count('human_interventions')).toBe(0);
+  });
+
+  it('prevents duplicate resolution under a new idempotency key', () => {
+    const attempt = pendingCase();
+    const resolved = resolve(attempt);
+    expect(resolve(attempt)).toEqual(resolved);
+    expect(() => resolve(attempt, 'resolve-test-002')).toThrow('CONFLICT');
+    expect(count('action_receipts')).toBe(1);
+    expect(count('human_interventions')).toBe(1);
+  });
+
+  it('resolves a second distinct human case without colliding with an earlier proposal', () => {
+    resolve(pendingCase());
+    const approval = consent('denim-wide-01', 'second-case-consent');
+    const attempt = order(approval.authorizationToken, 'second-case-purchase');
+    expect(resolve(attempt, 'second-case-resolve').state).toBe('resolved');
+    expect(count('human_interventions')).toBe(2);
+    expect(count('action_receipts')).toBe(2);
+    expect(sql<number>("select count(distinct revision) from playbooks where org_id='northline';")).toBe(2);
+  });
+
+  it('rejects unauthenticated database roles and prevents event edits', () => {
+    expect(() => sql("set role anon; select ambassadors_consent('northline','maya','{}');")).toThrow('permission denied');
+    pendingCase();
+    expect(() => sql("update agent_events set summary='rewritten' where org_id='northline';")).toThrow();
+  });
+
+  it('denies consent and completion after customer consent is revoked', () => {
+    const attempt = pendingCase();
+    sql("update customers set consented=false where org_id='northline' and id='maya';");
+    expect(() => consent('tee-black-01', 'revoked-consent-001')).toThrow('UNAUTHORIZED');
+    expect(() => resolve(attempt)).toThrow('CONSENT_REQUIRED');
+    expect(count('action_receipts')).toBe(0);
+  });
+
+  it('refuses broad or wrong-organization playbook proposals', () => {
+    resolve(pendingCase());
+    const id = sql<string>("select to_json(id) from playbooks where org_id='northline';");
+    sql("update playbooks set conditions=jsonb_set(conditions,'{max_order_value_cents}','20000') where org_id='northline';");
+    expect(() => approve(id)).toThrow('APPROVAL_REQUIRED');
+    sql("update playbooks set conditions=jsonb_set(jsonb_set(conditions,'{max_order_value_cents}','10000'),'{org_id}','\"other-org\"') where org_id='northline';");
+    expect(() => approve(id)).toThrow('APPROVAL_REQUIRED');
+    expect(sql<boolean>("select enabled from playbooks where org_id='northline';")).toBe(false);
+  });
+
+  it('does not reuse a rule whose price or organization scope no longer matches', () => {
+    resolve(pendingCase());
+    const id = sql<string>("select to_json(id) from playbooks where org_id='northline';");
+    approve(id);
+    sql("update playbooks set conditions=jsonb_set(conditions,'{org_id}','\"other-org\"') where org_id='northline';");
+    const approval = consent('denim-wide-01', 'wrong-rule-consent');
+    const attempt = order(approval.authorizationToken, 'wrong-rule-purchase');
+    expect(attempt.run.state).toBe('needs_human');
+    expect(attempt.receipt).toBeUndefined();
+    expect(count('action_receipts')).toBe(1);
+  });
+
+  it('links campaign offers to persisted recommendations and replays a launch', () => {
+    expect(() => call('ambassadors_launch', 'operator_demo', { campaignId: 'fall-edit', idempotencyKey: 'campaign-test-001' })).toThrow('CONFLICT');
+    sql("insert into recommendation_sets(org_id,campaign_id,customer_id,ranked_products) select 'northline','fall-edit',id,'[{\"productId\":\"tee-black-01\",\"score\":50}]'::jsonb from customers where org_id='northline';");
+    const payload = { campaignId: 'fall-edit', idempotencyKey: 'campaign-test-001' };
+    const receipt = call('ambassadors_launch', 'operator_demo', payload);
+    expect(receipt.customersTargeted).toBe(3);
+    expect(receipt.eventIds).toHaveLength(4);
+    expect(call('ambassadors_launch', 'operator_demo', payload)).toEqual(receipt);
+    expect(sql<number>("select count(*) from agent_events where org_id='northline' and event_type='offer_personalized' and redacted_data ? 'recommendationSetId';")).toBe(3);
+  });
+
+  it('serializes racing attempts and never oversells the final unit', async () => {
+    sql("update inventory set qty=1 where org_id='northline' and product_id='tee-black-01' and location_id='ONLINE'; update inventory set qty=0 where org_id='northline' and product_id='tee-black-01' and location_id='SF-STORE';");
+    const tokens = [consent('tee-black-01', 'race-consent-001'), consent('tee-black-01', 'race-consent-002')];
+    const results = await Promise.all(tokens.map((approval, index) => new Promise<{ code: number | null; output: string }>(resolve => {
+      const child = spawn(psql, ['-X', '-qAt', '-d', database!, '-v', 'ON_ERROR_STOP=1']);
+      let output = '';
+      child.stdout.on('data', chunk => { output += chunk; });
+      child.stderr.resume();
+      child.on('close', code => resolve({ code, output }));
+      child.stdin.end(`select ambassadors_order('northline','maya',${json({ customerId: 'maya', productId: 'tee-black-01', qty: 1, authorizationToken: approval.authorizationToken, idempotencyKey: `race-purchase-00${index}` })},false);`);
+    })));
+    expect(results.filter(result => result.code === 0 && JSON.parse(result.output).receipt?.status === 'completed')).toHaveLength(1);
+    expect(sql<number>("select qty from inventory where org_id='northline' and product_id='tee-black-01' and location_id='ONLINE';")).toBe(0);
+    expect(sql<number>("select count(*) from orders where org_id='northline' and status='simulated_completed';")).toBe(1);
+  });
+});

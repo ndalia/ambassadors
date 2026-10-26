@@ -1,3 +1,6 @@
-import { customers } from '@/fixtures/demo-data';
-import { NextResponse } from 'next/server';
-export async function GET() { return NextResponse.json({ok:true,data:customers}); }
+import { getCustomers } from '../../../../server/repositories/reads';
+import { handle } from '../../../../server/http';
+
+export async function GET(request: Request) {
+  return handle(request, () => getCustomers(), { role: 'staff' });
+}
