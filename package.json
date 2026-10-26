@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "lint": "eslint .",
-    "seed": "node scripts/reset-demo.mjs --confirm-demo-reset"
+    "seed": "node scripts/reset-demo.mjs"
   },
   "dependencies": {
     "@a2a-js/sdk": "^1.3.0",
