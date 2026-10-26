@@ -4,6 +4,7 @@ import { AppError } from './errors';
 export type Role = 'customer' | 'operator' | 'manager';
 export type Principal = { actorId: string; role: Role; customerId?: string; orgId: 'northline'; expiresAt: number };
 export const SESSION_COOKIE = 'ambassadors_demo_session';
+const localHosts = ['localhost', '127.0.0.1', '[::1]'];
 const personas: Record<string, { role: Role; customerId?: string }> = {
   maya: { role: 'customer', customerId: 'maya' },
   jordan: { role: 'customer', customerId: 'jordan' },
@@ -20,17 +21,24 @@ function secret(): string {
 
 export function assertLocalDemo(request: Request): void {
   const url = new URL(request.url);
-  if (process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+  const host = request.headers.get('host') || url.host;
+  let actual: URL;
+  try { actual = new URL(`${url.protocol}//${host}`); }
+  catch { throw new AppError('UNAUTHORIZED', 'Invalid local host.'); }
+  if (process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !localHosts.includes(url.hostname) || !localHosts.includes(actual.hostname)) {
     throw new AppError('UNAUTHORIZED', 'Local demo sessions are disabled on this host.');
   }
-  if (request.headers.has('authorization') || request.headers.has('x-forwarded-host')) {
+  const forwardedHost = request.headers.get('x-forwarded-host');
+  if (request.headers.has('authorization') || (forwardedHost && forwardedHost !== host)) {
     throw new AppError('UNAUTHORIZED', 'External transports cannot create local persona sessions.');
   }
   if (!['GET', 'HEAD'].includes(request.method)) assertSameOrigin(request);
 }
 
 export function assertSameOrigin(request: Request): void {
-  if (request.headers.get('origin') !== new URL(request.url).origin || ['cross-site', 'same-site'].includes(request.headers.get('sec-fetch-site') || '')) {
+  const url = new URL(request.url);
+  const origin = `${url.protocol}//${request.headers.get('host') || url.host}`;
+  if (request.headers.get('origin') !== origin || ['cross-site', 'same-site'].includes(request.headers.get('sec-fetch-site') || '')) {
     throw new AppError('UNAUTHORIZED', 'An explicit same-origin action is required.');
   }
 }
