@@ -12,6 +12,7 @@ import {
   getCatalog,
   getCampaignRecommendations,
   getCustomers,
+  isSentCampaignConflict,
   isStaffPersona,
   launchCampaign,
   notifyWorkflowChanged,
@@ -33,6 +34,7 @@ export default function Campaigns() {
   const [loading, setLoading] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [launchSeenInBrowser, setLaunchSeenInBrowser] = useState(false);
+  const [campaignAlreadySent, setCampaignAlreadySent] = useState(false);
   const [readbackWarning, setReadbackWarning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const launchKey = useRef<string | null>(null);
@@ -98,7 +100,7 @@ export default function Campaigns() {
   }, [persona]);
 
   async function handlePreview(customerId: string) {
-    if (launchSeenInBrowser || launchReceipt) return;
+    if (launchSeenInBrowser || campaignAlreadySent || launchReceipt) return;
     setPreviews((current) => ({ ...current, [customerId]: { busy: true } }));
     try {
       const response = await previewCampaign({ campaignId: 'fall-edit', customerId });
@@ -110,6 +112,7 @@ export default function Campaigns() {
   }
 
   async function handleLaunch() {
+    if (launchSeenInBrowser || campaignAlreadySent || launchReceipt) return;
     setLaunching(true);
     setError(null);
     launchKey.current ??= createIdempotencyKey('fall-edit');
@@ -123,6 +126,10 @@ export default function Campaigns() {
       try { window.localStorage.setItem(LAUNCHED_KEY, 'true'); } catch { /* current page state still prevents a repeat */ }
       notifyWorkflowChanged();
     } catch (reason) {
+      if (isSentCampaignConflict(reason, 'fall-edit')) {
+        setCampaignAlreadySent(true);
+        return;
+      }
       setError(errorMessage(reason));
     } finally {
       setLaunching(false);
@@ -131,6 +138,7 @@ export default function Campaigns() {
 
   const canWrite = dataMode === 'live_demo';
   const previewsComplete = customers.length > 0 && customers.every((customer) => Boolean(previews[customer.id]?.result));
+  const launchBlocked = launchSeenInBrowser || campaignAlreadySent || Boolean(launchReceipt);
 
   return (
     <>
@@ -150,6 +158,7 @@ export default function Campaigns() {
             </span>
           </div>
           {readbackWarning && <div className="notice" role="status">{readbackWarning}</div>}
+          {campaignAlreadySent && <div className="notice" role="status">The Fall Edit has already been sent. No new launch was recorded, and the API did not return the original launch receipt.</div>}
           {launchSeenInBrowser && !launchReceipt && <div className="notice" role="status">This browser already received a simulated launch response. This view does not include campaign launch readback, so previews and launch stay disabled after refresh.</div>}
           {launchSeenInBrowser && <div className="muted-small campaign-readback-note">If another browser launched The Fall Edit, reset only the isolated UI demo seed before starting this campaign again.</div>}
           {loading ? <div className="panel loading-state" role="status">Loading campaign customers and catalog…</div> : (
@@ -170,8 +179,8 @@ export default function Campaigns() {
                           className="button button-secondary"
                           type="button"
                           onClick={() => void handlePreview(customer.id)}
-                          disabled={!canWrite || preview?.busy || launchSeenInBrowser || Boolean(launchReceipt)}
-                          title={!canWrite ? 'Recommendation previews are persisted writes and require the isolated demo database.' : launchSeenInBrowser || launchReceipt ? 'This campaign has already launched; the frozen API does not allow another preview.' : undefined}
+                          disabled={!canWrite || preview?.busy || launchBlocked}
+                          title={!canWrite ? 'Recommendation previews are persisted writes and require the isolated demo database.' : launchBlocked ? 'This campaign has already launched; the API does not allow another preview.' : undefined}
                         >
                           {preview?.busy ? 'Previewing…' : preview?.result ? 'Refresh preview' : 'Preview recommendations'}
                         </button>
@@ -197,8 +206,8 @@ export default function Campaigns() {
                 })}
               </div>
               <div className="launch-row">
-                <button className="button button-primary" type="button" onClick={() => void handleLaunch()} disabled={!canWrite || !previewsComplete || launching || launchSeenInBrowser || Boolean(launchReceipt)}>
-                  <Megaphone size={16} /> {launching ? 'Recording launch…' : launchReceipt ? 'Campaign recorded' : 'Launch simulated campaign'}
+                <button className="button button-primary" type="button" onClick={() => void handleLaunch()} disabled={!canWrite || !previewsComplete || launching || launchBlocked}>
+                  <Megaphone size={16} /> {launching ? 'Recording launch…' : launchReceipt ? 'Campaign recorded' : campaignAlreadySent ? 'Campaign already sent' : 'Launch simulated campaign'}
                 </button>
                 {!canWrite && <span className="muted-small">Connect the isolated demo database to enable persisted previews and launch.</span>}
                 {canWrite && !previewsComplete && <span className="muted-small">Preview all three customers before launching.</span>}

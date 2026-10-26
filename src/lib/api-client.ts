@@ -39,10 +39,17 @@ export function isStaffPersona(value: DemoPersona | null): value is 'operator_de
 }
 
 export class ApiError extends Error {
-  constructor(readonly code: string, message: string) {
+  constructor(readonly code: string, message: string, readonly details?: unknown) {
     super(message);
     this.name = 'ApiError';
   }
+}
+
+export function isSentCampaignConflict(error: unknown, campaignId: string): error is ApiError {
+  if (!(error instanceof ApiError) || error.code !== 'CONFLICT') return false;
+  if (!error.details || typeof error.details !== 'object') return false;
+  const details = error.details as Record<string, unknown>;
+  return details.campaignStatus === 'sent' && details.campaignId === campaignId;
 }
 
 export type ApiResponse<T> = { data: T; dataMode: DataMode };
@@ -72,7 +79,7 @@ async function request<T>(path: string, input?: unknown): Promise<ApiResponse<T>
   if (!result || typeof result !== 'object' || !('ok' in result)) {
     throw new ApiError('INVALID_RESPONSE', 'The local demo server returned an unexpected response.');
   }
-  if (!result.ok) throw new ApiError(result.error.code, result.error.message);
+  if (!result.ok) throw new ApiError(result.error.code, result.error.message, result.error.details);
   if (!response.ok) throw new ApiError('HTTP_ERROR', 'The local demo server could not complete the request.');
 
   const header = response.headers.get('x-data-mode')?.toLowerCase();

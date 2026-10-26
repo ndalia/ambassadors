@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createConsent, getCampaignRecommendations, getDashboard, selectDemoPersona } from '../../src/lib/api-client';
+import { ApiError, createConsent, getCampaignRecommendations, getDashboard, isSentCampaignConflict, launchCampaign, selectDemoPersona } from '../../src/lib/api-client';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -93,5 +93,25 @@ describe('workspace API client', () => {
       idempotencyKey: 'consent-test-001',
     });
     await expect(result).rejects.toMatchObject({ code: 'NOT_CONFIGURED', message: 'Writes require the isolated demo database.' });
+  });
+
+  it('preserves campaign conflict details and recognizes only a confirmed sent campaign', async () => {
+    const details = { campaignStatus: 'sent', campaignId: 'fall-edit' };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      ok: false,
+      error: { code: 'CONFLICT', message: 'This campaign was already sent.', details },
+    }), { status: 409, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const error = await launchCampaign({ campaignId: 'fall-edit', idempotencyKey: 'fall-edit-test-001' })
+      .then(() => null, (reason: unknown) => reason);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).details).toEqual(details);
+    expect(isSentCampaignConflict(error, 'fall-edit')).toBe(true);
+    expect(isSentCampaignConflict(new ApiError('CONFLICT', 'Preview required.'), 'fall-edit')).toBe(false);
+    expect(isSentCampaignConflict(new ApiError('CONFLICT', 'Draft conflict.', { campaignStatus: 'draft', campaignId: 'fall-edit' }), 'fall-edit')).toBe(false);
+    expect(isSentCampaignConflict(new ApiError('CONFLICT', 'Different campaign.', { campaignStatus: 'sent', campaignId: 'other' }), 'fall-edit')).toBe(false);
+    expect(isSentCampaignConflict(new ApiError('UNAUTHORIZED', 'Not allowed.', details), 'fall-edit')).toBe(false);
   });
 });
