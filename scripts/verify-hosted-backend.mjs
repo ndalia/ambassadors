@@ -555,6 +555,7 @@ async function run() {
     'metrics.persisted_failure_code');
 
   const oldMayaJar = new Map(maya);
+  const oldMayaRefreshJar = new Map(maya);
   const logout = await request('auth.logout.maya', appOrigin, 'POST', '/api/v1/auth/logout', {
     jar: maya,
     body: {},
@@ -566,6 +567,12 @@ async function run() {
   verify(cookieHeader(maya) === '', 'auth.logout_cookie_cleared', 'Logout did not clear the browser session cookie.');
   await request('auth.logout_cookie_replay_denied', appOrigin, 'GET', '/api/v1/auth/session', {
     jar: oldMayaJar,
+    expectedCode: 'UNAUTHORIZED',
+    expectedStatus: [401, 403],
+  });
+  await request('auth.logout_refresh_replay_denied', appOrigin, 'POST', '/api/v1/auth/refresh', {
+    jar: oldMayaRefreshJar,
+    body: {},
     expectedCode: 'UNAUTHORIZED',
     expectedStatus: [401, 403],
   });
