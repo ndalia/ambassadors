@@ -6,6 +6,7 @@ import { ArrowRight, ShieldCheck } from 'lucide-react';
 import { PageTitle } from '@/components/PageTitle';
 import { ProductCard } from '@/components/ProductCard';
 import { useDemoSession } from '@/components/DemoSessionProvider';
+import { getBudgetDisabledReason } from '@/lib/client/customer-purchase-policy';
 import {
   ApiError,
   createConsent,
@@ -195,7 +196,9 @@ export default function CustomerPage() {
   }, [selectedProduct]);
 
   function beginPurchase(product: Product, mode: 'order' | 'retry') {
-    setSelectedProduct(product);
+    const currentProduct = products.find((item) => item.id === product.id);
+    if (!canPurchase || !customer || !currentProduct || getBudgetDisabledReason(currentProduct.priceCents, customer.budgetCents, customer.name)) return;
+    setSelectedProduct(currentProduct);
     setPurchaseMode(mode);
     setConfirmed(false);
     setActionError(null);
@@ -205,6 +208,24 @@ export default function CustomerPage() {
   async function submitPurchase(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedProduct || !customer || !canPurchase || !confirmed) return;
+    const currentProduct = products.find((item) => item.id === selectedProduct.id);
+    if (!currentProduct) {
+      setActionError('This item is no longer available in the current catalog.');
+      return;
+    }
+    const budgetReason = getBudgetDisabledReason(currentProduct.priceCents, customer.budgetCents, customer.name);
+    if (budgetReason) {
+      setSelectedProduct(currentProduct);
+      setConfirmed(false);
+      setActionError(budgetReason);
+      return;
+    }
+    if (currentProduct.priceCents !== selectedProduct.priceCents) {
+      setSelectedProduct(currentProduct);
+      setConfirmed(false);
+      setActionError('The catalog price changed. Review the current price and confirm again.');
+      return;
+    }
     setSubmitting(true);
     setActionError(null);
     const actionId = purchaseMode + ':' + selectedProduct.id;
@@ -221,15 +242,15 @@ export default function CustomerPage() {
       if (!pending.consent) {
         const consentResponse = await createConsent({
           customerId: customer.id,
-          productId: selectedProduct.id,
-          maxPriceCents: selectedProduct.priceCents,
+          productId: currentProduct.id,
+          maxPriceCents: currentProduct.priceCents,
           idempotencyKey: pending.consentKey,
         });
         pending.consent = consentResponse.data;
       }
       const input = {
         customerId: customer.id,
-        productId: selectedProduct.id,
+        productId: currentProduct.id,
         qty: 1,
         authorizationToken: pending.consent.authorizationToken,
         idempotencyKey: pending.orderKey,
@@ -238,7 +259,7 @@ export default function CustomerPage() {
       setPurchaseResult(response.data);
       const saved: StoredAttempt = {
         runId: response.data.run.id,
-        productId: selectedProduct.id,
+        productId: currentProduct.id,
         caseId: response.data.humanCase?.id ?? null,
       };
       setStoredAttempt(saved);
@@ -269,6 +290,19 @@ export default function CustomerPage() {
     && lastRun?.state === 'completed'
     && lastRun.events.some((event) => event.type === 'playbook_approved'),
   );
+  const retryProduct = storedAttempt ? products.find((item) => item.id === storedAttempt.productId) ?? null : null;
+  const retryBudgetReason = retryProduct && customer
+    ? getBudgetDisabledReason(retryProduct.priceCents, customer.budgetCents, customer.name)
+    : undefined;
+  const currentSelectedProduct = selectedProduct
+    ? products.find((item) => item.id === selectedProduct.id) ?? null
+    : null;
+  const selectedBudgetReason = currentSelectedProduct && customer
+    ? getBudgetDisabledReason(currentSelectedProduct.priceCents, customer.budgetCents, customer.name)
+    : undefined;
+  const selectedProductDisabledReason = selectedProduct && !currentSelectedProduct
+    ? 'This item is no longer available in the current catalog.'
+    : selectedBudgetReason;
   const reusedPlaybook = purchaseResult?.run.events.some((event) => event.metadata?.sourceEventType === 'playbook_reused');
 
   return (
@@ -309,7 +343,7 @@ export default function CustomerPage() {
               product={product}
               reason={reason}
               onBuy={() => beginPurchase(product, 'order')}
-              buyDisabledReason={canPurchase ? undefined : persona !== customerId ? 'Select this customer persona to approve a purchase.' : 'Purchase writes require the isolated persisted demo database.'}
+              buyDisabledReason={getBudgetDisabledReason(product.priceCents, customer.budgetCents, customer.name) ?? (canPurchase ? undefined : persona !== customerId ? 'Select this customer persona to approve a purchase.' : 'Purchase writes require the isolated persisted demo database.')}
               onFindAlternative={() => {
                 const currentIndex = ranked.findIndex((item) => item.product.id === product.id);
                 const candidate = ranked[currentIndex + 1]?.product;
@@ -337,16 +371,15 @@ export default function CustomerPage() {
                   <button
                     className="button button-primary"
                     type="button"
-                    onClick={() => {
-                      const product = products.find((item) => item.id === storedAttempt.productId);
-                      if (product) beginPurchase(product, 'retry');
-                    }}
-                    disabled={!canPurchase || !approvedReuseAvailable || !products.some((item) => item.id === storedAttempt.productId)}
-                    title={!approvedReuseAvailable ? 'The linked run has not recorded an independent manager approval yet.' : undefined}
+                    onClick={() => { if (retryProduct) beginPurchase(retryProduct, 'retry'); }}
+                    disabled={!canPurchase || !approvedReuseAvailable || !retryProduct || Boolean(retryBudgetReason)}
+                    title={retryBudgetReason ?? (!approvedReuseAvailable ? 'The linked run has not recorded an independent manager approval yet.' : undefined)}
                   >
                     Request again with fresh consent
                   </button>
-                  {!approvedReuseAvailable && <small className="muted-small">A manager must approve the proposed playbook before automatic reuse can be requested.</small>}
+                  {retryBudgetReason
+                    ? <small className="muted-small">{retryBudgetReason}</small>
+                    : !approvedReuseAvailable && <small className="muted-small">A manager must approve the proposed playbook before automatic reuse can be requested.</small>}
                 </div>
               )}
             </section>
@@ -359,16 +392,17 @@ export default function CustomerPage() {
             <button className="modal-close" type="button" onClick={() => setSelectedProduct(null)} disabled={submitting}>Close</button>
             <div className="eyebrow">CUSTOMER CONFIRMATION</div>
             <h2 id="purchase-title">{purchaseMode === 'retry' ? 'Confirm a new simulated request' : 'Approve a simulated purchase'}</h2>
-            <p id="purchase-description">{customer.name} · {selectedProduct.name} · {'$' + (selectedProduct.priceCents / 100).toFixed(2)} · one item. The server will recheck its current catalog price. No real charge will occur.</p>
+            <p id="purchase-description">{customer.name} · {currentSelectedProduct?.name ?? selectedProduct.name} · {'$' + ((currentSelectedProduct?.priceCents ?? selectedProduct.priceCents) / 100).toFixed(2)} · one item. The server will recheck its current catalog price. No real charge will occur.</p>
             <form onSubmit={submitPurchase}>
               <label className="confirmation-check">
                 <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
-                <span>I approve this one-item simulated request up to {'$' + (selectedProduct.priceCents / 100).toFixed(2)}. The server will issue scoped consent for this customer and product.</span>
+                <span>I approve this one-item simulated request up to {'$' + ((currentSelectedProduct?.priceCents ?? selectedProduct.priceCents) / 100).toFixed(2)}. The server will issue scoped consent for this customer and product.</span>
               </label>
+              {selectedProductDisabledReason && <div className="notice" role="alert">{selectedProductDisabledReason}</div>}
               {actionError && <div className="error-banner" role="alert">{actionError}</div>}
               <div className="modal-actions">
                 <button className="button button-secondary" type="button" onClick={() => setSelectedProduct(null)} disabled={submitting}>Cancel</button>
-                <button className="button button-primary" type="submit" disabled={!confirmed || submitting || !canPurchase}>
+                <button className="button button-primary" type="submit" disabled={!confirmed || submitting || !canPurchase || Boolean(selectedProductDisabledReason)}>
                   <ShieldCheck size={15} /> {submitting ? 'Creating consent and request…' : purchaseMode === 'retry' ? 'Confirm and retry' : 'Confirm and place simulated order'}
                 </button>
               </div>
