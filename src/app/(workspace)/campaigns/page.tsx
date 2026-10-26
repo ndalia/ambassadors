@@ -1,4 +1,217 @@
+'use client';
+
 import Link from 'next/link';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowUpRight, Megaphone } from 'lucide-react';
 import { PageTitle } from '@/components/PageTitle';
-import { campaign, customers } from '@/fixtures/demo-data';
-export default function Campaigns(){return <><PageTitle eyebrow="PROACTIVE OUTBOUND" title="Campaigns that feel one-to-one." description="One business event, distinct customer outreach. Replace generic blasts with personalized actions."/><div className="notice">Demo fixture: campaign launch and recommendation preview APIs are not yet wired.</div><div className="panel wide"><div className="eyebrow">PRESET CAMPAIGN</div><h2>{campaign.title}</h2><p>{campaign.message}</p><div className="chip-row">New arrivals <span>·</span> Personalized by history <span>·</span> Inventory-aware</div><div className="customer-stack">{customers.map(c=><Link key={c.id} className="customer-row" href={`/customers/${c.id}`}><div className="avatar">{c.name[0]}</div><div><strong>Preview for {c.name}</strong><small>Style: {c.preferredStyles.join(', ')} · Budget ${(c.budgetCents/100).toFixed(0)}</small></div><span className="tag">See picks →</span></Link>)}</div></div></>}
+import { useDemoSession } from '@/components/DemoSessionProvider';
+import {
+  ApiError,
+  createIdempotencyKey,
+  errorMessage,
+  getCatalog,
+  getCampaignRecommendations,
+  getCustomers,
+  isStaffPersona,
+  launchCampaign,
+  notifyWorkflowChanged,
+  previewCampaign,
+  type DataMode,
+} from '@/lib/api-client';
+import type { CampaignLaunchReceipt, Customer, Product, RecommendationSet } from '@/contracts';
+
+type PreviewState = { result?: RecommendationSet; busy?: boolean; error?: string };
+const LAUNCHED_KEY = 'ambassadors.fall-edit.launch-received';
+
+export default function Campaigns() {
+  const { persona } = useDemoSession();
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [previews, setPreviews] = useState<Record<string, PreviewState>>({});
+  const [launchReceipt, setLaunchReceipt] = useState<CampaignLaunchReceipt | null>(null);
+  const [dataMode, setDataMode] = useState<DataMode>('unknown');
+  const [loading, setLoading] = useState(false);
+  const [launching, setLaunching] = useState(false);
+  const [launchSeenInBrowser, setLaunchSeenInBrowser] = useState(false);
+  const [readbackWarning, setReadbackWarning] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const launchKey = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isStaffPersona(persona)) {
+      setCustomers([]);
+      setProducts([]);
+      setPreviews({});
+      setLaunchReceipt(null);
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    setError(null);
+    Promise.all([getCustomers(), getCatalog()])
+      .then(async ([customerResult, catalogResult]) => {
+        if (!active) return;
+        setCustomers(customerResult.data);
+        setProducts(catalogResult.data);
+        const mode = customerResult.dataMode === 'seeded' || catalogResult.dataMode === 'seeded'
+          ? 'seeded'
+          : customerResult.dataMode === 'live_demo' && catalogResult.dataMode === 'live_demo'
+            ? 'live_demo'
+            : 'unknown';
+        setDataMode(mode);
+        setPreviews({});
+        setLaunchReceipt(null);
+        setReadbackWarning(null);
+        try {
+          setLaunchSeenInBrowser(window.localStorage.getItem(LAUNCHED_KEY) === 'true');
+        } catch {
+          setLaunchSeenInBrowser(false);
+        }
+        launchKey.current = null;
+
+        if (mode === 'live_demo') {
+          const savedPreviews = await Promise.all(customerResult.data.map(async (customer) => {
+            try {
+              const response = await getCampaignRecommendations('fall-edit', customer.id);
+              return { customerId: customer.id, preview: { result: response.data } as PreviewState };
+            } catch (reason) {
+              if (reason instanceof ApiError && ['NOT_FOUND', 'UNAUTHORIZED'].includes(reason.code)) return null;
+              if (reason instanceof ApiError && reason.code === 'INVALID_RESPONSE') return { unavailable: true };
+              return { error: errorMessage(reason) };
+            }
+          }));
+          if (!active) return;
+          setPreviews(Object.fromEntries(savedPreviews.flatMap((item) =>
+            item && 'preview' in item ? [[item.customerId, item.preview]] : [],
+          )));
+          if (savedPreviews.some((item) => item && 'unavailable' in item)) {
+            setReadbackWarning('Saved campaign recommendations could not be read; this page will show only previews loaded or created during this visit.');
+          }
+          const readError = savedPreviews.find((item) => item && 'error' in item);
+          if (readError && 'error' in readError && readError.error) setError(readError.error);
+        }
+      })
+      .catch((reason) => { if (active) setError(errorMessage(reason)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [persona]);
+
+  async function handlePreview(customerId: string) {
+    if (launchSeenInBrowser || launchReceipt) return;
+    setPreviews((current) => ({ ...current, [customerId]: { busy: true } }));
+    try {
+      const response = await previewCampaign({ campaignId: 'fall-edit', customerId });
+      setPreviews((current) => ({ ...current, [customerId]: { result: response.data } }));
+      if (response.dataMode !== 'unknown') setDataMode(response.dataMode);
+    } catch (reason) {
+      setPreviews((current) => ({ ...current, [customerId]: { error: errorMessage(reason) } }));
+    }
+  }
+
+  async function handleLaunch() {
+    setLaunching(true);
+    setError(null);
+    launchKey.current ??= createIdempotencyKey('fall-edit');
+    try {
+      const response = await launchCampaign({
+        campaignId: 'fall-edit',
+        idempotencyKey: launchKey.current,
+      });
+      setLaunchReceipt(response.data);
+      setLaunchSeenInBrowser(true);
+      try { window.localStorage.setItem(LAUNCHED_KEY, 'true'); } catch { /* current page state still prevents a repeat */ }
+      notifyWorkflowChanged();
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setLaunching(false);
+    }
+  }
+
+  const canWrite = dataMode === 'live_demo';
+  const previewsComplete = customers.length > 0 && customers.every((customer) => Boolean(previews[customer.id]?.result));
+
+  return (
+    <>
+      <PageTitle
+        eyebrow="PROACTIVE OUTBOUND"
+        title="Campaigns that feel one-to-one."
+        description="Preview distinct recommendations for each customer, then record a simulated campaign launch."
+      />
+      {!persona && <div className="notice" role="status">Choose the demo operator or manager persona in the header to load campaign data.</div>}
+      {persona && !isStaffPersona(persona) && <div className="notice" role="status">Campaign preview and launch require a staff persona. Switch to the demo operator or manager.</div>}
+      {error && <div className="error-banner" role="alert">{error}</div>}
+      {isStaffPersona(persona) && (
+        <>
+          <div className="data-toolbar">
+            <span className={dataMode === 'live_demo' ? 'source-badge live' : 'source-badge'}>
+              {dataMode === 'live_demo' ? 'Persisted local demo catalog' : dataMode === 'seeded' ? 'Seeded sample catalog · preview and launch disabled' : 'Waiting for data source'}
+            </span>
+          </div>
+          {readbackWarning && <div className="notice" role="status">{readbackWarning}</div>}
+          {launchSeenInBrowser && !launchReceipt && <div className="notice" role="status">This browser already received a simulated launch response. This view does not include campaign launch readback, so previews and launch stay disabled after refresh.</div>}
+          {launchSeenInBrowser && <div className="muted-small campaign-readback-note">If another browser launched The Fall Edit, reset only the isolated UI demo seed before starting this campaign again.</div>}
+          {loading ? <div className="panel loading-state" role="status">Loading campaign customers and catalog…</div> : (
+            <section className="panel wide">
+              <div className="eyebrow">PRESET SIMULATED CAMPAIGN</div>
+              <h2>The Fall Edit</h2>
+              <p>Fresh picks, personalized for each customer. Launching records a simulated campaign event; it does not send email.</p>
+              <div className="chip-row"><span className="chip">New arrivals</span><span className="chip">Personalized by history</span><span className="chip">Inventory-aware</span></div>
+              {!customers.length && <p className="empty-state">No campaign customers are available.</p>}
+              <div className="campaign-previews">
+                {customers.map((customer) => {
+                  const preview = previews[customer.id];
+                  return (
+                    <article className="campaign-customer" key={customer.id}>
+                      <div className="campaign-customer-heading">
+                        <div><strong>{customer.name}</strong><small>{customer.preferredStyles.join(' · ') + ' · Budget $' + (customer.budgetCents / 100).toFixed(0)}</small></div>
+                        <button
+                          className="button button-secondary"
+                          type="button"
+                          onClick={() => void handlePreview(customer.id)}
+                          disabled={!canWrite || preview?.busy || launchSeenInBrowser || Boolean(launchReceipt)}
+                          title={!canWrite ? 'Recommendation previews are persisted writes and require the isolated demo database.' : launchSeenInBrowser || launchReceipt ? 'This campaign has already launched; the frozen API does not allow another preview.' : undefined}
+                        >
+                          {preview?.busy ? 'Previewing…' : preview?.result ? 'Refresh preview' : 'Preview recommendations'}
+                        </button>
+                      </div>
+                      {preview?.error && <p className="error-text" role="alert">{preview.error}</p>}
+                      {preview?.result && (
+                        <>
+                          <p className="muted-small">Generated {new Date(preview.result.generatedAt).toLocaleString()} · showing the top three of {preview.result.recommendations.length} API-ranked items.</p>
+                          <ol className="recommendation-list">
+                            {preview.result.recommendations.slice(0, 3).map((item) => {
+                              const product = products.find((candidate) => candidate.id === item.productId);
+                              return <li key={item.productId}>
+                                <div><strong>{product?.name ?? item.productId}</strong><small>{item.reason}</small></div>
+                                <span>{product ? '$' + (product.priceCents / 100).toFixed(2) : ''} · {item.score}</span>
+                              </li>;
+                            })}
+                          </ol>
+                          <Link className="inline-link" href={'/customers/' + customer.id}>Open customer experience <ArrowUpRight size={14} /></Link>
+                        </>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+              <div className="launch-row">
+                <button className="button button-primary" type="button" onClick={() => void handleLaunch()} disabled={!canWrite || !previewsComplete || launching || launchSeenInBrowser || Boolean(launchReceipt)}>
+                  <Megaphone size={16} /> {launching ? 'Recording launch…' : launchReceipt ? 'Campaign recorded' : 'Launch simulated campaign'}
+                </button>
+                {!canWrite && <span className="muted-small">Connect the isolated demo database to enable persisted previews and launch.</span>}
+                {canWrite && !previewsComplete && <span className="muted-small">Preview all three customers before launching.</span>}
+              </div>
+              {launchReceipt && <div className="success-panel" role="status">
+                <strong>Simulated campaign launch recorded.</strong>
+                <p>{launchReceipt.customersTargeted} customers · {launchReceipt.eventIds.length} persisted event IDs · no messages were sent.</p>
+                <code>{launchReceipt.eventIds.join(' · ')}</code>
+              </div>}
+            </section>
+          )}
+        </>
+      )}
+    </>
+  );
+}
