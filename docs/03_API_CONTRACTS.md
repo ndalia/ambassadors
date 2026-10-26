@@ -19,6 +19,17 @@ type Result<T> = { ok: true; data: T } | { ok: false; error: { code: string; mes
 | `GET /api/v1/cases` | `Result<HumanCase[]>` | A |
 | `GET /api/v1/runs/:id` | `Result<AgentRun>` | A |
 | `GET /api/v1/playbooks` | `Result<Playbook[]>` | A |
+| `GET /api/v1/campaigns/:id/recommendations?customerId=:customerId` | `Result<RecommendationSet>` | A |
+
+### Persisted campaign recommendation reads
+
+`GET /api/v1/campaigns/:id/recommendations?customerId=:customerId` is an additive, read-only route returning the existing `Result<RecommendationSet>`.
+
+Require an authenticated Northline session. Customers may read only their own `customerId`, and only after the campaign status is `sent`. Operators and managers may read saved recommendations for customers in their Northline tenant, including previews for draft campaigns. Derive role and tenant from the authenticated principal; never accept either from request parameters.
+
+Return only the persisted recommendation snapshot for the campaign/customer pair, preserving its stored ranking order and `generatedAt`. A read must not create a preview or re-rank against current catalog or customer data. Return `NOT_CONFIGURED` when the demo database is unavailable; do not fall back to seeded fixtures. Return `UNAUTHORIZED` for requests outside the customer/staff scopes above, including cross-tenant reads, customer requests for another customer's ID, and requests for a campaign that exists but is not yet sent. Return `NOT_FOUND` (HTTP 404) when an otherwise in-scope lookup has no saved campaign/customer snapshot.
+
+`Recommendation.reason` remains part of the existing DTO. Persist the generated reason with internal ranking provenance for new previews; do not change the public DTO. For older snapshots, derive an explanation only from stored ranking factors. If the stored row lacks enough data, use a reason that explicitly says the original explanation was not captured. Never reconstruct a historical reason from current catalog or customer data.
 
 ### Mutations (all return persisted IDs and receipts)
 
