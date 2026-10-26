@@ -39,8 +39,8 @@ RETURNS: frozen `Result<T>` envelopes. A needs-human order returns HTTP 202 and 
 `OrderAttempt` containing `humanCase.failureCode`, with no completed receipt.
 Completed orders return HTTP 200 with persisted `ActionReceipt`.
 BLOCKED BY: hosted Supabase credentials and hosted identity. Developer B's local
-UI integration is merged; its budget and campaign-conflict edge cases are under
-follow-up review.
+UI integration includes budget guards and authoritative campaign-conflict
+handling. The local browser checks cover saved offers and the sent-campaign flow.
 
 First select a persona with `POST /api/v1/demo/session`, body
 `{"persona":"maya"}` (or `jordan`, `priya`, `operator_demo`, `manager_demo`).
@@ -80,7 +80,8 @@ local execution, not hosted transactions.
 ```
 npm run typecheck
 AMBASSADORS_TEST_DATABASE_URL=postgres://.../ambassadors_backend_test \
-AMBASSADORS_PROTOCOL_TEST_DATABASE_URL=postgres://.../ambassadors_protocol_test npm run test
+AMBASSADORS_PROTOCOL_TEST_DATABASE_URL=postgres://.../ambassadors_protocol_test \
+AMBASSADORS_EXTENSION_TEST_DATABASE_URL=postgres://.../ambassadors_extension_test npm run test
 npm run build
 node scripts/verify-backend.mjs
 ```
@@ -88,7 +89,12 @@ node scripts/verify-backend.mjs
 The workflow suite only resets `ambassadors_backend_test` or
 `ambassadors_audit_test`. The separate protocol persistence suite requires
 `AMBASSADORS_PROTOCOL_TEST_DATABASE_URL` and only resets
-`ambassadors_protocol_test`. Set `AMBASSADORS_PSQL` if `psql` is not on PATH.
+`ambassadors_protocol_test`. The extension compatibility suite requires
+`AMBASSADORS_EXTENSION_TEST_DATABASE_URL` and only seeds
+`ambassadors_extension_test`; install `pgcrypto` in its `extensions` schema before
+applying the app migrations to reproduce that layout. The test grants the
+service role schema usage, matching its intended Supabase access. Set
+`AMBASSADORS_PSQL` if `psql` is not on PATH.
 Without a test database URL, database tests explicitly skip; unit tests alone do
 not prove persistence. Apply all migrations and seed before the integration run.
 
