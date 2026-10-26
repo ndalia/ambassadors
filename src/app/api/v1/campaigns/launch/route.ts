@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { launchCampaign } from '../../../../../server/domain/campaigns';
 import { body, handle } from '../../../../../server/http';
+import { id, idempotencyKey } from '../../../../../server/validation';
 
 const requestSchema = z.object({
-  campaignId: z.string().min(1),
-  idempotencyKey: z.string().min(1).max(200),
+  campaignId: id,
+  idempotencyKey,
 }).strict();
 
 export async function POST(request: Request) {

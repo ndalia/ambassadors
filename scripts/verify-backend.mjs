@@ -17,6 +17,7 @@ async function request(path, input, expectedCode) {
     return result.error;
   }
   assert.equal(result.ok, true, `${path}: ${JSON.stringify(result)}`);
+  if ((path === '/orders' || path === '/simulations/retry') && result.data.humanCase) assert.equal(response.status, 202);
   if (path === '/demo/session') cookie = response.headers.get('set-cookie')?.split(';')[0];
   return result.data;
 }
@@ -71,6 +72,7 @@ assert.equal(samples.automated.run.state, 'completed');
 assert.equal(samples.automated.receipt.totalCents, 8900);
 assert.equal(samples.automated.receipt.kind, 'simulated_store_fulfillment');
 assert.deepEqual(await request('/simulations/retry', repeatInput), samples.automated);
+assert.deepEqual(await request(`/runs/${samples.automated.run.id}`), samples.automated.run);
 
 await persona('operator_demo');
 samples.dashboard = await request('/dashboard');

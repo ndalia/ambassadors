@@ -187,7 +187,7 @@ export async function getRun(id: string): Promise<AgentRun | null> {
   const { data: run, error: runError } = await db.from('agent_runs').select('*').eq('org_id', ORG_ID).eq('id', id).maybeSingle();
   if (runError) queryFailure('Could not load run.');
   if (!run) return null;
-  const { data: events, error: eventError } = await db.from('agent_events').select('*').eq('org_id', ORG_ID).eq('run_id', id).order('created_at');
+  const { data: events, error: eventError } = await db.from('agent_events').select('*').eq('org_id', ORG_ID).eq('run_id', id).order('created_at').order('id');
   if (eventError) queryFailure('Could not load run events.');
   return mapRun(run as Record<string, unknown>, (events ?? []) as Record<string, unknown>[]);
 }

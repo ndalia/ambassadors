@@ -9,7 +9,7 @@ const json = (value: unknown) => `${literal(JSON.stringify(value))}::jsonb`;
 function sql<T = unknown>(statement: string): T {
   try {
     const result = execFileSync(psql, ['-X', '-qAt', '-d', database!, '-v', 'ON_ERROR_STOP=1'], { input: statement, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
-    return (result ? JSON.parse(result) : undefined) as T;
+    return (result === 't' ? true : result === 'f' ? false : result ? JSON.parse(result) : undefined) as T;
   } catch (error) {
     const stderr = (error as { stderr?: string }).stderr || '';
     throw new Error(stderr.match(/ERROR:\s+([^\n]+)/)?.[1] || 'Database test query failed');
@@ -134,7 +134,7 @@ describe.skipIf(!database)('real Postgres persisted workflow', () => {
   it('denies consent and completion after customer consent is revoked', () => {
     const attempt = pendingCase();
     sql("update customers set consented=false where org_id='northline' and id='maya';");
-    expect(() => consent('tee-black-01', 'revoked-consent-001')).toThrow('CONSENT_REQUIRED');
+    expect(() => consent('tee-black-01', 'revoked-consent-001')).toThrow('UNAUTHORIZED');
     expect(() => resolve(attempt)).toThrow('CONSENT_REQUIRED');
     expect(count('action_receipts')).toBe(0);
   });

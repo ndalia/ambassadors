@@ -10,8 +10,25 @@ const statuses: Record<string, number> = { NOT_CONFIGURED: 503, NOT_FOUND: 404, 
 
 export async function body<T>(request: Request, schema: ZodType<T>): Promise<T> {
   if (!request.headers.get('content-type')?.startsWith('application/json')) throw new AppError('INVALID_INPUT', 'Use application/json.');
-  const text = await request.text();
-  if (Buffer.byteLength(text) > 16_384) throw new AppError('INVALID_INPUT', 'Request is too large.');
+  const limit = 16_384;
+  if (Number(request.headers.get('content-length') || 0) > limit) throw new AppError('INVALID_INPUT', 'Request is too large.');
+  const reader = request.body?.getReader();
+  if (!reader) throw new AppError('INVALID_INPUT', 'A JSON body is required.');
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) {
+        await reader.cancel();
+        throw new AppError('INVALID_INPUT', 'Request is too large.');
+      }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  const text = Buffer.concat(chunks).toString('utf8');
   try { return schema.parse(JSON.parse(text)); }
   catch (error) {
     if (error instanceof ZodError || error instanceof SyntaxError) throw new AppError('INVALID_INPUT', 'Request body does not match the endpoint contract.');
@@ -19,7 +36,7 @@ export async function body<T>(request: Request, schema: ZodType<T>): Promise<T> 
   }
 }
 
-export async function handle<T>(request: Request, action: (principal: Principal) => Promise<T>, options: { role?: Role | 'staff'; mutation?: boolean; public?: boolean } = {}): Promise<NextResponse<Result<T>>> {
+export async function handle<T>(request: Request, action: (principal: Principal) => Promise<T>, options: { role?: Role | 'staff'; mutation?: boolean; public?: boolean; successStatus?: (data: T) => number } = {}): Promise<NextResponse<Result<T>>> {
   try {
     if (options.mutation) assertSameOrigin(request);
     if (options.mutation && !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'No demo database is configured; writes are disabled.');
@@ -27,7 +44,7 @@ export async function handle<T>(request: Request, action: (principal: Principal)
     const principal = requiresSession ? getPrincipal(request) : undefined;
     if (principal && options.role) requireRole(principal, options.role);
     const data = await action(principal as Principal);
-    return NextResponse.json({ ok: true, data }, { headers: { 'X-Data-Mode': isDbConfigured() ? 'live_demo' : 'seeded', 'Cache-Control': 'no-store' } });
+    return NextResponse.json({ ok: true, data }, { status: options.successStatus?.(data) || 200, headers: { 'X-Data-Mode': isDbConfigured() ? 'live_demo' : 'seeded', 'Cache-Control': 'no-store' } });
   } catch (error) {
     const typed = error instanceof AppError ? error : error instanceof ZodError ? new AppError('INVALID_INPUT', 'The resource ID is invalid.') : new AppError('INTERNAL_ERROR', 'The action could not be completed.');
     return NextResponse.json({ ok: false, error: { code: typed.code, message: typed.message, ...(typed.details === undefined ? {} : { details: typed.details }) } }, { status: statuses[typed.code] || 500, headers: { 'Cache-Control': 'no-store' } });

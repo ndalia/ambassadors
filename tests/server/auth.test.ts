@@ -46,6 +46,11 @@ describe('local persona authorization', () => {
     expect(() => requireRole(operator, 'manager')).toThrow('permission');
     expect(() => requireRole(operator, 'staff')).not.toThrow();
   });
+  it('accepts Next.js local host normalization but rejects a foreign forwarded host', () => {
+    const cookie = issueSession('maya').cookie;
+    expect(getPrincipal(request(cookie, { host: '127.0.0.1:3000', origin: 'http://127.0.0.1:3000', 'x-forwarded-host': '127.0.0.1:3000' })).actorId).toBe('maya');
+    expect(() => getPrincipal(request(cookie, { 'x-forwarded-host': 'external.example' }))).toThrow('External transports');
+  });
 });
 
 describe('mutation validation', () => {

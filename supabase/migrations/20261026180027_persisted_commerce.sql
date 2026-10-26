@@ -185,10 +185,10 @@ begin
   end if;
   insert into public.agent_events(
     id, org_id, run_id, event_type, actor_type, status, tool_name,
-    case_id, duration_ms, summary, redacted_data
+    case_id, duration_ms, summary, redacted_data, created_at
   ) values (
     v_event_id, p_org, p_run, p_event_type, p_actor_type, p_status, p_tool_name,
-    p_case, p_duration_ms, coalesce(p_summary, ''), coalesce(p_redacted_data, '{}'::jsonb)
+    p_case, p_duration_ms, coalesce(p_summary, ''), coalesce(p_redacted_data, '{}'::jsonb), clock_timestamp()
   );
   return v_event_id;
 end;
@@ -268,13 +268,14 @@ begin
     jsonb_build_object(
       'id', e.id::text,
       'runId', e.run_id::text,
-      'type', case when e.event_type = 'playbook_reused' then 'completed' else e.event_type end,
+      'type', case when e.event_type in ('requested','tool_called','tool_failed','human_case_created','human_resolved','playbook_proposed','playbook_approved','completed','failed') then e.event_type else 'tool_called' end,
       'actor', e.actor_type,
       'timestamp', e.created_at,
       'summary', e.summary,
-      'metadata', case when e.event_type = 'playbook_reused'
-        then coalesce(e.redacted_data, '{}'::jsonb) || jsonb_build_object('persistedEventType', e.event_type)
-        else coalesce(e.redacted_data, '{}'::jsonb) end
+      'metadata', coalesce(e.redacted_data, '{}'::jsonb)
+        || case when e.tool_name is not null then jsonb_build_object('toolName', e.tool_name) else '{}'::jsonb end
+        || case when e.event_type not in ('requested','tool_called','tool_failed','human_case_created','human_resolved','playbook_proposed','playbook_approved','completed','failed')
+          then jsonb_build_object('sourceEventType', e.event_type) else '{}'::jsonb end
     ) order by e.created_at, e.id
   ), '[]'::jsonb) into v_events
     from public.agent_events e
