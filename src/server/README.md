@@ -30,7 +30,7 @@ mutations return `NOT_CONFIGURED`. Configured reads never silently fall back.
 
 ## Developer B handoff
 
-SHIP: all seven frozen read endpoints and all seven mutation endpoints.
+SHIP: all eight approved read endpoints and all seven mutation endpoints.
 READY: `/api/v1/**`, plus the local session helper below.
 RETURNS: frozen `Result<T>` envelopes. A needs-human order returns HTTP 202 and an
 `OrderAttempt` containing `humanCase.failureCode`, with no completed receipt.
@@ -48,6 +48,12 @@ Body IDs must agree with the signed persona; they never grant permissions.
 - Operator/manager sessions can read customers, cases, playbooks, runs and metrics.
 - Campaign preview/launch require staff. Preview every consented target before
   launch; the launch event links the actual persisted rankings.
+- Read `/api/v1/campaigns/fall-edit/recommendations?customerId=maya` for the saved
+  offer snapshot. Customers can read only their own sent campaign; staff can also
+  read draft previews. Reads preserve the stored order, scores and timestamp and
+  never re-rank. New previews persist the original explanation; legacy rows use
+  saved factors and explicitly report missing explanations. Out-of-scope reads
+  return `UNAUTHORIZED`; a missing in-scope snapshot returns `NOT_FOUND`.
 - Only `operator_demo` resolves a case; only `manager_demo` reviews a playbook.
 - Consent lasts 15 minutes and covers one customer/product/maximum total and one
   purchase run. A human case reserves that consent; resolution rechecks expiry,
@@ -69,7 +75,8 @@ local execution, not hosted transactions.
 
 ```
 npm run typecheck
-AMBASSADORS_TEST_DATABASE_URL=postgres://.../ambassadors_backend_test npm run test
+AMBASSADORS_TEST_DATABASE_URL=postgres://.../ambassadors_backend_test \
+AMBASSADORS_PROTOCOL_TEST_DATABASE_URL=postgres://.../ambassadors_protocol_test npm run test
 npm run build
 node scripts/verify-backend.mjs
 ```
