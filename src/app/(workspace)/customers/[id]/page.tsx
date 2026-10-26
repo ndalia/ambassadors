@@ -6,6 +6,7 @@ import { ArrowRight, ShieldCheck } from 'lucide-react';
 import { PageTitle } from '@/components/PageTitle';
 import { ProductCard } from '@/components/ProductCard';
 import { useDemoSession } from '@/components/DemoSessionProvider';
+import { getBudgetDisabledReason } from '@/lib/customer-purchase-policy';
 import {
   ApiError,
   createConsent,
@@ -309,7 +310,7 @@ export default function CustomerPage() {
               product={product}
               reason={reason}
               onBuy={() => beginPurchase(product, 'order')}
-              buyDisabledReason={canPurchase ? undefined : persona !== customerId ? 'Select this customer persona to approve a purchase.' : 'Purchase writes require the isolated persisted demo database.'}
+              buyDisabledReason={getBudgetDisabledReason(product.priceCents, customer.budgetCents, customer.name) ?? (canPurchase ? undefined : persona !== customerId ? 'Select this customer persona to approve a purchase.' : 'Purchase writes require the isolated persisted demo database.')}
               onFindAlternative={() => {
                 const currentIndex = ranked.findIndex((item) => item.product.id === product.id);
                 const candidate = ranked[currentIndex + 1]?.product;
