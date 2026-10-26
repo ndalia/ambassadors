@@ -6,7 +6,7 @@ import { ArrowRight, ShieldCheck } from 'lucide-react';
 import { PageTitle } from '@/components/PageTitle';
 import { ProductCard } from '@/components/ProductCard';
 import { useDemoSession } from '@/components/DemoSessionProvider';
-import { getBudgetDisabledReason } from '@/lib/customer-purchase-policy';
+import { getBudgetDisabledReason } from '@/lib/client/customer-purchase-policy';
 import {
   ApiError,
   createConsent,

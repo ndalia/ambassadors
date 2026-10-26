@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { ProductCard } from '../../src/components/ProductCard';
-import { getBudgetDisabledReason } from '../../src/lib/customer-purchase-policy';
+import { getBudgetDisabledReason } from '../../src/lib/client/customer-purchase-policy';
 
 it('keeps Priya’s over-budget saved offer visible but disables purchase with the budget reason', () => {
   const product = {
