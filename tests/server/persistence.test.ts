@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 const database = process.env.AMBASSADORS_TEST_DATABASE_URL;
 const psql = process.env.AMBASSADORS_PSQL || 'psql';
+const safeTestDatabases = new Set(['ambassadors_backend_test', 'ambassadors_audit_test']);
 const literal = (value: unknown) => `'${String(value).replaceAll("'", "''")}'`;
 const json = (value: unknown) => `${literal(JSON.stringify(value))}::jsonb`;
 function sql<T = unknown>(statement: string): T {
@@ -17,6 +18,17 @@ function sql<T = unknown>(statement: string): T {
 }
 function call<T = any>(name: string, actor: string, payload: object, extra = ''): T {
   return sql<T>(`select public.${name}('northline',${literal(actor)},${json(payload)}${extra});`);
+}
+function runSql(statement: string) {
+  return new Promise<{ code: number | null; output: string; stderr: string }>((resolve) => {
+    const child = spawn(psql, ['-X', '-qAt', '-d', database!, '-v', 'ON_ERROR_STOP=1']);
+    let output = '';
+    let stderr = '';
+    child.stdout.on('data', chunk => { output += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.on('close', code => resolve({ code, output, stderr }));
+    child.stdin.end(statement);
+  });
 }
 const consent = (productId = 'denim-wide-01', key = 'consent-test-001', customerId = 'maya') => call('ambassadors_consent', customerId, { customerId, productId, maxPriceCents: 15000, idempotencyKey: key });
 const order = (token: string, key = 'purchase-test-001', productId = 'denim-wide-01', qty = 1) => call('ambassadors_order', 'maya', { customerId: 'maya', productId, qty, authorizationToken: token, idempotencyKey: key });
@@ -32,10 +44,16 @@ function approve(playbookId: string, actor = 'manager_demo') {
   return sql<any>(`select public.ambassadors_approve('northline',${literal(actor)},${literal(playbookId)}::uuid,${json({ approverId: actor, decision: 'approve', notes: 'Reviewed narrow scope and negative policy evaluations.', idempotencyKey: 'approve-test-001' })});`);
 }
 function count(table: string) { return sql<number>(`select count(*) from ${table} where org_id='northline';`); }
+function savePreview(customerId: string, productId: string, actor = 'operator_demo') {
+  return sql<{ generatedAt: string }>(`select public.ambassadors_save_recommendation_set(
+    'northline', ${literal(actor)}, 'fall-edit', ${literal(customerId)}, clock_timestamp(),
+    ${json([{ productId, score: 50 }])}
+  );`);
+}
 
 describe.skipIf(!database)('real Postgres persisted workflow', () => {
   beforeEach(() => {
-    if (sql<string>('select to_json(current_database());') !== 'ambassadors_backend_test') throw new Error('Refusing to reset a database other than ambassadors_backend_test');
+    if (!safeTestDatabases.has(sql<string>('select to_json(current_database());'))) throw new Error('Refusing to reset a database outside the explicit Ambassadors test allowlist');
     sql(readFileSync(new URL('../../scripts/seed.sql', import.meta.url), 'utf8'));
   });
 
@@ -161,15 +179,35 @@ describe.skipIf(!database)('real Postgres persisted workflow', () => {
     expect(count('action_receipts')).toBe(1);
   });
 
-  it('links campaign offers to persisted recommendations and replays a launch', () => {
+  it('keeps launched offer events aligned with immutable campaign previews', () => {
     expect(() => call('ambassadors_launch', 'operator_demo', { campaignId: 'fall-edit', idempotencyKey: 'campaign-test-001' })).toThrow('CONFLICT');
-    sql("insert into recommendation_sets(org_id,campaign_id,customer_id,ranked_products) select 'northline','fall-edit',id,'[{\"productId\":\"tee-black-01\",\"score\":50}]'::jsonb from customers where org_id='northline';");
+    expect(() => savePreview('maya', 'tee-black-01', 'maya')).toThrow('UNAUTHORIZED');
+    const mayaPreview = savePreview('maya', 'tee-black-01');
+    expect(sql<boolean>(`select generated_at = ${literal(mayaPreview.generatedAt)}::timestamptz from recommendation_sets where org_id='northline' and campaign_id='fall-edit' and customer_id='maya';`)).toBe(true);
+    for (const customerId of ['jordan', 'priya']) savePreview(customerId, 'tee-black-01');
     const payload = { campaignId: 'fall-edit', idempotencyKey: 'campaign-test-001' };
     const receipt = call('ambassadors_launch', 'operator_demo', payload);
     expect(receipt.customersTargeted).toBe(3);
     expect(receipt.eventIds).toHaveLength(4);
     expect(call('ambassadors_launch', 'operator_demo', payload)).toEqual(receipt);
     expect(sql<number>("select count(*) from agent_events where org_id='northline' and event_type='offer_personalized' and redacted_data ? 'recommendationSetId';")).toBe(3);
+    expect(() => savePreview('maya', 'dress-burgundy-01')).toThrow('CONFLICT');
+    expect(sql<boolean>("select e.redacted_data->'productIds' = jsonb_build_array(r.ranked_products->0->>'productId') from agent_events e join recommendation_sets r on r.org_id=e.org_id and r.campaign_id=e.redacted_data->>'campaignId' and r.customer_id=e.redacted_data->>'customerId' where e.org_id='northline' and e.event_type='offer_personalized' and e.redacted_data->>'customerId'='maya';")).toBe(true);
+    expect(sql<string>("select to_json(ranked_products->0->>'productId') from recommendation_sets where org_id='northline' and campaign_id='fall-edit' and customer_id='maya';")).toBe('tee-black-01');
+  });
+
+  it('serializes a racing preview save with campaign launch', async () => {
+    for (const customerId of ['maya', 'jordan', 'priya']) savePreview(customerId, 'tee-black-01');
+    const preview = runSql(`begin;
+      select public.ambassadors_save_recommendation_set('northline','operator_demo','fall-edit','maya',clock_timestamp(),${json([{ productId: 'dress-burgundy-01', score: 99 }])});
+      select pg_sleep(0.3);
+      commit;`);
+    const launch = runSql(`select public.ambassadors_launch('northline','operator_demo',${json({ campaignId: 'fall-edit', idempotencyKey: 'campaign-race-001' })});`);
+    const [previewResult, launchResult] = await Promise.all([preview, launch]);
+
+    expect(launchResult.code).toBe(0);
+    if (previewResult.code !== 0) expect(previewResult.stderr).toContain('CONFLICT');
+    expect(sql<boolean>("select e.redacted_data->'productIds' = jsonb_build_array(r.ranked_products->0->>'productId') from agent_events e join recommendation_sets r on r.org_id=e.org_id and r.campaign_id=e.redacted_data->>'campaignId' and r.customer_id=e.redacted_data->>'customerId' where e.org_id='northline' and e.event_type='offer_personalized' and e.redacted_data->>'customerId'='maya';")).toBe(true);
   });
 
   it('serializes racing attempts and never oversells the final unit', async () => {

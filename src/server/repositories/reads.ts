@@ -197,16 +197,17 @@ export async function getDashboardMetrics(): Promise<DashboardMetrics> {
   return rpc<DashboardMetrics>('ambassadors_dashboard_metrics', { p_org: ORG_ID });
 }
 
-export async function saveRecommendationSet(set: RecommendationSet, provenance: unknown): Promise<void> {
+export async function saveRecommendationSet(set: RecommendationSet, provenance: unknown, actorId: string): Promise<string> {
   if (!isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Campaign previews require the demo database.');
-  const { error } = await getDb().from('recommendation_sets').upsert({
-    org_id: ORG_ID,
-    campaign_id: set.campaignId,
-    customer_id: set.customerId,
-    ranked_products: provenance,
-    generated_at: set.generatedAt,
-  }, { onConflict: 'org_id,campaign_id,customer_id' });
-  if (error) queryFailure('Could not save campaign preview.');
+  const result = await rpc<{ generatedAt: string }>('ambassadors_save_recommendation_set', {
+    p_org: ORG_ID,
+    p_actor: actorId,
+    p_campaign_id: set.campaignId,
+    p_customer_id: set.customerId,
+    p_generated_at: set.generatedAt,
+    p_provenance: provenance,
+  });
+  return new Date(result.generatedAt).toISOString();
 }
 
 export async function campaignExists(id: string): Promise<boolean> {
