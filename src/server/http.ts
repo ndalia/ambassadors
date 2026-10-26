@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { ZodError, type ZodType } from 'zod';
 import type { Result } from '../contracts';
-import { getPrincipal, requireRole, assertSameOrigin, type Principal, type Role } from './auth';
+import { isSupabaseAuthMode, resolvePrincipal, requireRole, assertSameOrigin, type Principal, type Role } from './auth';
 import { isDbConfigured } from './db';
 import { AppError } from './errors';
 export { AppError } from './errors';
@@ -41,10 +41,12 @@ export async function body<T>(request: Request, schema: ZodType<T>): Promise<T> 
 
 export async function handle<T>(request: Request, action: (principal: Principal) => Promise<T>, options: { role?: Role | 'staff'; mutation?: boolean; public?: boolean; successStatus?: (data: T) => number } = {}): Promise<NextResponse<Result<T>>> {
   try {
+    const supabaseAuthMode = isSupabaseAuthMode();
     if (options.mutation) assertSameOrigin(request);
+    if (supabaseAuthMode && !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Hosted authentication requires the configured demo database.');
     if (options.mutation && !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'No demo database is configured; writes are disabled.');
-    const requiresSession = !options.public && (isDbConfigured() || options.mutation);
-    const principal = requiresSession ? getPrincipal(request) : undefined;
+    const requiresSession = !options.public && (supabaseAuthMode || isDbConfigured() || options.mutation);
+    const principal = requiresSession ? await resolvePrincipal(request) : undefined;
     if (principal && options.role) requireRole(principal, options.role);
     const data = await action(principal as Principal);
     return NextResponse.json({ ok: true, data }, { status: options.successStatus?.(data) || 200, headers: { 'X-Data-Mode': isDbConfigured() ? 'live_demo' : 'seeded', 'Cache-Control': 'no-store' } });
