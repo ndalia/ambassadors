@@ -19,8 +19,11 @@ AMBASSADORS_SESSION_SECRET=<random value of at least 32 characters>
 
 The integrator supplies `.env.example` and the dependency lockfile. To reset an
 isolated demo, set `AMBASSADORS_DEMO_DATABASE_URL` and run
-`npm run seed -- --confirm-demo-reset`. The command verifies the exact schema and
-Northline demo tenant before applying the seed and never prints credentials.
+`npm run seed -- --confirm-demo-reset`. Export the database URL into the process
+environment; this Node script does not load `.env.local`. The command requires
+`psql`, verifies the exact schema and Northline demo tenant before applying the
+seed, and never prints credentials. Between full demo passes, clear this demo
+site's browser storage to remove the prior campaign marker and saved run links.
 
 Bind the demo server to loopback. Persona sessions deliberately operate only on
 localhost/127.0.0.1 with explicit same-origin actions. This is a local mock identity
@@ -35,8 +38,9 @@ READY: `/api/v1/**`, plus the local session helper below.
 RETURNS: frozen `Result<T>` envelopes. A needs-human order returns HTTP 202 and an
 `OrderAttempt` containing `humanCase.failureCode`, with no completed receipt.
 Completed orders return HTTP 200 with persisted `ActionReceipt`.
-BLOCKED BY: hosted Supabase credentials and hosted identity; no Developer B chat
-was available to message during this implementation.
+BLOCKED BY: hosted Supabase credentials and hosted identity. Developer B's local
+UI integration is merged; its budget and campaign-conflict edge cases are under
+follow-up review.
 
 First select a persona with `POST /api/v1/demo/session`, body
 `{"persona":"maya"}` (or `jordan`, `priya`, `operator_demo`, `manager_demo`).
@@ -92,7 +96,10 @@ The actual local verification used PostgreSQL 17.10, official PostgREST 16.5,
 Supabase JS, and Next.js HTTP routes. `scripts/local-postgrest-proxy.mjs` only
 adapts the `/rest/v1` URL prefix for this local stack; it fabricates no responses.
 This proves local database persistence and HTTP behavior, not a hosted Supabase
-deployment or Developer B's browser journey.
+deployment. B also verified the local browser purchase, operator, manager and
+fresh-consent reuse journey. Independent production UI review confirmed saved
+offers, the explicit purchase dialog, customer access boundaries, event metrics
+and the approved playbook display.
 
 `operatorMinutes` is persisted rounded-up database RPC elapsed time. Its trace
 labels the measurement explicitly; it does not measure operator UI dwell time.
@@ -139,7 +146,8 @@ local HTTP and never resets a database. Both scripts emit token-free summaries.
 
 ## Remaining boundaries
 
-Hosted Supabase and Developer B's complete browser journey need their own
-verification. No model fine-tuning is implemented. The patched Vitest 4.1.12 and
+Hosted Supabase and hosted identity remain unconfigured. Local browser review
+and local Postgres persistence do not establish hosted behavior. No model
+fine-tuning is implemented. The patched Vitest 4.1.12 and
 official split protocol SDKs are integrator-owned dependency changes; the merged
 lockfile was independently installed and audited with zero findings.
