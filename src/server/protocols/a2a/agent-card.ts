@@ -1,6 +1,9 @@
 import { A2A_PROTOCOL_VERSION, type AgentCard } from '@a2a-js/sdk';
+import { getHostedAppOrigin } from '../../hosted-auth';
+import { isSupabaseAuthMode } from '../../auth';
 
 export function publicRequestOrigin(request: Request): string {
+  if (isSupabaseAuthMode()) return getHostedAppOrigin();
   const url = new URL(request.url);
   return `${url.protocol}//${request.headers.get('host') || url.host}`;
 }
@@ -24,7 +27,7 @@ export function buildAgentCard(origin: string): AgentCard {
         scheme: {
           $case: 'httpAuthSecurityScheme',
           value: {
-            description: 'Local demo bearer token, bound to one customer profile and an explicit expiry.',
+            description: 'Customer-scoped opaque bearer delegation with an explicit expiry. Hosted delegations are persisted and revocable; local mode uses a server-configured demo token.',
             scheme: 'Bearer',
             bearerFormat: 'opaque',
           },

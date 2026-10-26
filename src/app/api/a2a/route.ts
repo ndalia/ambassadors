@@ -3,7 +3,7 @@ import { ServerCallContext } from '@a2a-js/sdk/server';
 import { AppError } from '../../../server/errors';
 import { isDbConfigured } from '../../../server/db';
 import { getCustomer } from '../../../server/repositories/reads';
-import { requireExternalAgent } from '../../../server/policies/external-agent';
+import { resolveExternalAgent } from '../../../server/policies/external-agent';
 import { readBodyText } from '../../../server/http';
 import { EXTERNAL_AGENT_CONTEXT_KEY } from '../../../server/protocols/a2a/recommendation-executor';
 import { getA2AServer } from '../../../server/protocols/a2a/server';
@@ -97,7 +97,7 @@ function streamResponse(events: AsyncGenerator<unknown, void, undefined>): Respo
 
 export async function POST(request: Request): Promise<Response> {
   try {
-    const principal = requireExternalAgent(request);
+    const principal = await resolveExternalAgent(request);
     if (!isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'The isolated demo database is required.');
     const customer = await getCustomer(principal.customerId);
     if (!customer || !customer.consented) {

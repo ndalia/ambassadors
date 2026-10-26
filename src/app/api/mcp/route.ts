@@ -1,7 +1,7 @@
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { getDb } from '../../../server/db';
 import { AppError } from '../../../server/errors';
-import { requireExternalAgent } from '../../../server/policies/external-agent';
+import { resolveExternalAgent } from '../../../server/policies/external-agent';
 import { createMcpServer } from '../../../server/protocols/mcp/server';
 import { getCustomer } from '../../../server/repositories/reads';
 
@@ -9,7 +9,7 @@ export const runtime = 'nodejs';
 
 async function route(request: Request): Promise<Response> {
   try {
-    const principal = requireExternalAgent(request);
+    const principal = await resolveExternalAgent(request);
     getDb();
     const customer = await getCustomer(principal.customerId);
     if (!customer?.consented) throw new AppError('UNAUTHORIZED', 'The delegated customer is unavailable or has withdrawn consent.');
