@@ -107,7 +107,7 @@ describe('getPersistedRecommendationSet', () => {
     await expect(getPersistedRecommendationSet('fall-edit', 'maya', maya)).resolves.toEqual({
       campaignId: 'fall-edit',
       customerId: 'maya',
-      generatedAt: '2026-10-26T11:45:12.123-07:00',
+      generatedAt: '2026-10-26T18:45:12.123Z',
       recommendations: [
         { productId: 'shirt-navy-01', score: 67, reason: 'Stored reason B.' },
         { productId: 'denim-wide-01', score: 61, reason: 'Stored reason A.' },
@@ -130,11 +130,17 @@ describe('getPersistedRecommendationSet', () => {
     });
   });
 
-  it('preserves PostgreSQL timestamp precision in an older snapshot', async () => {
+  it.each([
+    ['2026-10-26T18:45:12.123+00:00', '2026-10-26T18:45:12.123Z'],
+    ['2026-10-26T11:45:12.123-07:00', '2026-10-26T18:45:12.123Z'],
+    ['2026-10-26T18:45:12.123456+00:00', '2026-10-26T18:45:12.123Z'],
+    ['2026-10-26T11:45:12.123456-07:00', '2026-10-26T18:45:12.123Z'],
+    ['2026-10-26T18:45:12.123000+00:00', '2026-10-26T18:45:12.123Z'],
+  ])('canonicalizes PostgreSQL timestamp %s to millisecond UTC form %s', async (storedTimestamp, expectedTimestamp) => {
     mocks.recommendationSet = recommendationRow([{ productId: 'tee-black-01', score: 50, reason: 'Saved explanation.' }]);
-    mocks.recommendationSet.data!.generated_at = '2026-10-26T18:45:12.123456+00:00';
+    mocks.recommendationSet.data!.generated_at = storedTimestamp;
     expect((await getPersistedRecommendationSet('fall-edit', 'maya', maya)).generatedAt)
-      .toBe('2026-10-26T18:45:12.123456+00:00');
+      .toBe(expectedTimestamp);
   });
 
   it('hides another customer’s set from a customer principal', async () => {
