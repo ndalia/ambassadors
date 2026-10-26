@@ -20,7 +20,8 @@ Open `http://127.0.0.1:3000` or `/landing.html`. For current backend behavior an
 After a full database reset, clear localStorage for the demo origin before repeating the browser walkthrough; launch state and saved run links live in the browser and survive a database reset. Set `AMBASSADORS_DEMO_URL` explicitly to the URL and port where the demo server is running when using verification scripts.
 
 ## Common pitfalls
-- Missing migrations or database configuration: the UI reads fixtures and mutations return `NOT_CONFIGURED`.
+- Missing database configuration: the UI reads fixtures and mutations return `NOT_CONFIGURED`.
+- Missing migrations on a configured database: requests return database errors and do not fall back to fixtures.
 - A2A is a separate protocol surface, not `/api/v1`.
 - Agent Lab is illustrative and sends no A2A or MCP request; verify those endpoints with the official-client scripts documented in `src/server/README.md`.
 - `A2UI-style` means interactive cards; if implementing formal A2UI renderer, declare actual protocol version supported and test it.
