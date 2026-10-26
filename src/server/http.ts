@@ -8,10 +8,8 @@ export { AppError } from './errors';
 
 const statuses: Record<string, number> = { NOT_CONFIGURED: 503, NOT_FOUND: 404, INVALID_INPUT: 400, UNAUTHORIZED: 403, CONSENT_REQUIRED: 403, INSUFFICIENT_STOCK: 409, STORE_FULFILLMENT_RULE_MISSING: 409, APPROVAL_REQUIRED: 403, CONFLICT: 409, IDEMPOTENCY_REPLAY: 409 };
 
-export async function body<T>(request: Request, schema: ZodType<T>): Promise<T> {
-  if (!request.headers.get('content-type')?.startsWith('application/json')) throw new AppError('INVALID_INPUT', 'Use application/json.');
-  const limit = 16_384;
-  if (Number(request.headers.get('content-length') || 0) > limit) throw new AppError('INVALID_INPUT', 'Request is too large.');
+export async function readBodyText(request: Request, limit = 16_384): Promise<string> {
+  if (Number(request.headers.get('content-length') || 0) > limit) throw new AppError('INVALID_INPUT', 'Request is too large.', { maxBytes: limit });
   const reader = request.body?.getReader();
   if (!reader) throw new AppError('INVALID_INPUT', 'A JSON body is required.');
   const chunks: Uint8Array[] = [];
@@ -23,12 +21,17 @@ export async function body<T>(request: Request, schema: ZodType<T>): Promise<T> 
       size += value.byteLength;
       if (size > limit) {
         await reader.cancel();
-        throw new AppError('INVALID_INPUT', 'Request is too large.');
+        throw new AppError('INVALID_INPUT', 'Request is too large.', { maxBytes: limit });
       }
       chunks.push(value);
     }
   } finally { reader.releaseLock(); }
-  const text = Buffer.concat(chunks).toString('utf8');
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+export async function body<T>(request: Request, schema: ZodType<T>): Promise<T> {
+  if (!request.headers.get('content-type')?.startsWith('application/json')) throw new AppError('INVALID_INPUT', 'Use application/json.');
+  const text = await readBodyText(request);
   try { return schema.parse(JSON.parse(text)); }
   catch (error) {
     if (error instanceof ZodError || error instanceof SyntaxError) throw new AppError('INVALID_INPUT', 'Request body does not match the endpoint contract.');

@@ -1,0 +1,39 @@
+import { McpServer } from '@modelcontextprotocol/server';
+import { z } from 'zod';
+import { AppError } from '../../errors';
+import type { ExternalAgentPrincipal } from '../../policies/external-agent';
+import { catalogSearch, createSimulatedOrder, inventoryCheck } from '../../tools/commerce';
+import { id, idempotencyKey } from '../../validation';
+
+export function createMcpServer(principal: ExternalAgentPrincipal): McpServer {
+  const server = new McpServer({ name: 'ambassadors-mcp-server', version: '0.1.0' });
+  const read = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+  const respond = async (action: () => Promise<unknown>) => {
+    try {
+      const result = { ok: true, data: await action() };
+      return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: result };
+    } catch (error) {
+      const typed = error instanceof AppError ? error : new AppError('INTERNAL_ERROR', 'The simulated business tool could not complete.');
+      const result = { ok: false, error: { code: typed.code, message: typed.message } };
+      return { isError: true, content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: result };
+    }
+  };
+  server.registerTool('catalog_search', {
+    title: 'Search the simulated catalog',
+    description: 'Search Northline demo products by name, category, color or style. Returns current server prices; no purchase is made.',
+    inputSchema: z.object({ query: z.string().max(120).default(''), limit: z.number().int().min(1).max(30).default(10), offset: z.number().int().min(0).max(10000).default(0) }).strict(),
+    annotations: read,
+  }, input => respond(() => catalogSearch(input.query, input.limit, input.offset)));
+  server.registerTool('inventory_check', {
+    title: 'Check simulated inventory',
+    description: 'Read current ONLINE and SF-STORE stock for one product in the configured Northline demo organization.',
+    inputSchema: z.object({ productId: id }).strict(), annotations: read,
+  }, input => respond(() => inventoryCheck(input.productId)));
+  server.registerTool('create_simulated_order', {
+    title: 'Create a consented simulated order',
+    description: 'Requires an external delegation with purchase scope plus a separate customer-issued scoped consent token. Uses server prices, atomic stock and idempotency. May return a persisted human-required case instead of a completed receipt. Never charges money.',
+    inputSchema: z.object({ productId: id, qty: z.number().int().min(1).max(100), authorizationToken: z.string().min(32).max(512), idempotencyKey }).strict(),
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  }, input => respond(() => createSimulatedOrder({ customerId: principal.customerId, orgId: principal.orgId, actor: 'personal_agent', allowPurchases: principal.allowPurchases }, input)));
+  return server;
+}

@@ -1,0 +1,242 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { POST } from '../../src/app/api/mcp/route';
+
+const mocks = vi.hoisted(() => ({
+  getDb: vi.fn(),
+  rpc: vi.fn(),
+  getCatalog: vi.fn(),
+  getCustomer: vi.fn(),
+}));
+
+vi.mock('../../src/server/db', () => ({
+  getDb: mocks.getDb,
+  rpc: mocks.rpc,
+  ORG_ID: 'northline',
+}));
+
+vi.mock('../../src/server/repositories/reads', () => ({
+  getCatalog: mocks.getCatalog,
+  getCustomer: mocks.getCustomer,
+}));
+
+const endpoint = new URL('http://localhost:3007/api/mcp');
+const agentToken = 'external-demo-token-only-at-least-32-characters';
+const consentToken = 'scoped-customer-consent-token-at-least-32-characters';
+const product = {
+  id: 'denim-wide-01',
+  name: 'Wide Leg Denim',
+  category: 'Denim',
+  color: 'navy',
+  tags: ['wide-leg', 'classic'],
+  priceCents: 8900,
+  isSale: true,
+  imageHint: 'navy Denim',
+};
+const completedAttempt = {
+  run: { id: 'run-mcp-1', customerId: 'maya', state: 'completed', task: 'Create a simulated order', events: [] },
+  orderId: 'order-mcp-1',
+  receipt: {
+    id: 'receipt-mcp-1',
+    runId: 'run-mcp-1',
+    kind: 'simulated_order',
+    completedAt: '2026-10-26T12:00:00.000Z',
+    simulated: true,
+    totalCents: 8900,
+    status: 'completed',
+    productId: product.id,
+  },
+};
+
+type ActiveClient = { client: Client; transport: StreamableHTTPClientTransport };
+const activeClients: ActiveClient[] = [];
+const routeStatuses: number[] = [];
+
+function clientFor(bearer?: string, legacy = false): ActiveClient {
+  const transport = new StreamableHTTPClientTransport(endpoint, {
+    ...(bearer ? { requestInit: { headers: { authorization: `Bearer ${bearer}` } } } : {}),
+    fetch: async (input, init) => {
+      const response = await POST(new Request(input, init));
+      routeStatuses.push(response.status);
+      return response;
+    },
+  });
+  const client = new Client({ name: 'ambassadors-mcp-interoperability-test', version: '1.0.0' }, { versionNegotiation: { mode: legacy ? 'legacy' : { pin: '2026-07-28' } } });
+  const active = { client, transport };
+  activeClients.push(active);
+  return active;
+}
+
+function rpcCalls(name: string): Array<[string, Record<string, unknown>]> {
+  return (mocks.rpc.mock.calls as unknown as Array<[string, Record<string, unknown>]>).filter(([called]) => called === name);
+}
+
+beforeEach(() => {
+  vi.stubEnv('AMBASSADORS_AGENT_TOKEN', agentToken);
+  vi.stubEnv('AMBASSADORS_AGENT_CUSTOMER_ID', 'maya');
+  vi.stubEnv('AMBASSADORS_AGENT_EXPIRES_AT', new Date(Date.now() + 60 * 60 * 1000).toISOString());
+  vi.stubEnv('AMBASSADORS_AGENT_ALLOW_PURCHASES', 'false');
+
+  const inventoryQuery = {
+    select: vi.fn(),
+    eq: vi.fn(),
+    order: vi.fn().mockResolvedValue({
+      data: [{ location_id: 'ONLINE', qty: 0 }, { location_id: 'SF-STORE', qty: 3 }],
+      error: null,
+    }),
+  };
+  inventoryQuery.select.mockReturnValue(inventoryQuery);
+  inventoryQuery.eq.mockReturnValue(inventoryQuery);
+  mocks.getDb.mockReturnValue({ from: vi.fn(() => inventoryQuery) });
+  mocks.getCatalog.mockResolvedValue([product]);
+  mocks.getCustomer.mockResolvedValue({ id: 'maya', name: 'Maya Chen', consented: true });
+  mocks.rpc.mockImplementation(async (name: string) => name === 'ambassadors_agent_order' ? completedAttempt : 'event-mcp-id');
+  routeStatuses.length = 0;
+});
+
+afterEach(async () => {
+  await Promise.all(activeClients.splice(0).map(async ({ client, transport }) => {
+    try { await client.close(); } catch { /* failed authentication has no open session */ }
+    try { await transport.close(); } catch { /* close is best-effort after failed connect */ }
+  }));
+  vi.unstubAllEnvs();
+  vi.clearAllMocks();
+});
+
+describe('official MCP Streamable HTTP interoperability', () => {
+  it('retains stateless compatibility with a 2025-era SDK handshake', async () => {
+    const { client, transport } = clientFor(agentToken, true);
+    await client.connect(transport);
+    expect(client.getNegotiatedProtocolVersion()).toBe('2025-11-25');
+    expect((await client.listTools()).tools).toHaveLength(3);
+  });
+  it('negotiates, discovers all tools, and calls catalog and inventory through the real route', async () => {
+    const { client, transport } = clientFor(agentToken);
+    await client.connect(transport);
+
+    const discovery = await client.listTools();
+    expect(client.getNegotiatedProtocolVersion()).toBe('2026-07-28');
+    expect(discovery.tools.map(tool => tool.name).sort()).toEqual([
+      'catalog_search',
+      'create_simulated_order',
+      'inventory_check',
+    ]);
+
+    const catalogResult = await client.callTool({
+      name: 'catalog_search',
+      arguments: { query: 'wide', limit: 5, offset: 0 },
+    });
+    expect(catalogResult.isError).not.toBe(true);
+    expect(catalogResult.structuredContent).toMatchObject({
+      ok: true,
+      data: { products: [product], total: 1, simulated: true },
+    });
+
+    const inventoryResult = await client.callTool({
+      name: 'inventory_check',
+      arguments: { productId: product.id },
+    });
+    expect(inventoryResult.structuredContent).toMatchObject({
+      ok: true,
+      data: {
+        productId: product.id,
+        locations: [{ locationId: 'ONLINE', qty: 0 }, { locationId: 'SF-STORE', qty: 3 }],
+        simulated: true,
+      },
+    });
+    expect(rpcCalls('ambassadors_emit_event').map(([, args]) => args.p_tool_name).sort()).toEqual([
+      'catalog_search',
+      'inventory_check',
+    ]);
+  });
+
+  it('refuses a purchase when the delegated agent has read-only scope', async () => {
+    const { client, transport } = clientFor(agentToken);
+    await client.connect(transport);
+
+    const result = await client.callTool({
+      name: 'create_simulated_order',
+      arguments: {
+        productId: product.id,
+        qty: 1,
+        authorizationToken: consentToken,
+        idempotencyKey: 'mcp-readonly-order-001',
+      },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({ ok: false, error: { code: 'UNAUTHORIZED' } });
+    expect(rpcCalls('ambassadors_agent_order')).toHaveLength(0);
+  });
+
+  it('rejects forged identity and price arguments, then passes scoped consent to the canonical order RPC', async () => {
+    vi.stubEnv('AMBASSADORS_AGENT_ALLOW_PURCHASES', 'true');
+    const { client, transport } = clientFor(agentToken);
+    await client.connect(transport);
+
+    let forgedRequestRejected = false;
+    try {
+      const forged = await client.callTool({
+        name: 'create_simulated_order',
+        arguments: {
+          productId: product.id,
+          qty: 1,
+          authorizationToken: consentToken,
+          idempotencyKey: 'mcp-forged-order-001',
+          customerId: 'jordan',
+          orgId: 'other-organization',
+          agentId: 'manager_demo',
+          priceCents: 1,
+        },
+      });
+      forgedRequestRejected = forged.isError === true
+        || (forged.structuredContent as { ok?: boolean } | undefined)?.ok === false;
+    } catch {
+      forgedRequestRejected = true;
+    }
+    expect(forgedRequestRejected).toBe(true);
+    expect(rpcCalls('ambassadors_agent_order')).toHaveLength(0);
+
+    const accepted = await client.callTool({
+      name: 'create_simulated_order',
+      arguments: {
+        productId: product.id,
+        qty: 1,
+        authorizationToken: consentToken,
+        idempotencyKey: 'mcp-consented-order-001',
+      },
+    });
+    expect(accepted.isError).not.toBe(true);
+    expect(accepted.structuredContent).toMatchObject({
+      ok: true,
+      data: { receipt: { totalCents: 8900, status: 'completed', simulated: true } },
+    });
+
+    const orderCall = rpcCalls('ambassadors_agent_order');
+    expect(orderCall).toHaveLength(1);
+    expect(orderCall[0][1]).toEqual({
+      p_org: 'northline',
+      p_customer: 'maya',
+      p_principal: 'personal_agent_demo',
+      p_payload: {
+        customerId: 'maya',
+        productId: product.id,
+        qty: 1,
+        authorizationToken: consentToken,
+        idempotencyKey: 'mcp-consented-order-001',
+      },
+      p_retry: false,
+    });
+  });
+
+  it('rejects missing or expired bearer authorization during official client initialization', async () => {
+    const missing = clientFor();
+    await expect(missing.client.connect(missing.transport)).rejects.toThrow();
+    expect(routeStatuses[0]).toBe(401);
+
+    vi.stubEnv('AMBASSADORS_AGENT_EXPIRES_AT', new Date(Date.now() - 1).toISOString());
+    const expired = clientFor(agentToken);
+    await expect(expired.client.connect(expired.transport)).rejects.toThrow();
+    expect(routeStatuses.at(-1)).toBe(401);
+  });
+});
