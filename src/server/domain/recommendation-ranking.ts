@@ -4,6 +4,7 @@ import type { ProductStock } from '../repositories/reads';
 export type RecommendationProvenance = {
   productId: string;
   score: number;
+  reason: string;
   styleMatches: string[];
   colorMatch: boolean;
   withinBudget: boolean;
@@ -38,6 +39,7 @@ export function rankRecommendations(customer: Customer, inventory: ProductStock[
       provenance: {
         productId: product.id,
         score,
+        reason,
         styleMatches,
         colorMatch,
         withinBudget,
