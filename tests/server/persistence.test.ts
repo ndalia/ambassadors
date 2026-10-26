@@ -19,9 +19,11 @@ function sql<T = unknown>(statement: string): T {
 function call<T = any>(name: string, actor: string, payload: object, extra = ''): T {
   return sql<T>(`select public.${name}('northline',${literal(actor)},${json(payload)}${extra});`);
 }
-function runSql(statement: string) {
+function runSql(statement: string, applicationName?: string) {
   return new Promise<{ code: number | null; output: string; stderr: string }>((resolve) => {
-    const child = spawn(psql, ['-X', '-qAt', '-d', database!, '-v', 'ON_ERROR_STOP=1']);
+    const child = spawn(psql, ['-X', '-qAt', '-d', database!, '-v', 'ON_ERROR_STOP=1'], {
+      env: applicationName ? { ...process.env, PGAPPNAME: applicationName } : process.env,
+    });
     let output = '';
     let stderr = '';
     child.stdout.on('data', chunk => { output += chunk; });
@@ -29,6 +31,31 @@ function runSql(statement: string) {
     child.on('close', code => resolve({ code, output, stderr }));
     child.stdin.end(statement);
   });
+}
+async function waitForSqlCondition(statement: string, message: string, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (sql<boolean>(statement)) return;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  throw new Error(message);
+}
+function holdInventoryLock(productId: string, locationId: string, applicationName: string) {
+  const query = runSql(`begin;
+    select qty from public.inventory where org_id='northline' and product_id=${literal(productId)} and location_id=${literal(locationId)} for update;
+    select pg_sleep(30);
+    commit;`, applicationName);
+  return {
+    query,
+    waitUntilHolding: () => waitForSqlCondition(
+      `select exists(select 1 from pg_stat_activity where datname=current_database() and application_name=${literal(applicationName)} and wait_event='PgSleep')`,
+      'The inventory locker did not acquire its row lock.',
+    ),
+    async release() {
+      sql<boolean>(`select coalesce(bool_or(pg_terminate_backend(pid)),false) from pg_stat_activity where datname=current_database() and application_name=${literal(applicationName)}`);
+      return query;
+    },
+  };
 }
 const consent = (productId = 'denim-wide-01', key = 'consent-test-001', customerId = 'maya') => call('ambassadors_consent', customerId, { customerId, productId, maxPriceCents: 15000, idempotencyKey: key });
 const order = (token: string, key = 'purchase-test-001', productId = 'denim-wide-01', qty = 1) => call('ambassadors_order', 'maya', { customerId: 'maya', productId, qty, authorizationToken: token, idempotencyKey: key });
@@ -123,6 +150,82 @@ describe.skipIf(!database)('real Postgres persisted workflow', () => {
     expect(() => resolve(attempt)).toThrow('CONSENT_REQUIRED');
     expect(count('human_interventions')).toBe(0);
   });
+
+  it('rejects a direct order when its consent expires while waiting for inventory', async () => {
+    const approval = consent('tee-black-01', 'expiry-direct-lock-consent');
+    const locker = holdInventoryLock('tee-black-01', 'ONLINE', 'ambassadors-direct-expiry-locker');
+    let attempt: Promise<{ code: number | null; output: string; stderr: string }> | undefined;
+    try {
+      await locker.waitUntilHolding();
+      sql("update demo_consents set expires_at=clock_timestamp()+interval '5 seconds' where org_id='northline';");
+      const resolverName = 'ambassadors-direct-expiry-resolver';
+      attempt = runSql(`select public.ambassadors_order('northline','maya',${json({
+        customerId: 'maya', productId: 'tee-black-01', qty: 1,
+        authorizationToken: approval.authorizationToken, idempotencyKey: 'expiry-direct-lock-order',
+      })},false);`, resolverName);
+      await waitForSqlCondition(
+        `select exists(select 1 from pg_stat_activity where datname=current_database() and application_name=${literal(resolverName)} and wait_event_type='Lock')`,
+        'The direct order never waited on the held inventory row.',
+      );
+      await waitForSqlCondition(
+        "select coalesce(bool_and(expires_at<=clock_timestamp()),false) from public.demo_consents where org_id='northline'",
+        'The direct-order consent did not expire while inventory was locked.',
+        8000,
+      );
+      await locker.release();
+      const result = await attempt;
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain('CONSENT_REQUIRED');
+      expect(count('orders')).toBe(0);
+      expect(count('agent_runs')).toBe(0);
+      expect(count('action_receipts')).toBe(0);
+      expect(sql<number>("select qty from inventory where org_id='northline' and product_id='tee-black-01' and location_id='ONLINE';")).toBe(12);
+      expect(sql<boolean>("select used_run_id is null from demo_consents where org_id='northline';")).toBe(true);
+    } finally {
+      await locker.release();
+      if (attempt) await attempt;
+    }
+  }, 20_000);
+
+  it('rejects pending-case resolution when its consent expires while waiting for store stock', async () => {
+    const attempt = pendingCase();
+    const locker = holdInventoryLock('denim-wide-01', 'SF-STORE', 'ambassadors-resolve-expiry-locker');
+    let resolution: Promise<{ code: number | null; output: string; stderr: string }> | undefined;
+    try {
+      await locker.waitUntilHolding();
+      sql("update demo_consents set expires_at=clock_timestamp()+interval '5 seconds' where org_id='northline';");
+      const resolverName = 'ambassadors-resolve-expiry-resolver';
+      const input = {
+        operatorId: 'operator_demo',
+        resolution: 'Complete under the existing Northline store fulfillment policy.',
+        storeId: 'SF-STORE',
+        evidence: 'SF-STORE stock verified; standing policy permits this consented order.',
+        idempotencyKey: 'expiry-resolution-lock-case',
+      };
+      resolution = runSql(`select public.ambassadors_resolve('northline','operator_demo',${literal(attempt.humanCase.id)}::uuid,${json(input)});`, resolverName);
+      await waitForSqlCondition(
+        `select exists(select 1 from pg_stat_activity where datname=current_database() and application_name=${literal(resolverName)} and wait_event_type='Lock')`,
+        'Case resolution never waited on the held store inventory row.',
+      );
+      await waitForSqlCondition(
+        "select coalesce(bool_and(expires_at<=clock_timestamp()),false) from public.demo_consents where org_id='northline'",
+        'The resolution consent did not expire while store inventory was locked.',
+        8000,
+      );
+      await locker.release();
+      const result = await resolution;
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain('CONSENT_REQUIRED');
+      expect(count('action_receipts')).toBe(0);
+      expect(count('human_interventions')).toBe(0);
+      expect(sql<string>("select to_json(state) from human_cases where org_id='northline';")).toBe('pending');
+      expect(sql<string>("select to_json(state) from agent_runs where org_id='northline';")).toBe('needs_human');
+      expect(sql<number>("select qty from inventory where org_id='northline' and product_id='denim-wide-01' and location_id='SF-STORE';")).toBe(3);
+    } finally {
+      await locker.release();
+      if (resolution) await resolution;
+    }
+  }, 20_000);
 
   it('prevents duplicate resolution under a new idempotency key', () => {
     const attempt = pendingCase();
