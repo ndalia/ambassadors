@@ -4,7 +4,7 @@ import { campaignExists, getCatalogWithStock, getCustomer, saveRecommendationSet
 import { rankRecommendations } from './recommendation-ranking';
 export { rankRecommendations } from './recommendation-ranking';
 
-export async function previewCampaign(campaignId: string, customerId: string): Promise<RecommendationSet> {
+export async function previewCampaign(campaignId: string, customerId: string, actorId: string): Promise<RecommendationSet> {
   if (!(await campaignExists(campaignId))) throw new AppError('NOT_FOUND', 'Campaign not found.');
   const customer = await getCustomer(customerId);
   if (!customer) throw new AppError('NOT_FOUND', 'Customer not found.');
@@ -15,6 +15,6 @@ export async function previewCampaign(campaignId: string, customerId: string): P
     generatedAt: new Date().toISOString(),
     recommendations: ranked.recommendations,
   };
-  await saveRecommendationSet(set, ranked.provenance);
-  return set;
+  const generatedAt = await saveRecommendationSet(set, ranked.provenance, actorId);
+  return { ...set, generatedAt };
 }

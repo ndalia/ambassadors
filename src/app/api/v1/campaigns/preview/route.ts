@@ -9,8 +9,8 @@ const requestSchema = z.object({
 }).strict();
 
 export async function POST(request: Request) {
-  return handle(request, async () => {
+  return handle(request, async principal => {
     const input = await body(request, requestSchema);
-    return previewCampaign(input.campaignId, input.customerId);
+    return previewCampaign(input.campaignId, input.customerId, principal.actorId);
   }, { role: 'staff', mutation: true });
 }
