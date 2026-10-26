@@ -42,9 +42,11 @@ type HostedAuthSession = {
 | `POST /api/v1/auth/logout` | `{}` | `Result<{ signedOut: true }>`; clears auth cookies |
 
 Auth/access/refresh tokens are carried only in cookies and never returned in JSON,
-URLs, or logs. Cookies are `HttpOnly` and `SameSite=Strict`; hosted cookies must
-also be `Secure`. Any insecure-cookie exception is limited to loopback in local
-mode. Require `Origin` to exactly match the configured `AMBASSADORS_APP_ORIGIN`
+URLs, or logs. Cookies are `HttpOnly` and `SameSite=Strict`. Non-loopback hosted
+origins must use HTTPS and `Secure` cookies. For loopback development, cookies may
+omit `Secure`, including when `AMBASSADORS_AUTH_MODE=supabase` is used for
+backend-only end-to-end tests against real Supabase Auth; this transport exception
+does not enable local mock authentication. Require `Origin` to exactly match the configured `AMBASSADORS_APP_ORIGIN`
 on every auth mutation (`login`, `refresh`, and `logout`) and every
 cookie-authenticated state-changing request. Do not provide public signup or
 accept role or tenant selection during login. Keep `SUPABASE_SERVICE_ROLE_KEY`

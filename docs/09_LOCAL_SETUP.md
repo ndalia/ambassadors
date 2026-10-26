@@ -12,7 +12,7 @@ npm run dev -- --hostname 127.0.0.1 --port 3000
 Open `http://127.0.0.1:3000` or `/landing.html`. For current backend behavior and required server-only settings, see [`src/server/README.md`](../src/server/README.md).
 
 ## Authentication mode
-`AMBASSADORS_AUTH_MODE=local` enables loopback-only demo personas and the environment-configured agent demo token. For hosted login, set `AMBASSADORS_AUTH_MODE=supabase`, set `AMBASSADORS_APP_ORIGIN` to the exact HTTPS origin used by the app, and configure `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` in the server environment. Keep the service-role key server-only; hosted users must have a server-side role binding. Hosted A2A/MCP uses customer-issued persisted delegations. There is no public signup or client-selected role.
+`AMBASSADORS_AUTH_MODE=local` with `AMBASSADORS_LOCAL_DEMO=true` enables loopback-only demo personas and the environment-configured agent demo token. For hosted login, set `AMBASSADORS_AUTH_MODE=supabase`, set `AMBASSADORS_APP_ORIGIN` to the exact app origin, and configure `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` in the server environment. Non-loopback hosted origins require HTTPS. Loopback HTTP may be used for local backend-only end-to-end tests in supabase mode against real Supabase Auth; that does not enable local personas. Keep the service-role key server-only; hosted users must have a server-side role binding. Hosted A2A/MCP uses customer-issued persisted delegations. There is no public signup or client-selected role.
 
 ## Database-backed demo
 1. Create a **demo-only** Supabase project.
