@@ -1,3 +1,15 @@
-import { customers } from '@/fixtures/demo-data';
-import { NextResponse } from 'next/server';
-export async function GET(_req:Request, {params}:{params:Promise<{id:string}>}) { const {id}=await params; const c=customers.find(c=>c.id===id); return c?NextResponse.json({ok:true,data:c}):NextResponse.json({ok:false,error:{code:'NOT_FOUND',message:'Customer not found'}},{status:404}); }
+import { getCustomer } from '../../../../../server/repositories/reads';
+import { AppError, handle } from '../../../../../server/http';
+import { isDbConfigured } from '../../../../../server/db';
+
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  return handle(request, async (principal) => {
+    if (isDbConfigured() && principal.role === 'customer' && principal.customerId !== id) {
+      throw new AppError('UNAUTHORIZED', 'Customers can only view their own profile.');
+    }
+    const customer = await getCustomer(id);
+    if (!customer) throw new AppError('NOT_FOUND', 'Customer not found.');
+    return customer;
+  });
+}

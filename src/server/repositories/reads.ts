@@ -1,0 +1,217 @@
+import type {
+  AgentEvent,
+  AgentRun,
+  Customer,
+  DashboardMetrics,
+  HumanCase,
+  Playbook,
+  Product,
+  RecommendationSet,
+} from '../../contracts';
+import { customers, products, sampleCases, samplePlaybooks, seededMetrics } from '../../fixtures/demo-data';
+import { AppError } from '../http';
+import { getDb, isDbConfigured, ORG_ID, rpc } from '../db';
+
+export type ProductStock = { product: Product; onlineQty: number; storeQty: number };
+
+function queryFailure(message: string): never {
+  throw new AppError('INTERNAL_ERROR', message);
+}
+
+function mapCustomer(row: Record<string, unknown>): Customer {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    segment: row.segment as Customer['segment'],
+    preferredStyles: (row.preferred_styles as string[]) ?? [],
+    preferredColors: (row.preferred_colors as string[]) ?? [],
+    size: String(row.size),
+    budgetCents: Number(row.budget_cents),
+    ...(row.last_purchased ? { lastPurchased: String(row.last_purchased) } : {}),
+    consented: Boolean(row.consented),
+  };
+}
+
+function mapProduct(row: Record<string, unknown>): Product {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    category: String(row.category),
+    color: String(row.color),
+    tags: (row.tags as string[]) ?? [],
+    priceCents: Number(row.price_cents),
+    isSale: Boolean(row.is_sale),
+    imageHint: `${String(row.color)} ${String(row.category)}`,
+  };
+}
+
+function mapCase(row: Record<string, unknown>): HumanCase {
+  return {
+    id: String(row.id),
+    runId: String(row.run_id),
+    customerId: String(row.customer_id),
+    failureCode: String(row.failure_code),
+    state: row.state as HumanCase['state'],
+    productId: String(row.product_id),
+    summary: String(row.summary),
+    ...(row.location_suggestion ? { locationSuggestion: String(row.location_suggestion) } : {}),
+    ...(row.operator_minutes != null ? { operatorMinutes: Number(row.operator_minutes) } : {}),
+    ...(row.resolution ? { resolution: String(row.resolution) } : {}),
+    ...(row.evidence ? { evidence: String(row.evidence) } : {}),
+  };
+}
+
+function mapPlaybook(row: Record<string, unknown>): Playbook {
+  const conditions = (row.conditions as Record<string, unknown> | null) ?? {};
+  return {
+    id: String(row.id),
+    code: String(row.code),
+    status: row.status as Playbook['status'],
+    description: String(row.description),
+    constraints: {
+      maxOrderValueCents: Number(conditions.max_order_value_cents ?? conditions.maxOrderValueCents ?? 0),
+      storeStockGte: Number(conditions.store_stock_gte ?? conditions.storeStockGte ?? 0),
+      customerConsentRequired: Boolean(row.requires_customer_consent ?? conditions.customerConsentRequired),
+    },
+    ...(row.approved_by ? { approvedBy: String(row.approved_by) } : {}),
+    sourceCaseId: String(row.source_case_id ?? ''),
+    enabled: Boolean(row.enabled),
+  };
+}
+
+const eventTypes = new Set<AgentEvent['type']>([
+  'requested', 'tool_called', 'tool_failed', 'human_case_created', 'human_resolved',
+  'playbook_proposed', 'playbook_approved', 'completed', 'failed',
+]);
+
+function mapEvent(row: Record<string, unknown>): AgentEvent {
+  const rawType = String(row.event_type);
+  const type = eventTypes.has(rawType as AgentEvent['type'])
+    ? rawType as AgentEvent['type']
+    : rawType === 'playbook_reused' || rawType === 'campaign_launched' || rawType === 'offer_personalized'
+      ? 'tool_called'
+      : 'tool_called';
+  const rawActor = String(row.actor_type);
+  const actor: AgentEvent['actor'] = rawActor === 'customer' || rawActor === 'personal_agent' || rawActor === 'operator' || rawActor === 'manager'
+    ? rawActor
+    : 'brand_agent';
+  const redacted = (row.redacted_data as Record<string, unknown> | null) ?? {};
+  return {
+    id: String(row.id),
+    runId: String(row.run_id ?? ''),
+    type,
+    actor,
+    timestamp: String(row.created_at),
+    summary: String(row.summary),
+    ...(row.tool_name || rawType !== type ? { metadata: { ...redacted, ...(row.tool_name ? { toolName: row.tool_name } : {}), ...(rawType !== type ? { sourceEventType: rawType } : {}) } } : Object.keys(redacted).length ? { metadata: redacted } : {}),
+  };
+}
+
+function mapRun(row: Record<string, unknown>, eventRows: Record<string, unknown>[]): AgentRun {
+  return {
+    id: String(row.id),
+    customerId: String(row.customer_id),
+    state: row.state as AgentRun['state'],
+    task: String(row.task),
+    events: eventRows.map(mapEvent),
+    ...(row.receipt_id ? { receiptId: String(row.receipt_id) } : {}),
+  };
+}
+
+export async function getCustomers(): Promise<Customer[]> {
+  if (!isDbConfigured()) return customers;
+  const { data, error } = await getDb().from('customers').select('*').eq('org_id', ORG_ID).order('name');
+  if (error) queryFailure('Could not load customers.');
+  return (data ?? []).map((row) => mapCustomer(row as Record<string, unknown>));
+}
+
+export async function getCustomer(id: string): Promise<Customer | null> {
+  if (!isDbConfigured()) return customers.find((customer) => customer.id === id) ?? null;
+  const { data, error } = await getDb().from('customers').select('*').eq('org_id', ORG_ID).eq('id', id).maybeSingle();
+  if (error) queryFailure('Could not load customer.');
+  return data ? mapCustomer(data as Record<string, unknown>) : null;
+}
+
+export async function getCatalog(): Promise<Product[]> {
+  if (!isDbConfigured()) return products;
+  const { data, error } = await getDb().from('products').select('*').eq('org_id', ORG_ID).order('name');
+  if (error) queryFailure('Could not load catalog.');
+  return (data ?? []).map((row) => mapProduct(row as Record<string, unknown>));
+}
+
+export async function getCatalogWithStock(): Promise<ProductStock[]> {
+  if (!isDbConfigured()) {
+    return products.map((product) => ({
+      product,
+      onlineQty: product.id === 'denim-wide-01' ? 0 : 12,
+      storeQty: product.id === 'denim-wide-01' ? 3 : 5,
+    }));
+  }
+  const db = getDb();
+  const [productResult, inventoryResult] = await Promise.all([
+    db.from('products').select('*').eq('org_id', ORG_ID),
+    db.from('inventory').select('product_id,location_id,qty').eq('org_id', ORG_ID),
+  ]);
+  if (productResult.error || inventoryResult.error) queryFailure('Could not load catalog inventory.');
+  const inventory = new Map<string, { onlineQty: number; storeQty: number }>();
+  for (const row of inventoryResult.data ?? []) {
+    const productId = String(row.product_id);
+    const stock = inventory.get(productId) ?? { onlineQty: 0, storeQty: 0 };
+    if (row.location_id === 'ONLINE') stock.onlineQty = Number(row.qty);
+    if (row.location_id === 'SF-STORE') stock.storeQty = Number(row.qty);
+    inventory.set(productId, stock);
+  }
+  return (productResult.data ?? []).map((row) => ({
+    product: mapProduct(row as Record<string, unknown>),
+    ...(inventory.get(String(row.id)) ?? { onlineQty: 0, storeQty: 0 }),
+  }));
+}
+
+export async function getCases(): Promise<HumanCase[]> {
+  if (!isDbConfigured()) return sampleCases;
+  const { data, error } = await getDb().from('human_cases').select('*').eq('org_id', ORG_ID).order('created_at', { ascending: false });
+  if (error) queryFailure('Could not load cases.');
+  return (data ?? []).map((row) => mapCase(row as Record<string, unknown>));
+}
+
+export async function getPlaybooks(): Promise<Playbook[]> {
+  if (!isDbConfigured()) return samplePlaybooks;
+  const { data, error } = await getDb().from('playbooks').select('*').eq('org_id', ORG_ID).order('created_at', { ascending: false });
+  if (error) queryFailure('Could not load playbooks.');
+  return (data ?? []).map((row) => mapPlaybook(row as Record<string, unknown>));
+}
+
+export async function getRun(id: string): Promise<AgentRun | null> {
+  if (!isDbConfigured()) return null;
+  const db = getDb();
+  const { data: run, error: runError } = await db.from('agent_runs').select('*').eq('org_id', ORG_ID).eq('id', id).maybeSingle();
+  if (runError) queryFailure('Could not load run.');
+  if (!run) return null;
+  const { data: events, error: eventError } = await db.from('agent_events').select('*').eq('org_id', ORG_ID).eq('run_id', id).order('created_at');
+  if (eventError) queryFailure('Could not load run events.');
+  return mapRun(run as Record<string, unknown>, (events ?? []) as Record<string, unknown>[]);
+}
+
+export async function getDashboardMetrics(): Promise<DashboardMetrics> {
+  if (!isDbConfigured()) return seededMetrics;
+  return rpc<DashboardMetrics>('ambassadors_dashboard_metrics', { p_org: ORG_ID });
+}
+
+export async function saveRecommendationSet(set: RecommendationSet, provenance: unknown): Promise<void> {
+  if (!isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Campaign previews require the demo database.');
+  const { error } = await getDb().from('recommendation_sets').upsert({
+    org_id: ORG_ID,
+    campaign_id: set.campaignId,
+    customer_id: set.customerId,
+    ranked_products: provenance,
+    generated_at: set.generatedAt,
+  }, { onConflict: 'org_id,campaign_id,customer_id' });
+  if (error) queryFailure('Could not save campaign preview.');
+}
+
+export async function campaignExists(id: string): Promise<boolean> {
+  if (!isDbConfigured()) return false;
+  const { data, error } = await getDb().from('campaigns').select('id').eq('org_id', ORG_ID).eq('id', id).maybeSingle();
+  if (error) queryFailure('Could not load campaign.');
+  return Boolean(data);
+}
