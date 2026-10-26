@@ -1,8 +1,8 @@
-# Ambassadors — 48-hour MVP build kit
+# Ambassadors — local customer workflow demo
 
 **A self-improving customer relationship OS for human customers and personal agents.**
 
-This repository is a **runnable Next.js starter, frozen shared contracts, demo fixtures, database migration, and a full set of implementation prompts** for two developers working in parallel. It is NOT a completed, production-ready agent platform. The UI starts in illustrative demo mode; Developer A and B build the actual behaviors in the prompts.
+This repository contains an integrated Next.js demo with persisted commerce workflows, operator review, approved playbook reuse, and A2A/MCP endpoints. Purchases and identity are simulated locally; hosted authentication and credentials are not configured. See [`src/server/README.md`](src/server/README.md) for backend setup, behavior, and boundaries.
 
 ## Read first
 
@@ -15,13 +15,14 @@ This repository is a **runnable Next.js starter, frozen shared contracts, demo f
 ## Quick start
 
 ```bash
-npm install
+# Use Node.js 24
+npm ci
 cp .env.example .env.local
-npm run dev
-# open http://localhost:3000
+npm run dev -- --hostname 127.0.0.1 --port 3000
+# open http://127.0.0.1:3000
 ```
 
-The UI loads **seeded example data** without Supabase credentials. The landing-page design from the prior iteration is preserved at `http://localhost:3000/landing.html`. API mutation endpoints are **not implemented by the starter** and must not claim successful execution until Developer A implements them. Connect Supabase for database-backed flows; see `docs/09_LOCAL_SETUP.md`.
+Without database configuration, the UI uses read-only fixtures and mutations return `NOT_CONFIGURED`. For persisted flows, follow [`docs/09_LOCAL_SETUP.md`](docs/09_LOCAL_SETUP.md), then use the [`demo runbook`](docs/06_DEMO_RUNBOOK.md). The landing page is at `http://127.0.0.1:3000/landing.html`.
 
 ## Dev commands
 
@@ -38,8 +39,8 @@ npm run build      # Production build
 2. Customer gets an A2UI-like card experience and explicitly approves a **simulated** purchase.
 3. Online stock / fulfillment rule forces a human-operated case.
 4. Operator resolves it and captures a structured workflow; manager approves reusable playbook.
-5. A similar task now executes autonomously under a **pre-authorized business policy**.
-6. A personal-agent simulator demonstrates A2A (a real compliant A2A endpoint is a phase-2 acceptance criterion).
+5. With fresh customer consent, a similar request can reuse the manager-approved playbook.
+6. A2A and MCP endpoints are available for official-client verification; Agent Lab is an internal illustration and sends no protocol request.
 7. Business console shows event-derived conversions, outcomes, failures, and operator effort.
 
 ## Ownership
