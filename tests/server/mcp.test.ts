@@ -189,6 +189,18 @@ describe('official MCP Streamable HTTP interoperability', () => {
     await expect(client.readResource({ uri: 'ambassadors://customer/profile?customerId=jordan' })).rejects.toThrow();
   });
 
+  it('does not expose the proposed private memory or task capabilities to existing delegations', async () => {
+    const { client, transport } = clientFor(agentToken);
+    await client.connect(transport);
+
+    const templates = await client.listResourceTemplates();
+    expect(templates.resourceTemplates).toEqual([]);
+    await expect(client.readResource({ uri: 'ambassadors://customer/brain' })).rejects.toThrow();
+    await expect(client.readResource({ uri: 'ambassadors://customer/tasks/a-private-task' })).rejects.toThrow();
+    expect(rpcCalls('ambassadors_get_customer_agent_brain')).toHaveLength(0);
+    expect(rpcCalls('ambassadors_get_agent_task')).toHaveLength(0);
+  });
+
   it('refuses a purchase when the delegated agent has read-only scope', async () => {
     const { client, transport } = clientFor(agentToken);
     await client.connect(transport);
