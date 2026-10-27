@@ -86,3 +86,26 @@ credential. Its state contains no token, profile value or proposal content.
 This milestone remains local only. Hosted migration/provider-auth verification,
 new MCP task/memory exposure, A2UI renderer interoperability and negotiated
 A2UI-over-A2A support are separate and are not established by these tests.
+
+## Recorded local checks
+
+At functional commit `2c9d7c1`, the full suite passed **225/225 tests in 31
+files**, with all seven isolated database variables configured and no skips.
+The seven local fixtures were rebuilt from all 14 migrations and fictional
+seed data. Typecheck passed, and the default production build passed in an
+isolated checkout at that exact commit. The focused SQL, official SDK and
+harness-guard suites passed 14/14, 12/12 and 12/12 respectively.
+
+The Supabase CLI security/performance advisor found no warnings or errors on
+the isolated loopback database. This is not a repository security audit.
+Production API port 3015 and PostgREST ports 55444/55445 target only the local
+`ambassadors_a2a_tasks_test` fixture. Public official-SDK discovery succeeded,
+and the unconfigured agent route refused a request with HTTP 503 before any
+task action. ProtoJSON omits default `false` fields; the official decoder
+restores the optional extension's `required: false` value.
+
+The actual authenticated HTTP prepare/restart/resume run is **blocked**: the
+prior local test bearer expired, and the approved milestone excludes creating
+credentials. A bounded local test-bearer approval is pending elsewhere; no
+replacement, renewal, rotation or revocation has occurred. No new live HTTP task
+receipt or hosted provider-auth result is claimed by this verification record.
