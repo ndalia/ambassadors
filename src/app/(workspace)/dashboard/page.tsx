@@ -2,18 +2,20 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowRight, BrainCircuit, CheckCheck, RefreshCw, Users } from 'lucide-react';
+import { ArrowRight, BrainCircuit, CheckCheck, Clock3, Network, RefreshCw, ShoppingBag, Users } from 'lucide-react';
 import { MetricCard } from '@/components/MetricCard';
 import { PageTitle } from '@/components/PageTitle';
 import { useDemoSession } from '@/components/DemoSessionProvider';
-import { errorMessage, getCases, getCustomers, getDashboard, isStaffPersona, type DataMode } from '@/lib/api-client';
-import type { Customer, DashboardMetrics, HumanCase } from '@/contracts';
+import { errorMessage, getCases, getCustomers, getDashboard, getPlaybooks, isStaffPersona, type DataMode } from '@/lib/api-client';
+import { completionRate, failureShare, formatCode } from '@/lib/client/dashboard-format';
+import type { Customer, DashboardMetrics, HumanCase, Playbook } from '@/contracts';
 
 export default function Dashboard() {
   const { persona } = useDemoSession();
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [cases, setCases] = useState<HumanCase[]>([]);
+  const [playbooks, setPlaybooks] = useState<Playbook[]>([]);
   const [dataMode, setDataMode] = useState<DataMode>('unknown');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -23,21 +25,24 @@ export default function Dashboard() {
       setMetrics(null);
       setCustomers([]);
       setCases([]);
+      setPlaybooks([]);
       setLoading(false);
       return;
     }
     setLoading(true);
     setError(null);
     try {
-      const [metricResult, customerResult, caseResult] = await Promise.all([
+      const [metricResult, customerResult, caseResult, playbookResult] = await Promise.all([
         getDashboard(),
         getCustomers(),
         getCases(),
+        getPlaybooks(),
       ]);
       setMetrics(metricResult.data);
       setDataMode(metricResult.dataMode === 'unknown' ? metricResult.data.dataMode : metricResult.dataMode);
       setCustomers(customerResult.data);
       setCases(caseResult.data);
+      setPlaybooks(playbookResult.data);
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -51,12 +56,15 @@ export default function Dashboard() {
     return () => window.removeEventListener('ambassadors:workflow-updated', refresh);
   }, [refresh]);
 
+  const live = dataMode === 'live_demo';
+  const rate = metrics ? completionRate(metrics) : null;
+
   return (
     <>
       <PageTitle
         eyebrow="PLATFORM OVERVIEW"
         title="Customer relationships, rearchitected."
-        description="One intelligence and execution layer for proactive growth, human customers, and personal agents."
+        description="Proactively personal. Executed end-to-end. Ready for human and agent customers."
       />
       {!persona && <div className="notice" role="status">Choose a local demo persona in the header to load workspace data.</div>}
       {persona && !isStaffPersona(persona) && <div className="notice" role="status">Overview metrics are available to the demo operator or manager. Switch personas in the header.</div>}
@@ -64,53 +72,106 @@ export default function Dashboard() {
       {isStaffPersona(persona) && (
         <>
           <div className="data-toolbar">
-            <span className={dataMode === 'live_demo' ? 'source-badge live' : 'source-badge'}>
-              {dataMode === 'live_demo' ? 'Persisted local demo data' : dataMode === 'seeded' ? 'Seeded sample data · not persisted' : 'Data source not reported'}
+            <span className={live ? 'source-badge live' : 'source-badge'}>
+              {live ? 'Persisted local demo data · event-derived' : dataMode === 'seeded' ? 'Seeded sample data · illustrative, not persisted' : 'Data source not reported'}
             </span>
             <button className="button button-secondary" type="button" onClick={() => void refresh()} disabled={loading}>
-              <RefreshCw size={15} /> {loading ? 'Refreshing…' : 'Refresh metrics'}
+              <RefreshCw size={15} aria-hidden="true" /> {loading ? 'Refreshing…' : 'Refresh metrics'}
             </button>
           </div>
           {loading && !metrics ? <div className="panel loading-state" role="status">Loading persisted workflow metrics…</div> : metrics && (
             <>
-              <section className="metric-grid">
-                <MetricCard label="Requests" value={metrics.totalRequests} sub={dataMode === 'live_demo' ? 'Recorded workflow requests' : 'Illustrative sample count'} />
-                <MetricCard label="Completed outcomes" value={metrics.completedOutcomes} sub="Receipt-backed outcomes" icon={<CheckCheck size={18} />} />
-                <MetricCard label="Human escalations" value={metrics.escalations} sub="Cases requiring an operator" icon={<Users size={18} />} />
-                <MetricCard label="Playbook reuses" value={metrics.automatedPlaybookReuses} sub="Approved automated workflows" icon={<BrainCircuit size={18} />} />
+              <section className="metric-grid" aria-label="Outcome metrics">
+                <MetricCard label="Requests" value={metrics.totalRequests} sub={live ? 'Recorded human and agent requests' : 'Illustrative sample count'} />
+                <MetricCard label="Completed outcomes" value={metrics.completedOutcomes} sub={rate === null ? 'Receipt-backed outcomes' : `${rate}% of requests · receipt-backed`} icon={<CheckCheck size={18} aria-hidden="true" />} />
+                <MetricCard label="Human escalations" value={metrics.escalations} sub="Cases requiring an operator" icon={<Users size={18} aria-hidden="true" />} />
+                <MetricCard label="Playbook reuses" value={metrics.automatedPlaybookReuses} sub="Runs completed by an approved playbook" icon={<BrainCircuit size={18} aria-hidden="true" />} />
               </section>
+              <section className="metric-grid metric-grid-secondary" aria-label="Operational metrics">
+                <MetricCard label="Simulated orders" value={metrics.orders} sub="Orders with a persisted receipt" icon={<ShoppingBag size={18} aria-hidden="true" />} />
+                <MetricCard label="Operator effort" value={`${metrics.operatorMinutes} min`} sub="Recorded on resolved cases" icon={<Clock3 size={18} aria-hidden="true" />} />
+                <MetricCard label="A2A requests" value={metrics.a2aRequests} sub="Protocol requests from personal agents" icon={<Network size={18} aria-hidden="true" />} />
+                <MetricCard label="Open cases" value={cases.filter((item) => item.state !== 'resolved').length} sub="Pending or in progress" />
+              </section>
+
+              <section className="dashboard-grid">
+                <div className="panel">
+                  <div className="panel-heading">
+                    <div><div className="eyebrow">Root causes</div><h2>Why automation stopped</h2></div>
+                  </div>
+                  {metrics.topFailureCodes.length ? (
+                    <ul className="bar-list">
+                      {metrics.topFailureCodes.map((item) => (
+                        <li key={item.code}>
+                          <div className="bar-label"><code>{item.code}</code><strong>{item.count}</strong></div>
+                          <div className="bar-track" aria-hidden="true"><span style={{ width: `${failureShare(item.count, metrics.topFailureCodes)}%` }} /></div>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <p className="empty-state">No failures recorded yet.</p>}
+                  <div className="workflow workflow-compact" aria-label="Learning loop">
+                    <span>AI attempt fails</span><span className="workflow-arrow">→</span>
+                    <span>Human resolves</span><span className="workflow-arrow">→</span>
+                    <span>Rule proposed</span><span className="workflow-arrow">→</span>
+                    <span>Manager approves</span><span className="workflow-arrow">→</span>
+                    <span>Automatic reuse</span>
+                  </div>
+                </div>
+
+                <div className="panel">
+                  <div className="panel-heading">
+                    <div><div className="eyebrow">Recent learnings</div><h2>Playbooks from human work</h2></div>
+                    <Link href="/intelligence">Open intelligence <ArrowRight size={15} aria-hidden="true" /></Link>
+                  </div>
+                  {playbooks.length ? (
+                    <ul className="learning-list">
+                      {playbooks.slice(0, 3).map((playbook) => (
+                        <li key={playbook.id}>
+                          <div>
+                            <strong>{formatCode(playbook.code)}</strong>
+                            <small>From case <code>{playbook.sourceCaseId}</code> · max ${(playbook.constraints.maxOrderValueCents / 100).toFixed(0)}</small>
+                          </div>
+                          <span className={`status-tag status-${playbook.status}`}>{playbook.status}{playbook.status === 'approved' && !playbook.enabled ? ' · disabled' : ''}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <p className="empty-state">No playbooks yet. One is proposed when an operator resolves a case.</p>}
+                </div>
+              </section>
+
               <section className="two-up">
                 <div className="panel">
                   <div className="panel-heading">
-                    <div><div className="eyebrow">PROACTIVE CUSTOMER INTELLIGENCE</div><h2>Three customer profiles</h2></div>
-                    <Link href="/campaigns">Open campaigns <ArrowRight size={15} /></Link>
+                    <div><div className="eyebrow">Proactive customer intelligence</div><h2>Three customer profiles</h2></div>
+                    <Link href="/campaigns">Open campaigns <ArrowRight size={15} aria-hidden="true" /></Link>
                   </div>
                   {customers.length ? <div className="customer-stack">{customers.map((customer) => (
                     <Link className="customer-row" href={'/customers/' + customer.id} key={customer.id}>
-                      <div className="avatar">{customer.name.split(' ').map((part) => part[0]).join('')}</div>
-                      <div><strong>{customer.name}</strong><small>{customer.preferredStyles.join(' · ')}</small></div>
+                      <div className="avatar" aria-hidden="true">{customer.name.split(' ').map((part) => part[0]).join('')}</div>
+                      <div><strong>{customer.name}</strong><small>{customer.preferredStyles.join(' · ')} · budget ${(customer.budgetCents / 100).toFixed(0)}</small></div>
                       <span className="tag">{customer.segment.replace('_', ' ')}</span>
                     </Link>
                   ))}</div> : <p className="empty-state">No customer profiles are available.</p>}
                 </div>
                 <div className="panel">
                   <div className="panel-heading">
-                    <div><div className="eyebrow">RECENT WORKFLOWS</div><h2>Resolve once. Automate next time.</h2></div>
-                    <Link href="/operator">Open inbox <ArrowRight size={15} /></Link>
+                    <div><div className="eyebrow">Case log</div><h2>Human-handled workflows</h2></div>
+                    <Link href="/operator">Open inbox <ArrowRight size={15} aria-hidden="true" /></Link>
                   </div>
-                  <div className="workflow">
-                    <span>Customer confirms a simulated order</span><span className="workflow-arrow">↓</span>
-                    <span>Business tools attempt fulfillment</span><span className="workflow-arrow">↓</span>
-                    <span>Operator records evidence for an exception</span><span className="workflow-arrow">↓</span>
-                    <span>Manager approves a narrow playbook</span>
-                  </div>
-                  {cases.length ? <div className="recent-cases">
-                    {cases.slice(0, 3).map((item) => (
-                      <div className="data-row" key={item.id}>
-                        <span>{item.failureCode.replaceAll('_', ' ')}</span><strong>{item.state}</strong>
-                      </div>
-                    ))}
-                  </div> : <p className="empty-state">No cases recorded yet.</p>}
+                  {cases.length ? (
+                    <ul className="case-log">
+                      {cases.slice(0, 5).map((item) => (
+                        <li key={item.id}>
+                          <span className={`case-dot case-dot-${item.state}`} aria-hidden="true" />
+                          <div>
+                            <strong>{formatCode(item.failureCode)}</strong>
+                            <small><code>{item.id}</code> · run <code>{item.runId}</code> · {item.customerId}</small>
+                          </div>
+                          <span className={`status-tag status-${item.state}`}>{item.state.replace('_', ' ')}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <p className="empty-state">No cases recorded yet.</p>}
                 </div>
               </section>
             </>
