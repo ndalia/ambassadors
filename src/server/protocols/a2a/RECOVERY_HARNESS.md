@@ -4,7 +4,9 @@ This harness exercises the existing A2A recommendation checkpoint lifecycle.
 It adds no scheduler, worker service, protocol surface, credentials or authority.
 The production checkpoint handler, executor and SQL functions remain unchanged.
 
-The SQL scenarios use only `ambassadors_a2a_recovery_test` on a loopback host.
+The SQL scenarios use only `ambassadors_a2a_recovery_test` on the fixed local
+host/port shown below. URL options, fragments and passwords are refused before
+any SQL call, so connection parameters cannot override the checked target.
 They reset fictional seed data in that database. Do not point them at an app
 database or a hosted project. `scripts/prepare-local-auth-fixture.sql` permits
 this database only to create the minimal SQL permission-test tables; it does

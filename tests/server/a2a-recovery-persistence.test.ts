@@ -206,7 +206,8 @@ describe.skipIf(!database)('A2A checkpoint recovery on the allowlisted local dat
   beforeAll(() => {
     const target = new URL(database!);
     if (!['postgres:', 'postgresql:'].includes(target.protocol) || target.hostname !== '127.0.0.1'
-      || target.port !== '54329' || target.pathname !== `/${allowedDatabase}` || target.username !== 'neha') {
+      || target.port !== '54329' || target.pathname !== `/${allowedDatabase}` || target.username !== 'neha'
+      || target.search !== '' || target.hash !== '' || target.password !== '') {
       throw new Error('Refusing to run A2A recovery persistence tests outside the allowlisted local database.');
     }
     const currentDatabase = sql<string>('select to_json(current_database());');
