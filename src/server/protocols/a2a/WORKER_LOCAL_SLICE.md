@@ -49,8 +49,12 @@ The focused unit run passed 60 tests: 30 worker cases, 16 grant-boundary cases
 cases. They cover due filtering, bounded backoff/deadlines, renewal caps/fences,
 expiry versus stale lease, revocation, cancellation/profile consent, lost commit
 responses with and without progress, exact recovery checkpoints, restart behavior
-and lost queue CAS writes. Typecheck passed. Aggregate and build results for this
-new head must be reported separately from the earlier SQL baseline.
+and lost queue CAS writes. For source revision
+`27c3aba18eaf59532bcaf1dc3feaeec020a25d02`, the full unit-only run passed
+**228 tests with 89 skipped**, across **30 passed / 8 skipped files**. All DB
+configuration was removed. Typecheck, diffcheck and the isolated
+`npm run build -- --webpack` passed. These worker-slice checks are separate from
+the earlier 13/13 SQL baseline; the renewal SQL and fixture remain unexecuted.
 
 ## Unapplied access proposal and activation gates
 
@@ -104,7 +108,9 @@ The fixture observes real DB time for an expired 10-second lease and has a
 25-second statement timeout; it never writes a fixture clock or forces lease
 expiry. No approval to enable a scheduler or production storage is requested.
 
-Prepared fixture SHA-256: `dfddc85182bc0a137255cabeef95ec6001233baa89d90f526c096f047c4e7149`. Its explicit canceled-state checks
+Prepared fixture SHA-256:
+`dfddc85182bc0a137255cabeef95ec6001233baa89d90f526c096f047c4e7149`.
+Its explicit canceled-state checks
 read the raw canonical snapshot and require state 5, unchanged version and the
 expected incremented fence with no remaining lease. It also covers completed and
 actually expired leases, and restored consent cannot resurrect scrubbed work.
