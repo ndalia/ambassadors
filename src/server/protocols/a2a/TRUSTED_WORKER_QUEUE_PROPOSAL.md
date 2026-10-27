@@ -131,11 +131,11 @@ No MCP/A2A/public route exposes these enrollment or queue capabilities.
 
 Bare `advanceA2ACheckpoint` does not validate a future queue deadline; the current
 server bridge alone is therefore insufficient for durable runtime activation.
-Similarly the renewal proposal caps at its trusted deadline argument but cannot
-independently verify a deadline in a queue table that does not yet exist. Both
-use the new queue-aware wrappers in the separate RPC candidate. Those wrappers
-are unexecuted and require the consolidated DB gate before runtime activation. Existing `WorkerStorage` / `WorkerCheckpoints` port shapes can map to
-them, but DTO validation/guard mapping and transaction integration need review.
+Similarly the bare renewal bridge caps at a trusted deadline argument but does
+not itself read the durable queue ledger. Use the queue-aware wrappers, which
+validate the stored deadline and have passed the isolated local DB gate. The
+existing typed adapter maps the WorkerStorage/WorkerCheckpoints ports to those
+wrappers. Production transport and runtime activation remain separate.
 
 Unknown commit results must reload canonical state before retry. A one-version
 advance to a different step is not success. If grant/consent ends during uncertain
@@ -144,25 +144,26 @@ failed/completed queue outcome using stale data. Handling queue-only terminal
 settlement after authority ends requires a reviewed maintenance rule or an
 explicit unresolved-state guard; the draft does not grant that maintenance scope.
 
-## Required approvals and tests
+## Completed local gate and remaining activation decisions
 
-Proposed order: 14 baseline migrations; binding candidate; renewal proposal;
-queue DDL plus `a2a_trusted_worker_queue_rpcs.sql` in one transaction.
-Do not apply the DDL alone or reapply existing prerequisites. The single future
-fresh-target/order/seed/ACL/fixture/event-handling plan is
+The isolated local SQL verification completed after the approved order: local
+auth scaffold, 14 baseline migrations, insert-only fictional seed, binding,
+renewal, then queue DDL plus corrected RPC in one transaction. Exact sources,
+failures, repairs, 13-group results and retained events are recorded in
 [TRUSTED_WORKER_QUEUE_VERIFICATION.md](./TRUSTED_WORKER_QUEUE_VERIFICATION.md).
-No target creation or DB write has been authorized/executed for these candidates.
+Do not recreate/reset the target or reapply completed stages. The prior
+30-event grant-binding database was not connected or modified.
 
-`trusted-queue-adapter.ts` is actual server source with an injectable RPC transport,
-strict operation locators, response/owner validation and manual composition with
-the existing worker. It is test-gated/default-off and unregistered. Unit mocks
-prove contract/control flow, not durable SQL locks or transaction atomicity.
+`trusted-queue-adapter.ts` is actual test-gated/default-off source with an
+injectable RPC transport, strict locators, owner validation and manual worker
+composition. Its mocked unit evidence is separate from the completed real SQL
+lock/CAS verification; neither establishes hosted application behavior.
 
-All new schema/access RPC source needs independent SQL compilation, ACL and
-concurrency verification. Background enrollment semantics, migration execution,
-activation/deployment, and external effects each require separate approvals.
-The 30 audit events in the earlier DB were not read or changed. No SQL was
-executed here. Tests below are credential-free and have all DB variables removed.
+Hosted migration/application, a concrete production transport, background
+enrollment semantics and runtime activation/deployment remain separate. No
+scheduler or external effects are authorized by local verification. The later
+customer-memory composition made no database connection or write; its
+source-only boundary is documented in `../../agents/LOCAL_MEMORY_QUEUE_FLOW.md`.
 
 ## Final artifact hashes
 

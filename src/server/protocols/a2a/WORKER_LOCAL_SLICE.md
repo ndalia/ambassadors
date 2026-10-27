@@ -72,80 +72,53 @@ and lost queue CAS writes. For source revision
 `27c3aba18eaf59532bcaf1dc3feaeec020a25d02`, the full unit-only run passed
 **228 tests with 89 skipped**, across **30 passed / 8 skipped files**. All DB
 configuration was removed. Typecheck, diffcheck and the isolated
-`npm run build -- --webpack` passed. These worker-slice checks are separate from
-the earlier 13/13 SQL baseline; the renewal SQL and fixture remain unexecuted.
+`npm run build -- --webpack` passed. At that historical revision, the worker
+renewal proposal had not yet been applied. That historical statement is
+superseded by the completed local queue verification described below.
 
-## Historical access proposal and activation gates
+## Renewal and queue access: current verified local status
 
-`supabase/proposed_migrations/a2a_existing_grant_lease_renewal.sql` is an exact,
-UNAPPLIED proposal for the missing `ambassadors_a2a_renew_with_delegation` RPC.
-It is SECURITY INVOKER, service-only, and checks the existing issuer/grant/profile,
-message binding, version/token/fence, live lease and synchronous nonterminal task.
-It caps expiry at the grant, work deadline and 10-60 second lease duration;
-renewal changes no checkpoint version, fence, Task status, fingerprint or event.
-The server renewal bridge has no fallback if this RPC is absent.
-
-`tests/server/fixtures/a2a-worker-renewal.sql` is PREPARED, NOT EXECUTED. It
-checks owner/message/grant mismatch, version/token/fence, deadline and grant caps,
-revocation/expiry, profile consent, cancel/scrub fencing and browser permissions.
-It uses rollback-only synthetic metadata and no usable credentials. A future SQL
-concurrency gate must additionally exercise expiry and cancel/commit contention
-while renewal waits on a row lock, using real DB time and transaction barriers.
-No database access, schema apply or test-data write occurred for this slice.
-
-A typed queue adapter and candidate RPC source now exist in
-`trusted-queue-adapter.ts` and `a2a_trusted_worker_queue_rpcs.sql`. They remain
-unregistered and default-off/test-gated. They have since passed the isolated
-local SQL gate; current applied-source and verification evidence is in
-`TRUSTED_WORKER_QUEUE_VERIFICATION.md`; it supersedes the older single-renewal
-DB target request below. No application route or scheduler was added.
-
-Runtime activation therefore needs: separate approval of background enrollment /
-invocation semantics (the existing wire contract still requires explicit retries),
-review and implementation of durable storage/CAS, approval to apply and verify
-the renewal proposal in an isolated database, and explicit activation/deployment
-authorization. Until then this module remains default-off and test-gated. No
-scheduler, credential issuance, hosted access, remote Git change or purchase is
-part of this work. The earlier 13/13 local binding SQL pass and retained 30 events
-remain historical evidence for that binding candidate, not this renewal proposal.
-
-## Retired renewal-only request (do not execute)
-
-The renewal proposal SHA-256 is
+`supabase/proposed_migrations/a2a_existing_grant_lease_renewal.sql` was applied,
+with binding and the atomic queue pair, to the new isolated local database
+`ambassadors_a2a_worker_queue_test`. The 13-group gate exercised real renewal
+expiry, cancellation, consent and revocation contention with database clock and
+observed blockers. The applied renewal SHA-256 remains
 `032655489f34a8536a50c42753df612110840d5177d5241869be084bafec2df6`.
-Proposed order: the 14 baseline migrations, then existing-grant binding candidate
-`bd238a1c42d9a4b6ee21e0b9e7806c6094f93e85c79705cead88b4826a630df0`, then this
-new renewal proposal. The first two prerequisites already exist on the approved
-local database; do not reapply or alter them.
 
-Approval is requested only to apply the new renewal proposal to the existing
-`postgresql://neha@127.0.0.1:54329/ambassadors_a2a_grant_binding_test`, then run the
-prepared rollback-only SQL fixture and controlled renewal lock-wait tests there.
-Reconfirm exact target, source hashes and fixture state before any write. This
-is a new service-only permission and RPC, so the earlier binding approval does
-not authorize applying it. The proposal and fixture have not been executed.
-The fixture observes real DB time for an expired 10-second lease and has a
-25-second statement timeout; it never writes a fixture clock or forces lease
-expiry. No approval to enable a scheduler or production storage is requested.
+The RPC is SECURITY INVOKER and service-only, rechecks issuer/grant/profile,
+message binding, version/token/fence, live lease and nonterminal synchronous
+state, and caps renewal at grant expiry, stored work deadline and lease duration.
+The queue-aware wrappers and typed adapter are locally SQL-verified; they remain
+unregistered, default-off and unavailable in production mode.
 
-Prepared fixture SHA-256:
+The standalone old-target fixture `tests/server/fixtures/a2a-worker-renewal.sql`
+was not run; its checks were superseded by the new queue harness. This does not
+mean the renewal candidate is globally unapplied. That legacy fixture's hash is
 `dfddc85182bc0a137255cabeef95ec6001233baa89d90f526c096f047c4e7149`.
-Its explicit canceled-state checks
-read the raw canonical snapshot and require state 5, unchanged version and the
-expected incremented fence with no remaining lease. It also covers completed and
-actually expired leases, and restored consent cannot resurrect scrubbed work.
+It must not be used to infer permission to access the old target.
 
-The supplied deadline is a trusted internal storage value; this proposal caps a
-lease at that value but does not create a durable queue/deadline ledger. The
-future storage adapter must enforce the original immutable enrolled deadline.
-Clock checks are cooperative boundaries; no timer interrupts a blocked step.
-Unknown commit responses reconcile; explicit authorization, input, missing-task,
-fence/version conflict and configuration errors remain deterministic refusals.
+## Retired renewal-only request
 
-Final verification for this worker slice: focused **60/60** across three files;
-full test command with all DB/Supabase/PostgreSQL configuration removed:
-**228 passed, 89 skipped**, **30 passed / 8 skipped files**. All DB-dependent
-suites were disabled. Typecheck, whitespace diff check and an isolated
-`npm run build -- --webpack` passed after the final bridge/error changes.
-No prepared renewal SQL was executed. Apply any future approved proposal in a
-single transaction, with source hashes and exact target rechecked first.
+The earlier request to apply renewal to `ambassadors_a2a_grant_binding_test`
+was superseded by the separately approved creation/application/verification of
+`ambassadors_a2a_worker_queue_test`. It was not executed against the prior
+30-event database, which remained untouched. There is no pending instruction to
+write to that old database. Use `TRUSTED_WORKER_QUEUE_VERIFICATION.md` for exact
+applied hashes, failure history and receipts; do not reapply completed stages.
+
+## Remaining runtime boundary
+
+Local durable queue/CAS implementation and SQL verification are complete.
+Background enrollment/invocation semantics under the explicit-retry contract,
+a production transport and any hosted application, runtime activation or
+deployment remain separate decisions. None follows from a local SQL pass or an
+environment flag. No scheduler, usable credential, remote Git change or purchase
+is authorized by these modules.
+
+Clock checks remain cooperative boundaries; no timer interrupts a blocked step.
+Unknown commit responses reconcile; deterministic authorization, input,
+missing-task, fence/version and configuration refusals do not retry blindly.
+The original worker-only source results above remain historical evidence;
+current queue evidence is the 13-group local record. The later memory/queue
+composition has its own source/unit evidence and made no database connection or
+write during that separate milestone.
