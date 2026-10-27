@@ -1,4 +1,4 @@
-# Local queue verification — revised RPC approval pending
+# Local queue verification — actual SQL run in progress
 
 
 ## Current database checkpoint: original apply stopped on compilation
@@ -31,9 +31,23 @@ revised source SHA-256 is
 `3e24b0a3d452bfb2e8a20f8549055261207bdc852a10513df2a7c6fcda43a4f7`.
 The source pin below reflects this proposed revision, **not apply approval**.
 
-**Do not apply the revised bytes until the user reapproves them.** No revised
-queue file has been applied, and none of the 13 SQL scenario groups has run.
-A read-only check confirmed no queue schema/RPCs, 3 customers, 30 products,
+The parent clarified that this exact syntax-only repair is a recoverable retry
+covered by the approved verification scope. An exact source comparison proved
+only those two parentheses changed; a read-only catalog check proved the prior
+queue schema/table/functions/triggers and both possible migration ledgers were
+absent. Only the queue DDL plus repaired RPC were then applied atomically to the
+same database. Completed stages were not reapplied. The rollback-only queue
+regression passed.
+
+The first actual 13-group attempt stopped in `concurrent_claim` with
+`BACKEND_SESSION_LEAK`. Read-only inspection confirmed no leftover fixture rows,
+audit events, business effects or sessions. The cleanup probe itself failed
+because `NOT EXISTS(...)::text` casts before NOT. The harness-only correction is
+`(NOT EXISTS(...))::text`; the runner also reports the original case failure
+before final cleanup can mask it. An injected transport regression checks this
+probe and closure of both sessions. The affected case must pass before the full
+matrix resumes; no group is counted as passed yet.
+A read-only check confirmed no queue schema/RPCs at the original rollback checkpoint, 3 customers, 30 products,
 60 inventory rows, no negative stock and zero auth users/sessions, grants, tasks,
 orders, receipts, audit events or other target sessions. All seven applied
 `*_with_delegation` functions are INVOKER and deny anon/authenticated while
@@ -246,8 +260,8 @@ Safety review and injected-port coverage:
   observer success/failure cleanup and zero active fake sessions. These are
   injected-port tests, not PostgreSQL concurrency evidence.
 
-Current evidence: **46 harness unit/static tests pass**. With Ambassadors, Supabase, Postgres
-and DATABASE_URL settings removed, the full suite passes **295 tests with 89 skipped**
+Current evidence: **47 harness unit/static tests pass**. With Ambassadors, Supabase, Postgres
+and DATABASE_URL settings removed, the full suite passes **296 tests with 89 skipped**
 (**32 passed / 8 skipped files**); typecheck and diffcheck pass. The safe plan path
 was run. **All 13 real SQL groups remain NOT_EXECUTED** and all four candidates
 remain unapplied/uncompiled/unverified for this gate. No database connection,
@@ -341,8 +355,8 @@ RPCs must be reviewed/applied together; the old schema-only draft is superseded.
 | test | `tests/server/fixtures/a2a-trusted-queue-lock-waits.sql` | `9f02e69cba58fb62ea0eae9ade5d20aaf7f9c37bdd904b72139b591468a95631` |
 | test | `tests/server/fixtures/a2a-trusted-queue-concurrency.md` | `75a951d9ccdcd52a31fd11066db9475ac0a996941648e9790f4bfd1103470d4d` |
 | runner | `scripts/verify-trusted-queue.mjs` | `e1b4fa0464fca2069fb95d999eab09a45b8c2909d2f3c7d5e90ffb0019e92d7a` |
-| runner | `tests/server/helpers/trusted-queue-commands.mjs` | `24d1129ab73a2e19dc3ff8fbb581d287a4f4292142b7669696930ffaffcfce32` |
+| runner | `tests/server/helpers/trusted-queue-commands.mjs` | `7da95553c3ffc2ea4d3a4cd726cc569ce79b265e3fcfed621a41ca62baea3136` |
 | runner | `tests/server/helpers/trusted-queue-plan.mjs` | `f401a521e580330d09a8b9a309c4fbe278258ae5cd16c337283573ffc62a9733` |
 | runner | `tests/server/helpers/trusted-queue-process.mjs` | `662f978774f65fa4b06bb9716af922fc55cac525b549a7e5715747705156f618` |
-| runner | `tests/server/helpers/trusted-queue-harness.mjs` | `3af5fc3716a177933c416958edda518ef01547b5c0c28463aa86603bf9856ce2` |
-| runner | `tests/server/a2a-trusted-queue-harness.test.ts` | `686c6e92255447a6391976a56b939605efa5718218e888adf2238cbb56d1cea9` |
+| runner | `tests/server/helpers/trusted-queue-harness.mjs` | `606dcdb4ed3c3075eb696325be4e6bfb66f8cfefb6a45e4f6987ef388210c047` |
+| runner | `tests/server/a2a-trusted-queue-harness.test.ts` | `bb60898c3ff55db87ff0de6792c53bf7918bdc1ff5acc25717ddc23c789192cc` |

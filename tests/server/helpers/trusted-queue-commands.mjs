@@ -19,7 +19,7 @@ export function command(op,a={}) {
  case 'clock_reached':return `select (clock_timestamp()>=${typeof a.at==='string'?lit(a.at)+'::timestamptz':`to_timestamp(${num(a.at)}/1000.0)`})::text;`;
  case 'grant_expiry':return `select jsonb_build_object('at',expires_at,'ms',floor(extract(epoch from expires_at)*1000)) from public.agent_delegations where id=${lit(a.grant)};`;
  case 'blocked':return `select coalesce((select wait_event_type='Lock' and ${num(a.holder)}=any(pg_blocking_pids(pid)) from pg_stat_activity where pid=${num(a.waiter)}),false)::text;`;
- case 'session_gone':return `select not exists(select 1 from pg_stat_activity where pid=${num(a.pid)} and datname=${lit(DB_NAME)} and application_name=${lit(a.label)})::text;`;
+ case 'session_gone':return `select (not exists(select 1 from pg_stat_activity where pid=${num(a.pid)} and datname=${lit(DB_NAME)} and application_name=${lit(a.label)}))::text;`;
  case 'session_count':return `select count(*) from pg_stat_activity where datname=${lit(DB_NAME)} and application_name like 'queue-harness-%' and pid<>pg_backend_pid();`;
  case 'terminate_backend':return `select coalesce((select pg_terminate_backend(pid) from pg_stat_activity where pid=${num(a.pid)} and datname=${lit(DB_NAME)} and application_name=${lit(a.label)} and usename='neha'),false)::text;`;
  case 'cancel_backend':return `select coalesce((select pg_cancel_backend(pid) from pg_stat_activity where pid=${num(a.pid)} and datname=${lit(DB_NAME)} and application_name=${lit(a.label)} and usename='neha'),false)::text;`;

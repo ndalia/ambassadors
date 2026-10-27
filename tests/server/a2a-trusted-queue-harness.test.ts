@@ -147,7 +147,7 @@ describe('race failure lifecycle through injected database ports; no SQL',()=>{
     return{ok:true,value};
    }};opened.push(s);return s;
   }};
-  await expect(runHarness({target:TARGET,port,cases:['concurrent_claim']})).rejects.toThrow('BARRIER_TIMEOUT');
+  const progress=vi.fn();await expect(runHarness({target:TARGET,port,cases:['concurrent_claim'],progress})).rejects.toThrow('BARRIER_TIMEOUT');expect(progress).toHaveBeenCalledWith({case:'concurrent_claim',status:'FAILED',code:'BARRIER_TIMEOUT'});
   expect(calls.some(c=>c.op==='commit')).toBe(false);expect(calls.filter(c=>c.op==='cancel')).toHaveLength(1);expect(calls.findIndex(c=>c.op==='cancel')).toBeLessThan(calls.findIndex(c=>c.op==='rollback'&&c.id===11));
   expect(calls.filter(c=>c.op==='cleanup')).toHaveLength(1);expect(active).toBe(false);expect(opened.every(s=>s.closed)).toBe(true);
  });
@@ -197,5 +197,17 @@ describe('complete routine implementation manifest; static only',()=>{
  it('refuses an existing populated target before setup or mutation',async()=>{
   const exec=vi.fn(async()=>({ok:true,value:{users:1}}));const close=vi.fn();const open=vi.fn(async()=>({exec,close}));
   await expect(runHarness({target:TARGET,port:{now:()=>0,open},cases:['original_due']})).rejects.toThrow('MUTABLE_TARGET_NOT_EMPTY');expect(exec.mock.calls).toHaveLength(1);expect(close).toHaveBeenCalledTimes(1);
+ });
+});
+
+
+describe('parenthesized session-gone transport regression; no DB',()=>{
+ it('sends NOT EXISTS as a boolean before casting and closes both injected sessions',async()=>{
+  let pid=10,probes=0;const port=createProcessPort({target:TARGET,spawnProcess:()=>{const identity={database:'ambassadors_a2a_worker_queue_test',host:'127.0.0.1',port:54329,user:'neha',pid:++pid};return new FakeChild(identity,sql=>{
+   if(sql.includes('current_database()'))return JSON.stringify(identity);
+   if(sql.includes('from pg_stat_activity')){expect(sql).toContain('select (not exists(');expect(sql).toContain('))::text;');probes++;return 'true';}
+   return '';
+  });}});
+  const main=await port.open(),verifier=await port.open();await main.close();await port.waitClosed(verifier,main);await verifier.close({requireGraceful:true});expect(probes).toBe(1);expect(port.activeCount).toBe(0);
  });
 });
