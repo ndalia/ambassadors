@@ -2,7 +2,7 @@
 
 **A self-improving customer relationship OS for human customers and personal agents.**
 
-This repository contains an integrated Next.js demo with persisted commerce workflows, operator review, approved playbook reuse, and A2A/MCP endpoints. Purchases and identity are simulated locally; hosted authentication and credentials are not configured. See [`src/server/README.md`](src/server/README.md) for backend setup, behavior, and boundaries.
+This repository contains an integrated Next.js demo with persisted commerce workflows, operator review, approved playbook reuse, and A2A/MCP endpoints. Hosted Supabase Auth and PostgreSQL were verified through the production Next.js API running locally at `http://127.0.0.1:3012`, using five fictional demo identities and fictional, simulated commerce. No hosted login UI or public API deployment was verified. See [`src/server/README.md`](src/server/README.md) for backend setup, verification evidence, behavior, and boundaries.
 
 ## Read first
 
