@@ -199,7 +199,7 @@ describe('local A2A coordinator fixture', () => {
 
     expect(steps).toEqual([]);
     const result = await fixture.tick(scope, 1);
-    expect(result).toEqual({ claimed: 1, advanced: 2, deferred: 0, queueStopped: 0, skipped: 1, reconciled: 0 });
+    expect(result).toEqual({ claimed: 1, advanced: 2, deferred: 0, queueStopped: 0, skipped: 0, reconciled: 0 });
     expect(steps).toEqual(['profile_loaded', 'proposals_ready']);
     expect(countCalls(backend, 'renew')).toBe(1);
     expect(backend.calls.filter((call) => call.method === 'advance').map((call) => call.detail))
@@ -220,6 +220,22 @@ describe('local A2A coordinator fixture', () => {
     expect(steps).toEqual(['profile_loaded', 'proposals_ready']);
     expect(countCalls(backend, 'reconcile')).toBe(1);
     expect(countCalls(backend, 'advance')).toBe(2);
+  });
+
+  it('returns after reconciling a committed terminal result without counting it as skipped or stopped', async () => {
+    const backend = new FakeBackend();
+    backend.uncertainStep = 'proposals_ready';
+    const steps: LocalCoordinatorStep[] = [];
+    const fixture = enabledFixture(backend, async (_work, step) => {
+      steps.push(step);
+      return null;
+    });
+
+    const result = await fixture.tick(scope);
+    expect(result).toMatchObject({ advanced: 1, reconciled: 1, skipped: 0, queueStopped: 0 });
+    expect(steps).toEqual(['profile_loaded', 'proposals_ready']);
+    expect(countCalls(backend, 'stop')).toBe(0);
+    expect(countCalls(backend, 'defer')).toBe(0);
   });
 
   it('defers a reconciled no-progress uncertain commit instead of rerunning in the same tick', async () => {

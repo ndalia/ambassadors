@@ -343,6 +343,7 @@ function createEnabledFixture(options: CoordinatorOptions): LocalCoordinatorFixt
       try {
         active = await options.backend.advance(active, step, response, options.now());
         result.advanced += 1;
+        if (isTerminal(active)) return;
       } catch (error) {
         if (error instanceof LocalCommitUncertainError) {
           const beforeVersion = active.claim.version;
@@ -367,6 +368,7 @@ function createEnabledFixture(options: CoordinatorOptions): LocalCoordinatorFixt
             return;
           }
           active = reconciled;
+          if (isTerminal(active)) return;
           continue;
         }
         if (error instanceof LocalCoordinatorGuardError) {
