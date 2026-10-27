@@ -2,13 +2,14 @@ import { DefaultRequestHandler, JsonRpcTransportHandler } from '@a2a-js/sdk/serv
 import { buildAgentCard } from './agent-card';
 import { RecommendationExecutor } from './recommendation-executor';
 import { DurableA2ATaskStore } from './task-store';
+import { CheckpointAwareRequestHandler } from './checkpoint-request-handler';
 
-const servers = new Map<string, { requestHandler: DefaultRequestHandler; transport: JsonRpcTransportHandler }>();
+const servers = new Map<string, { requestHandler: CheckpointAwareRequestHandler; transport: JsonRpcTransportHandler }>();
 
 export function getA2AServer(origin: string) {
   let server = servers.get(origin);
   if (!server) {
-    const requestHandler = new DefaultRequestHandler(
+    const sdkHandler = new DefaultRequestHandler(
       buildAgentCard(origin),
       new DurableA2ATaskStore(),
       new RecommendationExecutor(),
@@ -17,8 +18,9 @@ export function getA2AServer(origin: string) {
       undefined,
       undefined,
       undefined,
-      { validateInputModes: true },
+      { validateInputModes: true, keepBusAliveStates: [] },
     );
+    const requestHandler = new CheckpointAwareRequestHandler(sdkHandler);
     server = { requestHandler, transport: new JsonRpcTransportHandler(requestHandler) };
     servers.set(origin, server);
   }

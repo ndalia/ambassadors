@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 const confirmation = '--confirm-demo-reset';
 const canonicalRelations = [
   'action_receipts',
+  'a2a_task_messages',
   'a2a_task_snapshots',
   'agent_events',
   'agent_delegations',

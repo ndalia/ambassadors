@@ -1,5 +1,6 @@
-import { A2A_PROTOCOL_VERSION, SSE_HEADERS, formatSSEErrorEvent, formatSSEEvent } from '@a2a-js/sdk';
+import { A2A_PROTOCOL_VERSION, Extensions, SSE_HEADERS, formatSSEErrorEvent, formatSSEEvent } from '@a2a-js/sdk';
 import { ServerCallContext } from '@a2a-js/sdk/server';
+import { A2AError, toJsonRpcError } from '@a2a-js/sdk/errors';
 import { AppError } from '../../../server/errors';
 import { isDbConfigured } from '../../../server/db';
 import { getCustomer } from '../../../server/repositories/reads';
@@ -74,14 +75,21 @@ function isAsyncGenerator(value: unknown): value is AsyncGenerator<unknown, void
   return Boolean(value && typeof value === 'object' && Symbol.asyncIterator in value);
 }
 
-function streamResponse(events: AsyncGenerator<unknown, void, undefined>): Response {
+function streamResponse(
+  events: AsyncGenerator<unknown, void, undefined>,
+  extensionHeaders: Record<string, string>,
+  requestId: string | number | null,
+): Response {
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
         for await (const event of events) controller.enqueue(encoder.encode(formatSSEEvent(event)));
-      } catch {
-        controller.enqueue(encoder.encode(formatSSEErrorEvent({ code: -32603, message: 'Internal error.' })));
+      } catch (error) {
+        const safeError = error instanceof A2AError ? error : new Error('Internal error.');
+        controller.enqueue(encoder.encode(formatSSEErrorEvent({
+          jsonrpc: '2.0', id: requestId, error: toJsonRpcError(safeError),
+        })));
       } finally {
         controller.close();
       }
@@ -91,7 +99,7 @@ function streamResponse(events: AsyncGenerator<unknown, void, undefined>): Respo
     },
   });
   return new Response(stream, {
-    headers: { ...SSE_HEADERS, 'A2A-Version': A2A_PROTOCOL_VERSION, 'Cache-Control': 'no-store' },
+    headers: { ...SSE_HEADERS, ...extensionHeaders, 'A2A-Version': A2A_PROTOCOL_VERSION, 'Cache-Control': 'no-store' },
   });
 }
 
@@ -115,13 +123,19 @@ export async function POST(request: Request): Promise<Response> {
       // The TaskStore scopes snapshots to this authenticated actor and customer.
       user: { isAuthenticated: true, userName: `${principal.actorId}:${principal.customerId}` },
       requestedVersion: request.headers.get('A2A-Version') ?? A2A_PROTOCOL_VERSION,
+      requestedExtensions: Extensions.parseServiceParameter(request.headers.get('A2A-Extensions') ?? undefined),
       state: new Map([[EXTERNAL_AGENT_CONTEXT_KEY, principal]]),
     });
     const { transport } = getA2AServer(publicRequestOrigin(request));
     const result = await transport.handle(scoped.body, context);
+    const extensionHeaders: Record<string, string> = context.activatedExtensions?.length
+      ? { 'A2A-Extensions': Extensions.toServiceParameter(context.activatedExtensions) }
+      : {};
+    const id = typeof scoped.body === 'object' ? scoped.body.id : null;
+    const requestId = typeof id === 'string' || typeof id === 'number' ? id : null;
     return isAsyncGenerator(result)
-      ? streamResponse(result)
-      : Response.json(result, { headers: { 'A2A-Version': A2A_PROTOCOL_VERSION, 'Cache-Control': 'no-store' } });
+      ? streamResponse(result, extensionHeaders, requestId)
+      : Response.json(result, { headers: { ...extensionHeaders, 'A2A-Version': A2A_PROTOCOL_VERSION, 'Cache-Control': 'no-store' } });
   } catch (error) {
     return errorResponse(error);
   }
