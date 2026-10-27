@@ -221,6 +221,14 @@ not serve or act on those proposals. A task that reaches `proposals_ready` enter
 purchase still requires separate fresh consent through the existing commerce
 contract.
 
+For task advance, cancel, and A2UI action mutations, first enforce customer and
+task ownership, then look up the idempotency receipt and compare its request
+fingerprint before checking task-version or surface freshness. A same-key,
+same-request replay returns its stored non-secret `CustomerTask` outcome. A
+same-key, changed-request replay returns `CONFLICT`. Only a new key proceeds to
+compare-and-swap and action-handle validation; a new key against an old task
+version or surface returns `CONFLICT` without executing the action.
+
 The task surface uses the official A2UI `v0.9.1` message schema and supports only
 `createSurface`/`updateComponents` messages containing `Text`, `Column`, and
 `Button`. A button's server-issued action handle is bound to its customer, task,
@@ -245,12 +253,15 @@ type A2UIActionMessage = {
 };
 ```
 
-Persist task state and checkpoints so reads and deterministic advances resume
-after a server restart. Existing A2A and MCP protocol routes remain transport
-adapters over the same task services and retain their official protocol
-envelopes. The local harness uses the existing local demo authentication and
-agent token; this contract adds no external credential and does not authorize
-hosted execution, grants, or billing.
+Persist customer-agent task state and checkpoints so first-party API reads and
+deterministic advances resume after a server restart. Existing A2A and MCP routes
+remain official protocol adapters around shared domain and policy services; the
+customer-agent task and checkpoint routes in this ADR are first-party JSON API
+routes. The bounded local A2A implementation persists terminal task snapshots.
+Live event-bus updates, in-flight execution and resumption, and A2A `messageId`
+retry deduplication remain deferred. The local harness uses the existing local
+demo authentication and agent token; this contract adds no external credential
+and does not authorize hosted execution, grants, or billing.
 
 ### Read endpoints
 
