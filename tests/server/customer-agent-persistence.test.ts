@@ -185,9 +185,7 @@ describe.skipIf(!database)('customer agent persistence', () => {
       'ambassadors_revoke_memory_consent', `${quote('northline')},${quote('maya')},${quote(consent.id)}::uuid,${quote(idempotencyKey('memory-revoke'))}`,
     );
     expect(revoke).toMatchObject({ revoked: true, scrubbedMemoryCount: 2 });
-    const replay = saveMemory('maya', consent.id, 'preferred_styles', ['minimal'], {}, saveKey) as Record<string, unknown>;
-    expect(replay).toMatchObject({ id: first.id, provenance: { kind: 'customer_confirmation', actorId: 'maya' } });
-    expect(JSON.stringify(replay)).not.toContain('minimal');
+    expect(() => saveMemory('maya', consent.id, 'preferred_styles', ['minimal'], {}, saveKey)).toThrow('CONSENT_REQUIRED');
     brain = readBrain('maya');
     expect(brain.memories).toEqual([]);
     expect(sql<number>(`select count(*) from public.agent_memories where memory_consent_id=${quote(consent.id)}::uuid and (status <> 'revoked' or value_json <> '[]'::jsonb);`)).toBe(0);

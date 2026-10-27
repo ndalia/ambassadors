@@ -587,7 +587,12 @@ begin
     'value', v_value, 'supersedesId', v_supersedes
   );
   v_response := public.ambassadors_mutation_replay(p_org, 'agent_memory_save:' || p_actor, v_key, v_request);
-  if v_response is not null then return v_response; end if;
+  if v_response is not null then
+    if not (v_response ? 'value') then
+      raise exception using message = 'CONSENT_REQUIRED', detail = 'The preference content is no longer available after consent ended.';
+    end if;
+    return v_response;
+  end if;
   select c.* into v_consent from public.agent_memory_consents c
    where c.id = v_consent_id and c.org_id = p_org and c.customer_agent_id = v_agent.id and c.customer_id = p_actor
      and c.purpose = 'recommendations' and c.revoked_at is null and c.expires_at > clock_timestamp()
