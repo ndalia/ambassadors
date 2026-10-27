@@ -348,7 +348,18 @@ function createEnabledFixture(options: CoordinatorOptions): LocalCoordinatorFixt
         if (error instanceof LocalCommitUncertainError) {
           const beforeVersion = active.claim.version;
           const beforeStep = active.claim.checkpointStep;
-          const reconciled = await options.backend.reconcile(active, options.now());
+          let reconciled: LocalSyncWork;
+          try {
+            reconciled = await options.backend.reconcile(active, options.now());
+          } catch (reconcileError) {
+            if (reconcileError instanceof LocalCoordinatorGuardError) {
+              // Reconcile owns any permitted SQL settlement before its guard.
+              // Do not submit another mutation with the pre-commit revision.
+              result.skipped += 1;
+              return;
+            }
+            throw reconcileError;
+          }
           result.reconciled += 1;
           if (reconciled.claim.version === beforeVersion && reconciled.claim.checkpointStep === beforeStep) {
             const reconcileGuard = await options.backend.inspect(reconciled, options.now());

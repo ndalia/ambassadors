@@ -69,6 +69,7 @@ class FakeBackend implements LocalCoordinatorBackend {
   uncertainWithoutCommit = false;
   renewGuardError?: LocalCoordinatorGuardError;
   advanceGuardError?: LocalCoordinatorGuardError;
+  reconcileGuardError?: LocalCoordinatorGuardError;
   readonly calls: Array<{ method: string; detail?: unknown }> = [];
 
   constructor(work = makeWork()) {
@@ -87,6 +88,7 @@ class FakeBackend implements LocalCoordinatorBackend {
 
   async reconcile(_work: LocalSyncWork, _nowMs: number): Promise<LocalSyncWork> {
     this.calls.push({ method: 'reconcile' });
+    if (this.reconcileGuardError) throw this.reconcileGuardError;
     return cloneWork(this.work);
   }
 
@@ -234,6 +236,24 @@ describe('local A2A coordinator fixture', () => {
     const result = await fixture.tick(scope);
     expect(result).toMatchObject({ advanced: 1, reconciled: 1, skipped: 0, queueStopped: 0 });
     expect(steps).toEqual(['profile_loaded', 'proposals_ready']);
+    expect(countCalls(backend, 'stop')).toBe(0);
+    expect(countCalls(backend, 'defer')).toBe(0);
+  });
+
+  it('stops execution on a reconciliation guard without reusing the pre-commit queue revision', async () => {
+    const backend = new FakeBackend();
+    backend.uncertainStep = 'profile_loaded';
+    backend.reconcileGuardError = new LocalCoordinatorGuardError('authority_revoked');
+    const steps: LocalCoordinatorStep[] = [];
+    const fixture = enabledFixture(backend, async (_work, step) => {
+      steps.push(step);
+      return null;
+    });
+
+    const result = await fixture.tick(scope);
+    expect(result).toMatchObject({ advanced: 0, deferred: 0, skipped: 1 });
+    expect(steps).toEqual(['profile_loaded']);
+    expect(countCalls(backend, 'advance')).toBe(1);
     expect(countCalls(backend, 'stop')).toBe(0);
     expect(countCalls(backend, 'defer')).toBe(0);
   });

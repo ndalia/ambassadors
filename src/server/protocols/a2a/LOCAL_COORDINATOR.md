@@ -64,6 +64,39 @@ failed, or was canceled. Production A2A behavior has no lease-renew operation:
 interrupted work is recovered only by the explicit retry or continuation
 already defined by the A2A contract.
 
+The canonical RPCs use database wall time. The local fixture uses an injected
+clock for due work and bounded policy. To exercise expiry without sleeps,
+`take_due_jobs` translates fake-clock expiry only on the locked, owned task,
+under the canonical message advisory lock, then invokes the real claim RPC.
+Renewal writes remain confined to this test database; no product renewal RPC
+or migration is added.
+
+## Running the local checks
+
+Use only `ambassadors_a2a_scheduler_test` at `127.0.0.1:54329` as `neha`, with
+the existing 14 migrations, minimal SQL auth fixture, and fictional seed already
+installed. The test helper installs its private `a2a_test_support` schema. Every
+helper operation requires test mode, explicit opt-in, and the exact database
+URL; query overrides, passwords and fragments are rejected before SQL.
+
+```sh
+AMBASSADORS_A2A_SCHEDULER_TEST_DATABASE_URL=postgresql://neha@127.0.0.1:54329/ambassadors_a2a_scheduler_test \
+AMBASSADORS_PSQL=/opt/homebrew/opt/postgresql@16/bin/psql \
+npm run test -- tests/server/a2a-local-coordinator.test.ts tests/server/a2a-local-coordinator-persistence.test.ts
+```
+
+The suite includes 14 coordinator tests and 10 SQL-backed cases: due ordering
+and competing claims; renewal/reclaim/stale revisions; bounded retries and
+exhaustion; lost-commit replay and exact canonical completion counts; authority
+withdrawal during reconciliation; cancellation/profile withdrawal; deadline and
+authority expiry; forged bindings; terminal-task exclusion and content-free
+queue diagnostics; and untouched unenrolled checkpointed tasks. Every SQL case
+asserts zero orders and purchase receipts.
+
+Independent verification passed the full test command with only this database
+configured: 192 passed, 65 skipped. All 24 new cases ran. The other database
+suites were not configured for this run. Typecheck and diff check passed.
+
 ## Person B presentation proposal
 
 Keep all public A2A Task and request fields unchanged. The fixture's actual
@@ -73,6 +106,10 @@ with only task/event IDs, a fixed diagnostic status, event time, and attempt
 number. Do not expose prompts, profile values, proposals, arbitrary error text,
 grant or lease tokens, or execution metadata. This proposal requires no shared
 DTO, first-party endpoint, UI change, or protocol grant.
+Existing `messageId` and negotiated checkpoint metadata remain unchanged, as
+do first-party `{ kind, idempotencyKey }` and
+`{ expectedVersion, idempotencyKey }` requests. Due times, retry/lease policy,
+authority bindings and worker leases remain server-side test-support details.
 
 ## What this fixture does not prove
 
