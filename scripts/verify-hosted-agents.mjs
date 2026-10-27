@@ -2,14 +2,14 @@
 
 import { randomUUID } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isDeepStrictEqual } from 'node:util';
-import { Client } from '@modelcontextprotocol/client';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { isDeepStrictEqual, promisify } from 'node:util';
+import { Client, SdkError, SdkErrorCode, SdkHttpError, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const execFileAsync = promisify(execFile);
 const accessCookie = 'ambassadors_auth_access';
 const refreshCookie = 'ambassadors_auth_refresh';
 const executionId = randomUUID().replaceAll('-', '').slice(0, 16);
@@ -32,12 +32,34 @@ function verify(condition, step, status) {
 }
 
 function classifyThrownError(error) {
-  const knownTypes = new Set(['AbortError', 'Error', 'InvalidParamsError', 'InvalidRequestError', 'McpError', 'ProtocolError', 'SdkError', 'TimeoutError', 'TypeError']);
-  const type = error instanceof Error && knownTypes.has(error.name) ? error.name : 'UnknownError';
-  const rawCode = error && typeof error === 'object' ? error.code : undefined;
-  const knownCodes = new Set(['ABORT_ERR', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'INTERNAL_ERROR', 'INVALID_PARAMS', 'UNAUTHORIZED']);
-  const code = Number.isSafeInteger(rawCode) || (typeof rawCode === 'string' && knownCodes.has(rawCode)) ? rawCode : undefined;
-  return { type, ...(code === undefined ? {} : { code }) };
+  const knownTypes = new Set(['AbortError', 'Error', 'InvalidParamsError', 'InvalidRequestError', 'McpError', 'ProtocolError', 'TimeoutError', 'TypeError']);
+  const knownCodes = new Set([
+    ...Object.values(SdkErrorCode),
+    'ABORT_ERR', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'INTERNAL_ERROR', 'INVALID_PARAMS', 'UNAUTHORIZED',
+  ]);
+
+  function classifyNode(candidate, depth = 0) {
+    if (!candidate || typeof candidate !== 'object') return { type: 'UnknownError' };
+    const type = candidate instanceof SdkHttpError ? 'SdkHttpError'
+      : candidate instanceof SdkError ? 'SdkError'
+        : candidate instanceof Error && knownTypes.has(candidate.name) ? candidate.name : 'UnknownError';
+    const rawCode = candidate.code;
+    const code = Number.isSafeInteger(rawCode)
+      || (typeof rawCode === 'string' && knownCodes.has(rawCode)) ? rawCode : undefined;
+    const status = candidate instanceof SdkHttpError && Number.isInteger(candidate.status)
+      && candidate.status >= 100 && candidate.status <= 599 ? candidate.status : undefined;
+    const result = {
+      type,
+      ...(code === undefined ? {} : { code }),
+      ...(status === undefined ? {} : { status }),
+    };
+    if (depth < 2 && 'cause' in candidate && candidate.cause !== undefined) {
+      result.cause = classifyNode(candidate.cause, depth + 1);
+    }
+    return result;
+  }
+
+  return classifyNode(error);
 }
 
 function isInside(parent, candidate) {
@@ -192,7 +214,7 @@ function idempotencyKey(name) {
   return `hosted-agent-${executionId}-${name}`;
 }
 
-function runOfficialVerifier(scriptName, appOrigin, token) {
+async function runOfficialVerifier(scriptName, appOrigin, token) {
   const env = {
     PATH: process.env.PATH || '',
     NODE_ENV: process.env.NODE_ENV,
@@ -200,15 +222,19 @@ function runOfficialVerifier(scriptName, appOrigin, token) {
     AMBASSADORS_AGENT_TOKEN: token,
     AMBASSADORS_AGENT_CUSTOMER_ID: 'maya',
   };
-  const result = spawnSync(process.execPath, [resolve(root, 'scripts', scriptName)], {
-    cwd: root,
-    env,
-    encoding: 'utf8',
-    timeout: 90_000,
-    maxBuffer: 1_000_000,
-  });
-  if (result.error || result.status !== 0) throw new VerificationError(`protocol.${scriptName}.failed`);
-  try { return JSON.parse(result.stdout.trim()); }
+  let stdout;
+  try {
+    ({ stdout } = await execFileAsync(process.execPath, [resolve(root, 'scripts', scriptName)], {
+      cwd: root,
+      env,
+      encoding: 'utf8',
+      timeout: 90_000,
+      maxBuffer: 1_000_000,
+    }));
+  } catch {
+    throw new VerificationError(`protocol.${scriptName}.failed`);
+  }
+  try { return JSON.parse(stdout.trim()); }
   catch { throw new VerificationError(`protocol.${scriptName}.summary`); }
 }
 
@@ -335,11 +361,11 @@ async function run(settings) {
   verify(wrongOwner.status === 403 && wrongOwner.envelope?.ok === false
     && wrongOwner.envelope?.error?.code === 'UNAUTHORIZED', 'delegation.wrong_customer_revoke_denied', wrongOwner.status);
 
-  const a2a = runOfficialVerifier('verify-a2a.mjs', settings.appOrigin, readonlyGrant.token);
+  const a2a = await runOfficialVerifier('verify-a2a.mjs', settings.appOrigin, readonlyGrant.token);
   verify(a2a?.ok === true && a2a?.protocolVersion === '1.0'
     && a2a?.checks?.taskRetrieval === true && a2a?.checks?.noAuthenticationRejected === true
     && a2a?.checks?.spoofedCustomerRejected === true, 'protocol.a2a.official_client');
-  const mcpRead = runOfficialVerifier('verify-mcp.mjs', settings.appOrigin, readonlyGrant.token);
+  const mcpRead = await runOfficialVerifier('verify-mcp.mjs', settings.appOrigin, readonlyGrant.token);
   verify(mcpRead?.status === 'PASSED' && mcpRead?.protocolVersion === '2026-07-28'
     && mcpRead?.unauthorizedRequestRejected === true && mcpRead?.forgedIdentityAndPriceRejected === true
     && mcpRead?.catalog?.productId === 'tee-black-01' && mcpRead?.catalog?.serverPriceCents === 3200,
