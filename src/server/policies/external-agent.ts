@@ -46,3 +46,12 @@ export function requireExternalAgent(request: Request): ExternalAgentPrincipal {
   if (origin && origin !== expectedOrigin) throw new AppError('UNAUTHORIZED', 'Cross-origin agent requests are not allowed.');
   return { actorId: 'personal_agent_demo', customerId, orgId: 'northline', allowPurchases: process.env.AMBASSADORS_AGENT_ALLOW_PURCHASES === 'true' };
 }
+
+// The deployment mode, never request metadata or a missing ID, selects local compatibility.
+export function getA2ADelegationId(principal: ExternalAgentPrincipal): string | undefined {
+  if (!isSupabaseAuthMode()) return undefined;
+  if (!principal.delegationId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(principal.delegationId)) {
+    throw new AppError('UNAUTHORIZED', 'A valid customer delegation is required.');
+  }
+  return principal.delegationId;
+}

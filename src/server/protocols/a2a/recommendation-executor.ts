@@ -6,8 +6,8 @@ import { AppError } from '../../errors';
 import type { Customer, PersonalAgentRequest, PersonalAgentResponse } from '../../../contracts';
 import { getCatalogWithStock, getCustomer } from '../../repositories/reads';
 import { rankRecommendations } from '../../domain/recommendation-ranking';
-import type { ExternalAgentPrincipal } from '../../policies/external-agent';
-import { advanceA2ACheckpoint } from './checkpoint-service';
+import { getA2ADelegationId, type ExternalAgentPrincipal } from '../../policies/external-agent';
+import { advanceA2ACheckpoint, assertA2ACheckpointAuthority } from './checkpoint-service';
 import { A2A_CHECKPOINT_CONTEXT_KEY, CHECKPOINT_EXTENSION_URI, type A2ACheckpointClaim } from './checkpoint-context';
 import { taskFromSnapshot } from './task-snapshot';
 
@@ -121,6 +121,7 @@ export class RecommendationExecutor implements AgentExecutor {
     const initialState = activeClaim.mode === 'sync' && activeClaim.checkpointStep === 'queued' && activeClaim.leaseFence === 1
       ? TaskState.TASK_STATE_SUBMITTED
       : TaskState.TASK_STATE_WORKING;
+    await assertA2ACheckpointAuthority(principal, activeClaim);
     publishTask(eventBus, taskForExecution(activeClaim.task, initialState));
 
     try {
@@ -137,9 +138,12 @@ export class RecommendationExecutor implements AgentExecutor {
         publishStatus(eventBus, activeClaim.task);
       }
 
+      await assertA2ACheckpointAuthority(principal, activeClaim);
       const freshCustomer = await getCustomer(principal.customerId);
       assertRecommendationAuthorized(input, principal, freshCustomer);
-      const response = buildProposals(freshCustomer, input, await getCatalogWithStock());
+      const inventory = await getCatalogWithStock();
+      await assertA2ACheckpointAuthority(principal, activeClaim);
+      const response = buildProposals(freshCustomer, input, inventory);
       const completed = await advanceA2ACheckpoint(principal, activeClaim, 'proposals_ready', response);
       eventBus.publish(AgentEvent.artifactUpdate({
         taskId: completed.task.id,
@@ -157,11 +161,13 @@ export class RecommendationExecutor implements AgentExecutor {
         metadata: undefined,
       }));
       publishStatus(eventBus, completed.task);
-    } catch {
+    } catch (error) {
+      if (error instanceof AppError && error.code === 'UNAUTHORIZED' && getA2ADelegationId(principal)) throw error;
       try {
         const failed = await advanceA2ACheckpoint(principal, activeClaim, 'failed');
         publishStatus(eventBus, failed.task);
-      } catch {
+      } catch (failure) {
+        if (failure instanceof AppError && failure.code === 'UNAUTHORIZED' && getA2ADelegationId(principal)) throw failure;
         throw new AppError('INTERNAL_ERROR', 'The A2A request could not be completed.');
       }
     }

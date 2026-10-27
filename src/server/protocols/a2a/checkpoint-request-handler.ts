@@ -32,13 +32,13 @@ import type { A2ARequestHandler, DefaultRequestHandler, ServerCallContext } from
 import { z } from 'zod';
 import { AppError } from '../../errors';
 import { getCustomer } from '../../repositories/reads';
-import type { ExternalAgentPrincipal } from '../../policies/external-agent';
+import { getA2ADelegationId, type ExternalAgentPrincipal } from '../../policies/external-agent';
 import {
   assertRecommendationAuthorized,
   parseRecommendationRequest,
   principalFromContext,
 } from './recommendation-executor';
-import { cancelA2ACheckpoint, claimA2ACheckpoint, digestA2AMessageId } from './checkpoint-service';
+import { assertA2ACheckpointAuthority, cancelA2ACheckpoint, claimA2ACheckpoint, digestA2AMessageId } from './checkpoint-service';
 import { A2A_CHECKPOINT_CONTEXT_KEY, CHECKPOINT_EXTENSION_URI, type A2ACheckpointClaim, type A2AExecutionMode } from './checkpoint-context';
 import { durableSnapshot } from './task-snapshot';
 
@@ -149,6 +149,7 @@ function parseSend(params: SendMessageRequest, context: ServerCallContext): Pars
     throw error;
   }
   const principal = principalFromContext(context);
+  getA2ADelegationId(principal);
 
   return {
     principal,
@@ -229,7 +230,7 @@ export class CheckpointAwareRequestHandler implements A2ARequestHandler {
       const customer = await getCustomer(parsed.principal.customerId);
       assertRecommendationAuthorized(parsed.requestInput, parsed.principal, customer);
     } catch (error) {
-      if (error instanceof AppError && error.code === 'UNAUTHORIZED' && parsed.mode === 'sync') {
+      if (error instanceof AppError && error.code === 'UNAUTHORIZED' && parsed.mode === 'sync' && !getA2ADelegationId(parsed.principal)) {
         const result = await this.inner.sendMessage(params, context);
         return this.taskResultForCaller(result, context);
       }
@@ -256,6 +257,7 @@ export class CheckpointAwareRequestHandler implements A2ARequestHandler {
     }
 
     if (claim.claimState === 'replay' || claim.claimState === 'busy') {
+      await assertA2ACheckpointAuthority(parsed.principal, claim).catch((error) => { throw protocolize(error, parsed.expectedVersion); });
       return taskForCaller(claim.task, context);
     }
     if (claim.claimState === 'terminal') {
@@ -266,6 +268,7 @@ export class CheckpointAwareRequestHandler implements A2ARequestHandler {
     const request = this.prepareForSdk(params, context, claim);
     try {
       const result = await this.inner.sendMessage(request, context);
+      await assertA2ACheckpointAuthority(parsed.principal, claim);
       if (!('status' in result)) return result;
       const persisted = await this.inner.getTask({ tenant: parsed.principal.orgId, id: claim.task.id, historyLength: 0 }, context);
       return taskForCaller(persisted, context);
@@ -292,7 +295,7 @@ export class CheckpointAwareRequestHandler implements A2ARequestHandler {
       const customer = await getCustomer(parsed.principal.customerId);
       assertRecommendationAuthorized(parsed.requestInput, parsed.principal, customer);
     } catch (error) {
-      if (error instanceof AppError && error.code === 'UNAUTHORIZED') {
+      if (error instanceof AppError && error.code === 'UNAUTHORIZED' && !getA2ADelegationId(parsed.principal)) {
         yield* this.inner.sendMessageStream(params, context);
         return;
       }
@@ -319,6 +322,7 @@ export class CheckpointAwareRequestHandler implements A2ARequestHandler {
     }
 
     if (claim.claimState === 'replay' || claim.claimState === 'busy') {
+      await assertA2ACheckpointAuthority(parsed.principal, claim).catch((error) => { throw protocolize(error, parsed.expectedVersion); });
       yield responseForTask(taskForCaller(claim.task, context));
       return;
     }
@@ -333,6 +337,7 @@ export class CheckpointAwareRequestHandler implements A2ARequestHandler {
       && claim.leaseFence === 1;
     try {
       for await (const event of this.inner.sendMessageStream(request, context)) {
+        await assertA2ACheckpointAuthority(parsed.principal, claim);
         if (this.isSyntheticFailure(event)) {
           syntheticFailure = true;
           continue;
@@ -369,6 +374,7 @@ export class CheckpointAwareRequestHandler implements A2ARequestHandler {
       throw protocolize(error, parsed.expectedVersion, String(claim.version));
     }
     if (syntheticFailure) {
+      await assertA2ACheckpointAuthority(parsed.principal, claim).catch((error) => { throw protocolize(error, parsed.expectedVersion); });
       const persisted = await this.inner.getTask({ tenant: parsed.principal.orgId, id: claim.task.id, historyLength: 0 }, context);
       yield responseForTask(taskForCaller(persisted, context));
     }
@@ -446,24 +452,12 @@ export class CheckpointAwareRequestHandler implements A2ARequestHandler {
 
   async cancelTask(params: CancelTaskRequest, context: ServerCallContext): Promise<Task> {
     const principal = principalFromContext(context);
-    const current = await this.inner.getTask({ tenant: params.tenant, id: params.id, historyLength: 0 }, context);
-    if (current.status?.state === TaskState.TASK_STATE_CANCELED) return taskForCaller(current, context);
-    if (current.status && [
-      TaskState.TASK_STATE_COMPLETED,
-      TaskState.TASK_STATE_FAILED,
-      TaskState.TASK_STATE_REJECTED,
-      TaskState.TASK_STATE_AUTH_REQUIRED,
-    ].includes(current.status.state)) {
-      throw new TaskNotCancelableError(`Task not cancelable: ${params.id}`);
-    }
     try {
       const canceled = await cancelA2ACheckpoint(principal, params.id);
       if (!canceled) throw new TaskNotFoundError(`Task not found: ${params.id}`);
       return taskForCaller(canceled, context);
     } catch (error) {
       if (error instanceof AppError && error.code === 'CONFLICT') {
-        const latest = await this.inner.getTask({ tenant: params.tenant, id: params.id, historyLength: 0 }, context).catch(() => undefined);
-        if (latest?.status?.state === TaskState.TASK_STATE_CANCELED) return taskForCaller(latest, context);
         throw new TaskNotCancelableError(`Task not cancelable: ${params.id}`);
       }
       throw protocolize(error, null);

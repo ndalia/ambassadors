@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Task } from '@a2a-js/sdk';
 import { z } from 'zod';
 import { rpc } from '../../db';
-import type { ExternalAgentPrincipal } from '../../policies/external-agent';
+import { getA2ADelegationId, type ExternalAgentPrincipal } from '../../policies/external-agent';
 import type { A2ACheckpointClaim, A2ACheckpointStep, A2AExecutionMode } from './checkpoint-context';
 import { taskFromSnapshot } from './task-snapshot';
 
@@ -59,7 +59,9 @@ function parseClaim(value: unknown, messageIdHash: string): A2ACheckpointClaim {
 }
 
 export async function claimA2ACheckpoint(input: A2ACheckpointClaimInput): Promise<A2ACheckpointClaim> {
-  const result = await rpc<unknown>('ambassadors_a2a_checkpoint_claim', {
+  const delegationId = getA2ADelegationId(input.principal);
+  const result = await rpc<unknown>(delegationId ? 'ambassadors_a2a_claim_with_delegation' : 'ambassadors_a2a_checkpoint_claim', {
+    ...(delegationId ? { p_delegation_id: delegationId } : {}),
     p_org: input.principal.orgId,
     p_customer: input.principal.customerId,
     p_principal: input.principal.actorId,
@@ -81,7 +83,9 @@ export async function advanceA2ACheckpoint(
   response?: unknown,
 ): Promise<A2ACheckpointClaim> {
   if (!claim.leaseToken) throw new Error('A2A checkpoint lease is missing.');
-  const result = await rpc<unknown>('ambassadors_a2a_checkpoint_advance', {
+  const delegationId = getA2ADelegationId(principal);
+  const result = await rpc<unknown>(delegationId ? 'ambassadors_a2a_advance_with_delegation' : 'ambassadors_a2a_checkpoint_advance', {
+    ...(delegationId ? { p_delegation_id: delegationId } : {}),
     p_org: principal.orgId,
     p_customer: principal.customerId,
     p_principal: principal.actorId,
@@ -100,7 +104,9 @@ export async function cancelA2ACheckpoint(
   principal: ExternalAgentPrincipal,
   taskId: string,
 ): Promise<Task | undefined> {
-  const result = await rpc<unknown>('ambassadors_a2a_checkpoint_cancel', {
+  const delegationId = getA2ADelegationId(principal);
+  const result = await rpc<unknown>(delegationId ? 'ambassadors_a2a_cancel_with_delegation' : 'ambassadors_a2a_checkpoint_cancel', {
+    ...(delegationId ? { p_delegation_id: delegationId } : {}),
     p_org: principal.orgId,
     p_customer: principal.customerId,
     p_principal: principal.actorId,
@@ -109,3 +115,18 @@ export async function cancelA2ACheckpoint(
   return taskFromSnapshot(result);
 }
 
+export async function assertA2ACheckpointAuthority(
+  principal: ExternalAgentPrincipal,
+  claim: A2ACheckpointClaim,
+): Promise<void> {
+  const delegationId = getA2ADelegationId(principal);
+  if (!delegationId) return;
+  await rpc<void>('ambassadors_a2a_check_with_delegation', {
+    p_org: principal.orgId,
+    p_customer: principal.customerId,
+    p_principal: principal.actorId,
+    p_delegation_id: delegationId,
+    p_message_id_hash: claim.messageIdHash,
+    p_task_id: claim.task.id,
+  });
+}
