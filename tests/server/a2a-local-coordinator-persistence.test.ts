@@ -2,7 +2,9 @@ import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vite
 import { TaskState } from '@a2a-js/sdk';
 import {
   clearA2ALocalCoordinatorFixtures,
+  advanceCanonicalOutsideQueueForTest,
   cancelCanonicalTask,
+  claimCanonicalOutsideQueueForTest,
   createAuthorityFixture,
   createCheckpointedUnenrolledTask,
   enqueueFixtureJob,
@@ -170,6 +172,44 @@ describe.skipIf(!database)('A2A local coordinator persistence on the allowlisted
     await expect(backend.advance(renewed, 'profile_loaded', null, afterExpiry))
       .rejects.toBeInstanceOf(LocalCoordinatorGuardError);
     await expectUnchanged(job.jobId, beforeStaleAdvance, eventsBeforeStaleAdvance);
+  });
+
+  it('does not expire a newer canonical lease while the queue fence is stale', async () => {
+    const backend = new SqlA2ALocalCoordinatorBackend();
+    const nowMs = Date.now();
+    const job = await makeJob({ nowMs, leaseDurationMs: 10_000, deadlineAtMs: nowMs + 300_000 });
+    const [queuedWork] = await backend.takeDue(mayaScope, nowMs, 1);
+    expect(queuedWork).toBeDefined();
+
+    const outsideClaim = await claimCanonicalOutsideQueueForTest(job.jobId);
+    expect(outsideClaim.claimState).toBe('claimed');
+    expect(outsideClaim.leaseFence).toBeGreaterThan(queuedWork.claim.leaseFence);
+    expect(outsideClaim.messageIdHash).toBe(job.messageIdHash);
+    expect(typeof outsideClaim.leaseToken).toBe('string');
+    expect(Date.parse(outsideClaim.leaseExpiresAt ?? '')).toBeGreaterThan(Date.now());
+
+    const queueBefore = await readJob(job.jobId);
+    const eventsBefore = await readCoordinatorEvents(job.jobId);
+    const canonicalBefore = await readCanonicalTaskState('maya', job.taskId);
+    const dueAfterOutsideExpiry = Date.parse(outsideClaim.leaseExpiresAt ?? '') + 1;
+    const workItems = await backend.takeDue(mayaScope, dueAfterOutsideExpiry, 1);
+    expect(workItems.length).toBe(0);
+
+    const queueAfter = await readJob(job.jobId);
+    expect(queueAfter).toMatchObject({
+      state: queueBefore.state,
+      attempt: queueBefore.attempt,
+      queueRevision: queueBefore.queueRevision,
+      leaseFence: queueBefore.leaseFence,
+    });
+    expect(await readCoordinatorEvents(job.jobId)).toEqual(eventsBefore);
+    expect(await readCanonicalTaskState('maya', job.taskId)).toEqual(canonicalBefore);
+
+    const advanced = await advanceCanonicalOutsideQueueForTest(job.jobId, outsideClaim);
+    expect(advanced.claimState).toBe('claimed');
+    expect(advanced.checkpointStep).toBe('profile_loaded');
+    expect(advanced.version).toBe(outsideClaim.version + 1);
+    expect(advanced.leaseFence).toBe(outsideClaim.leaseFence);
   });
 
   it('backs off classified transients for at least a lease and stops after three attempts', async () => {

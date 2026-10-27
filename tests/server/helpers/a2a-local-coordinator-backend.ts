@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { LocalCoordinatorBackend, LocalCoordinatorGuard, LocalCoordinatorQueueReport, LocalCoordinatorSafeCode, LocalCoordinatorScope, LocalSyncWork } from '../../../src/server/protocols/a2a/local-coordinator-fixture';
 import { LocalCommitUncertainError, LocalCoordinatorGuardError } from '../../../src/server/protocols/a2a/local-coordinator-fixture';
+import type { A2ACheckpointClaim } from '../../../src/server/protocols/a2a/checkpoint-context';
 
 const DATABASE_ENV = 'AMBASSADORS_A2A_SCHEDULER_TEST_DATABASE_URL';
 const ALLOWED_DATABASE = 'ambassadors_a2a_scheduler_test';
@@ -368,6 +369,119 @@ export async function readCanonicalTaskState(customerId: string, taskId: string)
       and t.task_id = ${sqlLiteral(taskId)}
   ), 'null'::jsonb);`);
   return state;
+}
+
+export async function claimCanonicalOutsideQueueForTest(jobId: string): Promise<A2ACheckpointClaim> {
+  if (!/^[0-9a-f-]{36}$/i.test(jobId)) throw new Error('LOCAL_COORDINATOR_INVALID_INPUT');
+  const value = await runProtectedSql<A2ACheckpointClaim>(`begin;
+select pg_advisory_xact_lock(hashtextextended(
+  j.org_id || ':a2a-message:' || j.customer_id || ':' || j.message_id_hash, 0
+))
+from a2a_test_support.coordinator_jobs j
+where j.id = ${sqlLiteral(jobId)}::uuid and j.org_id = 'northline'
+  and j.mode = 'sync' and j.state = 'leased';
+do $local_coordinator_expire$
+declare
+  v_updated integer;
+begin
+  update public.a2a_task_snapshots t set
+    lease_expires_at = clock_timestamp() - interval '1 millisecond',
+    updated_at = clock_timestamp()
+  from a2a_test_support.coordinator_jobs j
+  join public.a2a_task_messages m on m.org_id = j.org_id
+    and m.customer_agent_id = j.customer_agent_id and m.task_id = j.task_id
+    and m.message_id_hash = j.message_id_hash
+  where j.id = ${sqlLiteral(jobId)}::uuid and j.org_id = 'northline'
+    and j.mode = 'sync' and j.state = 'leased' and j.attempt > 0
+    and m.request_mode = 'sync' and not m.message_complete
+    and m.request_task_id is null and m.request_context_id is null and m.expected_version is null
+    and t.org_id = j.org_id and t.customer_agent_id = j.customer_agent_id and t.task_id = j.task_id
+    and t.job_mode = 'sync' and t.checkpoint_step in ('queued','profile_loaded')
+    and t.status_state not in (3,4,5,7,8) and t.job_input is not null
+    and t.lease_message_id_hash = j.message_id_hash and t.lease_fence = j.lease_fence
+    and t.lease_expires_at > clock_timestamp();
+  get diagnostics v_updated = row_count;
+  if v_updated <> 1 then
+    raise exception using message = 'FENCED', detail = 'The local canonical lease is no longer current.';
+  end if;
+end
+$local_coordinator_expire$;
+select public.ambassadors_a2a_checkpoint_claim(
+  j.org_id, j.customer_id, 'personal_agent_demo', j.message_id_hash, 'sync',
+  t.job_input || jsonb_build_object('intent','recommend_and_prepare_cart'),
+  null, null, null, j.lease_duration_ms / 1000
+)
+from a2a_test_support.coordinator_jobs j
+join public.a2a_task_snapshots t on t.org_id = j.org_id
+  and t.customer_agent_id = j.customer_agent_id and t.task_id = j.task_id
+join public.a2a_task_messages m on m.org_id = j.org_id
+  and m.customer_agent_id = j.customer_agent_id and m.task_id = j.task_id
+  and m.message_id_hash = j.message_id_hash
+where j.id = ${sqlLiteral(jobId)}::uuid and j.org_id = 'northline'
+  and j.mode = 'sync' and j.state = 'leased'
+  and m.request_mode = 'sync' and not m.message_complete
+  and m.request_task_id is null and m.request_context_id is null and m.expected_version is null
+  and t.job_mode = 'sync' and t.checkpoint_step in ('queued','profile_loaded')
+  and t.lease_message_id_hash = j.message_id_hash and t.lease_fence = j.lease_fence
+  and t.lease_expires_at <= clock_timestamp();
+commit;`);
+  if (!value || value.claimState !== 'claimed' || value.mode !== 'sync'
+    || value.messageComplete || !value.leaseToken || !value.task?.id
+    || !value.task.contextId || !value.messageIdHash) {
+    throw new Error('LOCAL_COORDINATOR_DATABASE_ERROR');
+  }
+  return value;
+}
+
+export async function advanceCanonicalOutsideQueueForTest(
+  jobId: string,
+  claim: A2ACheckpointClaim,
+): Promise<A2ACheckpointClaim> {
+  if (!/^[0-9a-f-]{36}$/i.test(jobId)
+    || claim.mode !== 'sync'
+    || claim.claimState !== 'claimed'
+    || claim.messageComplete
+    || claim.checkpointStep !== 'queued'
+    || !Number.isSafeInteger(claim.version) || claim.version < 0
+    || !Number.isSafeInteger(claim.leaseFence) || claim.leaseFence < 1
+    || typeof claim.leaseToken !== 'string' || !/^[0-9a-f-]{32,64}$/i.test(claim.leaseToken)
+    || !/^[0-9a-f]{64}$/.test(claim.messageIdHash)
+    || !claim.task?.id || claim.task.id.length > 200
+    || !claim.task.contextId || claim.task.contextId.length > 200) {
+    throw new Error('LOCAL_COORDINATOR_INVALID_INPUT');
+  }
+  const value = await runProtectedSql<A2ACheckpointClaim>(`with enrolled as materialized (
+  select j.org_id, j.customer_id, j.task_id, j.message_id_hash
+  from a2a_test_support.coordinator_jobs j
+  join public.a2a_task_snapshots t on t.org_id = j.org_id
+    and t.customer_agent_id = j.customer_agent_id and t.task_id = j.task_id
+  join public.a2a_task_messages m on m.org_id = j.org_id
+    and m.customer_agent_id = j.customer_agent_id and m.task_id = j.task_id
+    and m.message_id_hash = j.message_id_hash
+  where j.id = ${sqlLiteral(jobId)}::uuid and j.org_id = 'northline'
+    and j.mode = 'sync' and j.state = 'leased'
+    and j.task_id = ${sqlLiteral(claim.task.id)}
+    and j.context_id = ${sqlLiteral(claim.task.contextId)}
+    and j.message_id_hash = ${sqlLiteral(claim.messageIdHash)}
+    and t.job_mode = 'sync' and t.checkpoint_step = 'queued' and t.status_state = 2
+    and t.version = ${claim.version} and t.lease_fence = ${claim.leaseFence}
+    and t.lease_message_id_hash = j.message_id_hash
+    and t.lease_token_hash = encode(pg_catalog.sha256(pg_catalog.convert_to(${sqlLiteral(claim.leaseToken)},'UTF8')),'hex')
+    and t.lease_expires_at > clock_timestamp()
+    and m.request_mode = 'sync' and not m.message_complete
+)
+select public.ambassadors_a2a_checkpoint_advance(
+  e.org_id, e.customer_id, 'personal_agent_demo', e.message_id_hash, e.task_id,
+  ${claim.version}::bigint, ${sqlLiteral(claim.leaseToken)}, ${claim.leaseFence}::bigint,
+  'profile_loaded', null
+)
+from enrolled e;`);
+  if (!value || value.claimState !== 'claimed' || value.mode !== 'sync'
+    || value.checkpointStep !== 'profile_loaded' || value.version !== claim.version + 1
+    || value.leaseFence !== claim.leaseFence || value.messageIdHash !== claim.messageIdHash) {
+    throw new Error('LOCAL_COORDINATOR_DATABASE_ERROR');
+  }
+  return value;
 }
 
 export async function revokeAuthorityFixture(authorityId: string, nowMs: number): Promise<void> {

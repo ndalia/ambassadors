@@ -67,7 +67,9 @@ already defined by the A2A contract.
 The canonical RPCs use database wall time. The local fixture uses an injected
 clock for due work and bounded policy. To exercise expiry without sleeps,
 `take_due_jobs` translates fake-clock expiry only on the locked, owned task,
-under the canonical message advisory lock, then invokes the real claim RPC.
+under the canonical message advisory lock and only while its fence matches the
+queue's recorded fence, then invokes the real claim RPC. A newer live canonical
+lease for the same message remains untouched by a stale queue.
 Renewal writes remain confined to this test database; no product renewal RPC
 or migration is added.
 
@@ -85,16 +87,17 @@ AMBASSADORS_PSQL=/opt/homebrew/opt/postgresql@16/bin/psql \
 npm run test -- tests/server/a2a-local-coordinator.test.ts tests/server/a2a-local-coordinator-persistence.test.ts
 ```
 
-The suite includes 14 coordinator tests and 10 SQL-backed cases: due ordering
+The suite includes 14 coordinator tests and 11 SQL-backed cases: due ordering
 and competing claims; renewal/reclaim/stale revisions; bounded retries and
 exhaustion; lost-commit replay and exact canonical completion counts; authority
 withdrawal during reconciliation; cancellation/profile withdrawal; deadline and
 authority expiry; forged bindings; terminal-task exclusion and content-free
-queue diagnostics; and untouched unenrolled checkpointed tasks. Every SQL case
+queue diagnostics; untouched unenrolled checkpointed tasks; and preservation of
+a newer same-message lease acquired outside the queue. Every SQL case
 asserts zero orders and purchase receipts.
 
 Independent verification passed the full test command with only this database
-configured: 192 passed, 65 skipped. All 24 new cases ran. The other database
+configured: 193 passed, 65 skipped. All 25 new cases ran. The other database
 suites were not configured for this run. Typecheck and diff check passed.
 
 ## Person B presentation proposal

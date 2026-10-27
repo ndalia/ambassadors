@@ -1243,7 +1243,8 @@ begin
       continue;
     end if;
 
-    if v_task.lease_expires_at is not null and v_task.lease_expires_at > clock_timestamp()
+    if v_task.lease_expires_at is not null and v_task.lease_fence = v_job.lease_fence
+       and v_task.lease_expires_at > clock_timestamp()
        and v_task.lease_expires_at <= v_now then
       -- Test-clock expiry is translated only on this bound task. The matching
       -- canonical advisory lock is acquired before touching the task so the
@@ -1256,6 +1257,7 @@ begin
        where org_id = v_job.org_id and customer_agent_id = v_job.customer_agent_id and task_id = v_job.task_id
          and job_mode = 'sync' and checkpoint_step in ('queued','profile_loaded')
          and lease_message_id_hash = v_job.message_id_hash
+         and lease_fence = v_job.lease_fence
          and lease_expires_at > clock_timestamp() and lease_expires_at <= v_now
       returning * into v_task;
       if not found then
