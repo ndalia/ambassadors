@@ -56,6 +56,31 @@ The existing `DemoPurchaseConsent.authorizationToken` remains the scoped purchas
 consent credential in the unchanged commerce DTO; it is not an authentication
 session token.
 
+### One-time credential delivery
+
+The initial successful DTOs for `POST /api/v1/consents` and
+`POST /api/v1/agent-delegations` keep their existing shapes. Return
+`authorizationToken` and `token` only in the initial successful response. Never
+persist either credential in `mutation_receipts`, events, logs, task state, or
+protocol traces. Store only credential digests in their resource records and a
+non-secret receipt for idempotency.
+
+Repeating either credential-issuing request with the same idempotency key and the
+same request returns HTTP 409 `CONFLICT`, with
+`details: { reason: 'CREDENTIAL_ALREADY_ISSUED', receipt: <non-secret metadata> }`;
+the receipt must not contain `authorizationToken` or `token`. Reusing a key for a
+different request remains `CONFLICT`. This replay exception applies only to
+credential-issuing consent and delegation mutations. Existing order and other
+mutation replay behavior is unchanged.
+
+If the first response is lost, the credential cannot be recovered by retrying.
+The customer must explicitly confirm again with a fresh key to issue purchase
+consent, or revoke the existing delegation and issue another with a fresh key.
+Add a local database migration that removes any existing raw `authorizationToken`
+and `token` fields from credential-issue mutation receipts while preserving
+non-secret receipt metadata. This milestone applies migrations and verifies them
+locally only; it does not write to a hosted database or change hosted settings.
+
 ### Hosted agent delegation
 
 Hosted A2A and MCP requests use a separate persisted, revocable customer
@@ -82,10 +107,9 @@ request. `allowPurchases` defaults to `false`; `expiresInSeconds` must be an
 integer from 60 through 3600. Only the owning customer can revoke a grant.
 The server stores only a token digest on the delegation record, with RLS and
 service-role-only access. Present the token on protocol requests as
-`Authorization: Bearer <token>`. Return the opaque token on issue and replay the
-exact original response for the same idempotency key; any idempotency receipt
-containing that response must also be RLS-protected and service-role-only. Never
-put the token in logs. Reusing a key for a changed request returns `CONFLICT`.
+`Authorization: Bearer <token>`. Apply the one-time credential-delivery rule
+above: the initial response contains the opaque token, and mutation receipts
+contain only non-secret delegation metadata. Never put the token in logs.
 
 Check the delegation's digest, owner, expiry, revocation state, tenant and scope
 on every hosted A2A/MCP request. `allowPurchases: true` only permits invoking the
@@ -94,6 +118,150 @@ customer consent and the existing customer budget/atomic commerce checks. Add no
 delegation budget field. In local mode, retain the existing environment-configured
 demo agent token for regression compatibility; hosted protocols must use persisted
 delegations.
+
+### Customer-owned agent memory and resumable tasks
+
+This additive first-party API stores one durable agent per customer, explicit
+recommendation-memory consent and provenance, and resumable deterministic
+recommendation tasks. All routes require an authenticated `customer` principal;
+derive customer and actor identity from that principal and reject caller-supplied
+identity. Each mutation requires an `idempotencyKey`. First-party JSON responses
+use the existing `Result<T>` envelope.
+
+```ts
+type CustomerAgent = {
+  id: ID;
+  customerId: ID;
+  status: 'active';
+  createdAt: string;
+};
+
+type MemoryConsent = {
+  id: ID;
+  agentId: ID;
+  purpose: 'recommendations';
+  expiresAt: string;
+  revokedAt?: string;
+};
+
+type CustomerMemory = {
+  id: ID;
+  agentId: ID;
+  key: 'preferred_styles' | 'preferred_colors';
+  value: string[];
+  revision: number;
+  consentId: ID;
+  provenance: {
+    kind: 'customer_confirmation';
+    actorId: ID;
+    receiptId: ID;
+  };
+  supersedesId?: ID;
+  createdAt: string;
+};
+
+type CustomerBrain = {
+  agent: CustomerAgent;
+  profile: Customer;
+  memories: CustomerMemory[];
+  revision: number;
+};
+
+type CustomerTask = {
+  id: ID;
+  agentId: ID;
+  customerId: ID;
+  kind: 'prepare_recommendations';
+  state: 'queued' | 'running' | 'input_required' | 'canceled';
+  version: number;
+  checkpoint: {
+    step: 'queued' | 'profile_loaded' | 'proposals_ready';
+    brainRevision?: number;
+    proposals?: PersonalAgentResponse;
+  };
+  createdAt: string;
+  updatedAt: string;
+};
+```
+
+| Endpoint | Body | Returns |
+|---|---|---|
+| `POST /api/v1/customer-agent/bootstrap` | `{ idempotencyKey }` | `Result<CustomerAgent>`; one agent per customer |
+| `GET /api/v1/customer-agent/brain` | — | `Result<CustomerBrain>` |
+| `POST /api/v1/customer-agent/memory-consents` | `{ purpose: 'recommendations', expiresInSeconds, idempotencyKey }` | `Result<MemoryConsent>` |
+| `POST /api/v1/customer-agent/memory-consents/:id/revoke` | `{ idempotencyKey }` | `Result<MemoryConsent>` |
+| `POST /api/v1/customer-agent/memories` | `{ consentId, key, value, supersedesId?, idempotencyKey }` | `Result<CustomerMemory>` |
+| `POST /api/v1/customer-agent/tasks` | `{ kind: 'prepare_recommendations', idempotencyKey }` | `Result<CustomerTask>` |
+| `GET /api/v1/customer-agent/tasks/:id` | — | `Result<CustomerTask>` |
+| `POST /api/v1/customer-agent/tasks/:id/advance` | `{ expectedVersion, idempotencyKey }` | `Result<CustomerTask>` |
+| `POST /api/v1/customer-agent/tasks/:id/cancel` | `{ expectedVersion, idempotencyKey }` | `Result<CustomerTask>` |
+| `GET /api/v1/customer-agent/tasks/:id/surface` | — | `Result<{ taskId: ID, expectedVersion: number, messages: A2UIMessage[] }>` |
+| `POST /api/v1/customer-agent/tasks/:id/actions` | `{ idempotencyKey, message: A2UIActionMessage }` | `Result<CustomerTask>` |
+
+`A2UIMessage` means the official A2UI v0.9.1 `createSurface` and
+`updateComponents` message schema, restricted to `Text`, `Column`, and `Button`.
+Use the official schema as the wire format rather than defining a second envelope.
+
+`expiresInSeconds` for memory consent must be an integer from 60 through
+2,592,000. A memory write requires an active, unexpired recommendation consent
+owned by the current customer. Accept only the listed memory keys. Derive
+`provenance.actorId` and `receiptId` server-side; when `supersedesId` is supplied,
+it must identify the current value for the same customer, agent, and key. The
+`receiptId` identifies a persisted, non-commerce customer-confirmation receipt,
+not an order `ActionReceipt`. Memory updates append a revision instead of
+overwriting provenance; only the current, unrevoked revision is exposed in the
+active brain. Revoking a memory consent deletes its stored preference values,
+preserves only non-content revocation metadata, and increments the brain revision.
+
+`advance` performs at most one deterministic checkpoint per request and requires
+an exact `expectedVersion`; stale task versions return `CONFLICT`. Memory or
+consent changes invalidate proposals made against an older `brainRevision`; do
+not serve or act on those proposals. A task that reaches `proposals_ready` enters
+`input_required`. It does not place an order or grant purchase authority. Any
+purchase still requires separate fresh consent through the existing commerce
+contract.
+
+For task advance, cancel, and A2UI action mutations, first enforce customer and
+task ownership, then look up the idempotency receipt and compare its request
+fingerprint before checking task-version or surface freshness. A same-key,
+same-request replay returns its stored non-secret `CustomerTask` outcome. A
+same-key, changed-request replay returns `CONFLICT`. Only a new key proceeds to
+compare-and-swap and action-handle validation; a new key against an old task
+version or surface returns `CONFLICT` without executing the action.
+
+The task surface uses the official A2UI `v0.9.1` message schema and supports only
+`createSurface`/`updateComponents` messages containing `Text`, `Column`, and
+`Button`. A button's server-issued action handle is bound to its customer, task,
+surface, component, and task version. The action endpoint accepts only the
+`resume_task` and `cancel_task` actions in the DTO below; map them to the same
+version-checked task transitions. Reject unknown components, actions, stale
+versions, or handles not present on the current task surface, and recheck the
+customer/task/action binding at execution time. Resolve `sourceComponentId` only
+against the server-issued binding for the current surface; never trust a client
+supplied action target.
+
+```ts
+type A2UIActionMessage = {
+  version: 'v0.9.1';
+  action: {
+    name: 'resume_task' | 'cancel_task';
+    surfaceId: ID;
+    sourceComponentId: ID;
+    timestamp: string;
+    context: { taskId: ID; expectedVersion: number };
+  };
+};
+```
+
+Persist customer-agent task state and checkpoints so first-party API reads and
+deterministic advances resume after a server restart. Existing A2A and MCP routes
+remain official protocol adapters around shared domain and policy services; the
+customer-agent task and checkpoint routes in this ADR are first-party JSON API
+routes. The bounded local A2A implementation persists terminal task snapshots.
+Live event-bus updates, in-flight execution and resumption, and A2A `messageId`
+retry deduplication remain deferred. The local harness uses the existing local
+demo authentication and agent token; this contract adds no external credential
+and does not authorize hosted execution, grants, or billing.
 
 ### Read endpoints
 
