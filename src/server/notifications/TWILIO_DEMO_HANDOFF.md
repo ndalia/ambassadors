@@ -17,7 +17,40 @@ Only presence flags were inspected/reported; no value was printed. The `twilio`
 package is not installed. Integrator ownership of package files is preserved.
 The SDK constructor and validator are explicit injected dependencies, with no
 permissive signature-validation or HTTP fallback. SDK/provider/storage behavior
-is mocked in the **67 passing focused tests**, not verified with Twilio.
+is mocked in the original 67 focused tests; the later capability-gated suite
+passes **78 tests**, without verifying a real Twilio account or sending SMS.
+
+## Trial delivery testing does not satisfy the personalized SMS demo
+
+Current official Twilio trial docs describe a **30-day trial with 100 SMS units**,
+verified recipients and shared Twilio-owned trial numbers. SMS content is limited
+to Twilio's predefined templates; the required custom persona/body and A2UI task
+link are unavailable. A template-only delivery smoke test may later confirm only
+that a permitted trial message reached a verified recipient. It must be reported
+as **TRIAL DELIVERY TEST**, never as the personalized custom-link acceptance
+journey. No such trial test has been run or authorized here.
+[Trial account restrictions](https://www.twilio.com/docs/usage/trials),
+[SMS trial/API restrictions](https://www.twilio.com/docs/usage/trials/try-out-sms).
+
+The custom-link adapter does not substitute a trial template or drop the link.
+`assertCustomSmsCapability` verifies active `Full` account metadata via the
+injected official SDK Accounts fetch, including the parent account when present.
+Trial, unknown, inactive, mismatched or unavailable metadata fails closed with
+`NOT_CONFIGURED`; no caller-supplied account tier or cached flag can bypass it.
+Outbox dispatch checks before claiming a row, and the provider repeats the check
+immediately before message creation. Missing capability verification also blocks
+dispatch. Account responses can contain secrets; the gate reads only SID, owner
+SID, type and status, and neither logs nor stores the response.
+[Accounts resource](https://www.twilio.com/docs/iam/api/account).
+
+This verifies only the account-tier prerequisite. Sender/service readiness,
+consent, recipient scope, SDK interoperability and explicit send/cost approval
+remain separate gates. A `Full` response is not proof of demo completion. If the
+second check fails after durable sending authorization, conservative unknown-state
+handling prevents a blind resend; no SMS or business success is fabricated.
+All capability tests use mocked metadata, including unreadable secret-field
+getters. No account/API metadata or credential was fetched from a real provider.
+An upgrade or number purchase is not authorized by this requirement.
 
 ## Intended demo and authority
 
@@ -184,10 +217,11 @@ review and separate isolated execution approval.
 ## Gates before any real demo send
 
 1. Confirm recipient E.164 number, ownership/verified-contact evidence, fictional
-   customer mapping and explicit SMS purpose/expiry. If the Twilio account is a
-   trial, verify the recipient through Twilio's supported flow.
-2. Confirm the existing Twilio account and approved SMS-capable sender/Messaging
-   Service, provider opt-out configuration and inbound receiving-number scope.
+   customer mapping and explicit SMS purpose/expiry. A verified trial recipient
+   supports template-only trial testing; it does not enable the custom-link demo.
+2. Confirm a capability-verified active non-trial account (and parent when
+   applicable), approved SMS-capable sender/Messaging Service, provider opt-out
+   configuration and inbound receiving-number scope.
    Provision no number or paid resource without explicit approval.
 3. Confirm the exact one-demo-send scope: recipient, fixed copy/link, send count,
    retry limit and quoted maximum cost. No cost or send approval is inferred.

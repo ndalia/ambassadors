@@ -39,7 +39,7 @@ function fixture() {
       state.notBefore = retryAt ?? 0; return receipt();
     }),
   };
-  const provider = { send: vi.fn(async (_input: unknown): Promise<ProviderResult> => ({ kind: 'accepted', sid: 'SM' + 'a'.repeat(32), status: 'accepted' })) };
+  const provider = { assertCustomSmsCapability: vi.fn(async () => {}), send: vi.fn(async (_input: unknown): Promise<ProviderResult> => ({ kind: 'accepted', sid: 'SM' + 'a'.repeat(32), status: 'accepted' })) };
   const options = { enabled: true, now: () => state.now, appOrigin: 'https://demo.example', ports, store, provider };
   const service = () => createSmsOutbox(options)!;
   const enqueue = { taskId: state.task.id, idempotencyKey: 'demo-enqueue-key' };
@@ -75,6 +75,17 @@ describe('manual SMS outbox policy: mocked provider/storage contracts', () => {
     expect(sent.body).toContain('Maya'); expect(sent.body).toContain('Reply STOP');
     expect(sent.body).not.toMatch(/token|consentId|delegation|grant|authorization|purchase/i);
     await expect(s.dispatch(request, f.dispatch)).rejects.toMatchObject({ code: 'CONFLICT' }); expect(f.provider.send).toHaveBeenCalledTimes(1);
+  });
+  it('fails closed before claiming work when custom-link capability is trial or unverified', async () => {
+    const f = fixture(); const s = f.service(); await s.enqueue(request, f.enqueue);
+    f.provider.assertCustomSmsCapability.mockRejectedValue(new AppError('NOT_CONFIGURED', 'Custom SMS is unsupported.'));
+    await expect(s.dispatch(request, f.dispatch)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+    expect(f.store.claim).not.toHaveBeenCalled(); expect(f.provider.send).not.toHaveBeenCalled();
+  });
+  it('does not accept an adapter with no capability verifier', async () => {
+    const f = fixture(); const s = createSmsOutbox({ ...f.options, provider: { send: f.provider.send } as any })!;
+    await s.enqueue(request, f.enqueue); await expect(s.dispatch(request, f.dispatch)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+    expect(f.store.claim).not.toHaveBeenCalled(); expect(f.provider.send).not.toHaveBeenCalled();
   });
   it('relies on atomic claim so concurrent calls cannot both reach the provider', async () => {
     const f = fixture(); const s = f.service(); await s.enqueue(request, f.enqueue);

@@ -16,6 +16,7 @@ export type ProviderResult = { kind: 'accepted'; sid: string; status: TwilioStat
 export type TwilioSdk = {
   /** Supply the official twilio-node export. No SDK/dependency/credential default is selected. */
   createClient(accountSid: string, authToken: string, options: { autoRetry: false; maxRetries: 0; timeout: number }): {
+    api: { v2010: { accounts(accountSid: string): { fetch(): Promise<unknown> } } };
     messages: { create(input: { to: string; body: string; messagingServiceSid: string; statusCallback: string; validityPeriod: number }): Promise<unknown> };
   };
   validateRequest(authToken: string, signature: string, exactPublicUrl: string, allFormParameters: Record<string, string>): boolean;
@@ -33,10 +34,32 @@ export function createTwilioProvider(options: { enabled?: boolean; config: Twili
   if (process.env.NODE_ENV !== 'test' || options.enabled !== true) return null;
   const config = validateTwilioConfig(options.config); const origin = httpsOrigin(config.callbackOrigin);
   const client = options.sdk.createClient(config.accountSid, config.authToken, { autoRetry: false, maxRetries: 0, timeout: 10_000 });
+  async function assertCustomSmsCapability(): Promise<void> {
+    const accountSchema = z.object({ sid: z.string().regex(/^AC[a-fA-F0-9]{32}$/), ownerAccountSid: z.string().regex(/^AC[a-fA-F0-9]{32}$/),
+      type: z.enum(['Trial', 'Full']), status: z.enum(['active', 'suspended', 'closed']) });
+    async function fullAccount(sid: string) {
+      let value: unknown;
+      try { value = await client.api.v2010.accounts(sid).fetch(); }
+      catch { throw new AppError('NOT_CONFIGURED', 'Custom-link SMS account capability could not be verified.'); }
+      // Account resources can include secrets. Read only these four metadata fields; never log/store the resource.
+      const parsed = accountSchema.safeParse(value);
+      if (!parsed.success || parsed.data.sid !== sid || parsed.data.type !== 'Full' || parsed.data.status !== 'active') {
+        throw new AppError('NOT_CONFIGURED', 'The personalized SMS demo requires a verified active non-trial account.', { reason: 'CUSTOM_LINK_SMS_UNAVAILABLE' });
+      }
+      return parsed.data;
+    }
+    const account = await fullAccount(config.accountSid);
+    if (account.ownerAccountSid !== account.sid) {
+      const parent = await fullAccount(account.ownerAccountSid);
+      if (parent.ownerAccountSid !== parent.sid) throw new AppError('NOT_CONFIGURED', 'Custom-link SMS parent-account capability is unresolved.');
+    }
+  }
   return {
+    assertCustomSmsCapability,
     async send(input: { to: string; body: string; notificationId: string; attemptId: string; validitySeconds: number }): Promise<ProviderResult> {
       const parsed = z.object({ to: phone, body: z.string().min(1).max(480), notificationId: z.uuid(), attemptId: z.uuid(),
         validitySeconds: z.number().int().min(6).max(300) }).strict().parse(input);
+      await assertCustomSmsCapability(); // Trial templates cannot satisfy this custom body/link flow. No cached/caller-declared account tier.
       const callback = new URL('/api/v1/notifications/twilio/status', origin);
       callback.searchParams.set('notificationId', parsed.notificationId); callback.searchParams.set('attemptId', parsed.attemptId);
       let value: unknown;

@@ -213,8 +213,8 @@ must restore authorized package access, install an approved exact SDK version
 and test the concrete binding and official signature vectors with mocked HTTP.
 
 The user must later supply/confirm: recipient E.164 number and verification
-support, fictional customer mapping, approved Twilio account/Messaging Service
-and sender, explicit SMS purpose/expiry, exact one-demo copy/link/count and cost
+support, fictional customer mapping, capability-verified active non-trial
+Twilio account/parent and approved Messaging Service/sender, explicit SMS purpose/expiry, exact one-demo copy/link/count and cost
 approval. Supply credentials only through secure server configuration, never
 chat/source/logs. Viraj must confirm the authenticated HTTPS task route/formal
 A2UI renderer. Database execution, callback registration, runtime activation and
@@ -223,3 +223,18 @@ one real send/action/receipt journey each need their remaining gates.
 This proposal adds no UI, renderer, shared DTO/dependency change, phone purchase,
 credential configuration, real SMS, provider/route registration, runtime timer,
 SQL application, push, merge or deployment.
+
+
+## Trial acceptance clarification
+
+A Twilio trial can support only a separately approved template-delivery smoke
+test, not this personalized body/link acceptance. The current trial is limited
+to predefined SMS templates, shared Twilio-owned trial numbers and verified
+recipients, with 100 SMS units over 30 days. See the updated
+`TWILIO_DEMO_HANDOFF.md` and [official trial docs](https://www.twilio.com/docs/usage/trials).
+The custom-link provider now fails closed unless SDK-fetched account and parent
+metadata establish active `Full` status; unknown/missing capability also blocks
+before outbox claim. That source check changes no SQL, permissions or runtime
+registration. It is mocked in credential-free tests and does not authorize an
+upgrade, number purchase, account configuration or send. Physical retention,
+SQL compilation/execution and official SDK installation gates remain unchanged.

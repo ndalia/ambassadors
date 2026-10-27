@@ -21,7 +21,7 @@ const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringi
 /** Manual source/test slice only. No durable store fallback, SDK, credential, timer or registration default. */
 export function createSmsOutbox(options: { enabled?: boolean; now: () => number; appOrigin: string;
   ports: SmsServerPorts; store: SmsOutboxStore;
-  provider: { send(input: { to: string; body: string; notificationId: string; attemptId: string; validitySeconds: number }): Promise<ProviderResult> };
+  provider: { assertCustomSmsCapability(): Promise<void>; send(input: { to: string; body: string; notificationId: string; attemptId: string; validitySeconds: number }): Promise<ProviderResult> };
 }) {
   if (process.env.NODE_ENV !== 'test' || options.enabled !== true) return null;
   const origin = httpsOrigin(options.appOrigin); const { ports, store } = options;
@@ -68,6 +68,8 @@ export function createSmsOutbox(options: { enabled?: boolean; now: () => number;
     async dispatch(request: Request, input: unknown): Promise<SmsReceipt> {
       const principal = await owner(request); const parsed = dispatchInput.safeParse(input);
       if (!parsed.success) throw new AppError('INVALID_INPUT', 'A notification and idempotency key are required.');
+      if (typeof options.provider.assertCustomSmsCapability !== 'function') throw new AppError('NOT_CONFIGURED', 'Custom-link SMS capability verification is required.');
+      await options.provider.assertCustomSmsCapability(); // No claim or send if trial/unknown/unsupported.
       const raw = await store.claim(principal, parsed.data.notificationId, parsed.data.idempotencyKey, now());
       if (!raw) throw new AppError('CONFLICT', 'This notification is not eligible for a new send attempt.');
       const checked = claimSchema.safeParse(raw);

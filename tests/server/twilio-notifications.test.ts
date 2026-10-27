@@ -9,7 +9,9 @@ const id = '40000000-0000-4000-8000-000000000001'; const attempt = '40000000-000
 const sid = 'SM' + 'c'.repeat(32); const sender = '+12025550100'; const recipient = '+12025550123';
 function fixture() {
   const create = vi.fn(async (): Promise<unknown> => ({ sid, accountSid: config.accountSid, status: 'accepted' }));
-  const sdk = { createClient: vi.fn(() => ({ messages: { create } })), validateRequest: vi.fn(() => true) };
+  const fetchAccount = vi.fn(async (_sid: string): Promise<unknown> => ({ sid: config.accountSid, ownerAccountSid: config.accountSid, type: 'Full', status: 'active' }));
+  const accounts = vi.fn((accountSid: string) => ({ fetch: () => fetchAccount(accountSid) }));
+  const sdk = { createClient: vi.fn(() => ({ api: { v2010: { accounts } }, messages: { create } })), validateRequest: vi.fn(() => true) };
   const store = { applyStatus: vi.fn(async (_event: unknown) => {}), suppressContact: vi.fn(async (_input: unknown) => {}) };
   const provider = () => createTwilioProvider({ enabled: true, config, sdk })!;
   const webhooks = () => createTwilioWebhooks({ enabled: true, config, sdk, store, inboundNumbers: [sender] })!;
@@ -22,7 +24,7 @@ function fixture() {
       headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-twilio-signature': 'mock-sdk-signature',
         'x-forwarded-host': 'attacker.example' }, body: new URLSearchParams(values) });
   }
-  return { create, sdk, store, provider, webhooks, input, fields, request };
+  return { create, fetchAccount, accounts, sdk, store, provider, webhooks, input, fields, request };
 }
 afterEach(() => vi.unstubAllEnvs());
 
@@ -48,6 +50,32 @@ describe('Twilio SDK binding: mocked provider only', () => {
   ])('classifies errors without resending or returning raw details', async (error, expected) => {
     const f = fixture(); f.create.mockRejectedValue(error); await expect(f.provider().send(f.input)).resolves.toEqual(expected);
     expect(f.create).toHaveBeenCalledTimes(1);
+  });
+  it.each(['Trial', 'unknown', 'suspended', 'closed', 'foreign', 'lookup fails', 'missing metadata'])('blocks custom-link SMS for %s account capability', async kind => {
+    const f = fixture();
+    const account: Record<string, unknown> = { sid: config.accountSid, ownerAccountSid: config.accountSid, type: 'Full', status: 'active' };
+    if (kind === 'Trial') account.type = 'Trial';
+    if (kind === 'unknown') account.type = 'unknown';
+    if (kind === 'suspended' || kind === 'closed') account.status = kind;
+    if (kind === 'foreign') account.sid = 'AC' + 'f'.repeat(32);
+    if (kind === 'missing metadata') delete account.ownerAccountSid;
+    f.fetchAccount.mockResolvedValue(account);
+    if (kind === 'lookup fails') f.fetchAccount.mockRejectedValue(new Error('untrusted account detail'));
+    await expect(f.provider().send(f.input)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+    expect(f.create).not.toHaveBeenCalled();
+  });
+  it('checks the parent account and refuses trial inheritance', async () => {
+    const f = fixture(); const parent = 'AC' + 'e'.repeat(32);
+    f.fetchAccount.mockImplementation(async queriedSid => ({ sid: queriedSid, ownerAccountSid: parent, type: queriedSid === parent ? 'Trial' : 'Full', status: 'active' }));
+    await expect(f.provider().send(f.input)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+    expect(f.fetchAccount.mock.calls).toEqual([[config.accountSid], [parent]]); expect(f.create).not.toHaveBeenCalled();
+  });
+  it('revalidates each send and never reads secret fields from account resources', async () => {
+    const f = fixture(); const account = { sid: config.accountSid, ownerAccountSid: config.accountSid, type: 'Full', status: 'active' };
+    Object.defineProperty(account, 'authToken', { enumerable: true, get() { throw new Error('Secret field must not be read'); } });
+    f.fetchAccount.mockResolvedValueOnce(account).mockResolvedValueOnce({ sid: config.accountSid, ownerAccountSid: config.accountSid, type: 'Trial', status: 'active' });
+    const provider = f.provider(); await provider.send(f.input);
+    await expect(provider.send(f.input)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' }); expect(f.create).toHaveBeenCalledTimes(1);
   });
   it('quarantines an invalid or foreign-account acceptance', async () => {
     const f = fixture(); f.create.mockResolvedValue({ sid, accountSid: 'AC' + 'f'.repeat(32), status: 'accepted' });
