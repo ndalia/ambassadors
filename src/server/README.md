@@ -173,8 +173,7 @@ and the approved playbook display.
 
 Hosted status is **PASSED** for two complete commerce journeys and official
 A2A/MCP client checks against `ambassadors-demo` (`swvvnbnatmxuzfptufkc`,
-`us-east-1`, Free). The user authorized pausing AgentPass to free capacity;
-AgentPass remains paused. No paid plan was created. The production Next.js API
+`us-east-1`, Free). No paid plan was created. The production Next.js API
 process used `http://127.0.0.1:3012`; Supabase Auth and PostgreSQL were hosted.
 This does not establish a public hosted API deployment.
 
