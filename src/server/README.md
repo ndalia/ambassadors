@@ -91,8 +91,9 @@ RETURNS: frozen `Result<T>` envelopes. A needs-human order returns HTTP 202 and 
 Completed orders return HTTP 200 with persisted `ActionReceipt`.
 LOCAL UI: budget guards, authoritative campaign-conflict handling, saved offers
 and the sent-campaign flow have local browser coverage. A customer-facing hosted
-login screen is not implemented. Hosted backend verification still awaits a new
-isolated Ambassadors Supabase project and account capacity.
+login screen is not implemented. The backend has passed two complete journeys
+using real Supabase Auth and the isolated hosted Ambassadors database, plus
+official A2A/MCP client verification; see the hosted evidence below.
 
 First select a persona with `POST /api/v1/demo/session`, body
 `{"persona":"maya"}` (or `jordan`, `priya`, `operator_demo`, `manager_demo`).
@@ -170,12 +171,43 @@ and the approved playbook display.
 
 ## Hosted backend verification
 
-The hosted auth and customer-issued delegation code is implemented, but no
-hosted E2E has passed. As of 2026-10-26, local status is **PASSED** for the full 130-test suite, including real PostgreSQL
-checks, typecheck and the default isolated build. Hosted status
-is **BLOCKED** while account capacity and selection of a new isolated Ambassadors
-Supabase project are pending. No existing project has been paused or modified.
-Local tests and builds do not count as hosted evidence.
+Hosted status is **PASSED** for two complete commerce journeys and official
+A2A/MCP client checks against `ambassadors-demo` (`swvvnbnatmxuzfptufkc`,
+`us-east-1`, Free). The user authorized pausing AgentPass to free capacity;
+AgentPass remains paused. No paid plan was created. The production Next.js API
+process used `http://127.0.0.1:3012`; Supabase Auth and PostgreSQL were hosted.
+This does not establish a public hosted API deployment.
+
+Local gates also passed: `npm run typecheck`, all 135 tests in 22 files with
+five isolated PostgreSQL test databases and no skips, and the default
+`npm run build`. The grant persistence suite includes a concurrent revoke/order
+test: an in-flight purchase commits before the waiting revocation, then a new
+request is denied without changing stock. Local Auth SQL fixtures remain
+separate from the real hosted Auth evidence below.
+
+The five fictional identities completed real password login, session lookup,
+refresh and logout. Both access-cookie and refresh-cookie replay after logout
+were rejected. Each commerce pass verified distinct saved recommendations,
+campaign launch, scoped consent, server prices, the denim stock exception,
+operator resolution, separate manager approval, fresh-consent playbook reuse,
+idempotency and persisted metrics. Reset between passes preserved Auth bindings.
+
+Two consecutive official-client passes verified A2A 1.0 and MCP revision `2026-07-28`, read-only
+purchase denial, customer-owned grant revocation, a $32 simulated purchase,
+identical receipt replay, changed-request conflict and consumed-consent denial.
+The final audit found five enabled bindings, zero Auth sessions and zero active
+grants. All ten issued test grants were revoked. All 18 public tables have RLS and
+deny direct browser-role data access; all 24 workflow RPCs are service-only.
+
+Current persisted receipts include `c9db90ac-7e6b-4f59-8027-5c82bd205c56` (operator
+denim fulfillment), `db0069d9-8619-41ee-8793-8abca462eb1f` (automatic approved
+playbook reuse), and `fd0e722c-67a8-49ab-93fc-833d0479e1c6` (latest MCP tee purchase).
+The [sanitized evidence](./hosted-verification-20261026.json) records both passes,
+protocol checks, trace IDs, metrics and the independent database audit. Pass-one
+receipts were removed by the documented reset; the evidence labels that history.
+Protocol verification and retries leave five simulated completed orders in the
+final snapshot, with matching receipts, no negative stock and no receipt/run
+mismatches. A2A recommendation exchanges and their events are also retained.
 
 After the isolated project is prepared and provisioned, run
 `node scripts/verify-hosted-backend.mjs` with
@@ -248,9 +280,12 @@ local HTTP and never resets a database. Both scripts emit token-free summaries.
 
 ## Remaining boundaries
 
-Hosted Supabase Auth and delegation implementation is present, but the provider
-has not been verified against a selected isolated project. Hosted backend and
-protocol E2E remain blocked pending that project and account capacity. No model
-fine-tuning is implemented. The patched Vitest 4.1.12 and
+Hosted Auth and protocol verification used a local API process connected to the
+hosted database. A public API deployment and hosted login UI remain outside
+this verification. A2A transport tasks remain in memory. Supabase's security
+advisor reports leaked-password protection disabled; that feature requires
+[Pro or above](https://supabase.com/docs/guides/auth/password-security), so it is
+unavailable on the chosen Free plan. The fictional demo accounts use generated
+random passwords. No model fine-tuning is implemented. The patched Vitest 4.1.12 and
 official split protocol SDKs are integrator-owned dependency changes; the merged
 lockfile was independently installed and audited with zero findings.
