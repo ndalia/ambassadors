@@ -34,6 +34,6 @@ export function createMcpServer(principal: ExternalAgentPrincipal): McpServer {
     description: 'Requires an external delegation with purchase scope plus a separate customer-issued scoped consent token. Uses server prices, atomic stock and idempotency. May return a persisted human-required case instead of a completed receipt. Never charges money.',
     inputSchema: z.object({ productId: id, qty: z.number().int().min(1).max(100), authorizationToken: z.string().min(32).max(512), idempotencyKey }).strict(),
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
-  }, input => respond(() => createSimulatedOrder({ customerId: principal.customerId, orgId: principal.orgId, actor: 'personal_agent', allowPurchases: principal.allowPurchases }, input)));
+  }, input => respond(() => createSimulatedOrder({ customerId: principal.customerId, orgId: principal.orgId, actor: 'personal_agent', allowPurchases: principal.allowPurchases, ...(principal.delegationId ? { delegationId: principal.delegationId } : {}) }, input)));
   return server;
 }

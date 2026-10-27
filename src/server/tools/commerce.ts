@@ -2,13 +2,22 @@ import type { OrderAttempt } from '../../contracts';
 import { getDb, ORG_ID, rpc } from '../db';
 import { AppError } from '../errors';
 import { getCatalog } from '../repositories/reads';
+import { isSupabaseAuthMode } from '../auth';
 
-export type ToolPrincipal = { customerId: string; orgId: 'northline'; actor: 'customer' | 'personal_agent'; allowPurchases: boolean };
+export type ToolPrincipal = { customerId: string; orgId: 'northline'; actor: 'customer' | 'personal_agent'; allowPurchases: boolean; delegationId?: string };
 export type PurchaseInput = { productId: string; qty: number; authorizationToken: string; idempotencyKey: string };
 
 export async function createSimulatedOrder(principal: ToolPrincipal, input: PurchaseInput, retry = false): Promise<OrderAttempt> {
   if (principal.orgId !== ORG_ID || !principal.allowPurchases) throw new AppError('UNAUTHORIZED', 'This delegation does not permit purchases.');
   const payload = { customerId: principal.customerId, productId: input.productId, qty: input.qty, authorizationToken: input.authorizationToken, idempotencyKey: input.idempotencyKey };
+  if (principal.actor === 'personal_agent' && principal.delegationId) {
+    return rpc<OrderAttempt>('ambassadors_delegated_agent_order', {
+      p_org: ORG_ID, p_customer: principal.customerId, p_delegation_id: principal.delegationId, p_payload: payload, p_retry: retry,
+    });
+  }
+  if (principal.actor === 'personal_agent' && isSupabaseAuthMode()) {
+    throw new AppError('UNAUTHORIZED', 'A persisted customer delegation is required.');
+  }
   return principal.actor === 'customer'
     ? rpc<OrderAttempt>('ambassadors_order', { p_org: ORG_ID, p_actor: principal.customerId, p_payload: payload, p_retry: retry })
     : rpc<OrderAttempt>('ambassadors_agent_order', { p_org: ORG_ID, p_customer: principal.customerId, p_principal: 'personal_agent_demo', p_payload: payload, p_retry: retry });

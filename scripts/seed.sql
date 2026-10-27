@@ -1,5 +1,6 @@
 -- Resettable, fictional data. Run after migration in isolated demo database.
 begin;
+create temporary table saved_auth_bindings on commit drop as table public.auth_bindings;
 truncate table agent_messages, mutation_receipts, action_receipts, demo_consents, playbooks, human_interventions, human_cases, agent_events, orders, agent_runs, recommendation_sets, campaigns, inventory, products, customers, organizations cascade;
 insert into organizations(id,name) values ('northline','Northline Apparel (Demo)');
 insert into customers(id,org_id,name,segment,preferred_styles,preferred_colors,size,budget_cents,last_purchased,consented) values
@@ -42,4 +43,5 @@ insert into inventory(id,org_id,product_id,location_id,qty)
 select 'online-'||id,'northline',id,'ONLINE',case when id='denim-wide-01' then 0 else 12 end from products;
 insert into inventory(id,org_id,product_id,location_id,qty)
 select 'sf-'||id,'northline',id,'SF-STORE',case when id='denim-wide-01' then 3 else 5 end from products;
+insert into public.auth_bindings select * from saved_auth_bindings;
 commit;

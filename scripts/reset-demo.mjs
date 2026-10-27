@@ -6,6 +6,8 @@ const confirmation = '--confirm-demo-reset';
 const canonicalRelations = [
   'action_receipts',
   'agent_events',
+  'agent_delegations',
+  'auth_bindings',
   'agent_messages',
   'agent_runs',
   'campaigns',

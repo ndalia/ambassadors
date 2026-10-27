@@ -62,6 +62,12 @@ function mapRecommendation(value: unknown): Recommendation {
   };
 }
 
+function canonicalTimestamp(value: unknown): string {
+  const date = new Date(String(value));
+  if (!Number.isFinite(date.getTime())) internalError();
+  return date.toISOString();
+}
+
 export async function getPersistedRecommendationSet(
   campaignId: string,
   customerId: string,
@@ -93,8 +99,7 @@ export async function getPersistedRecommendationSet(
   if (!saved) notFound();
 
   if (!Array.isArray(saved.ranked_products) || saved.ranked_products.length === 0) internalError();
-  const generatedAt = String(saved.generated_at);
-  if (!Number.isFinite(Date.parse(generatedAt))) internalError();
+  const generatedAt = canonicalTimestamp(saved.generated_at);
   return {
     campaignId: String(saved.campaign_id),
     customerId: String(saved.customer_id),

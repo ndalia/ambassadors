@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { AppError } from './errors';
+import { getHostedAppOrigin, resolveHostedPrincipal } from './hosted-auth';
 
 export type Role = 'customer' | 'operator' | 'manager';
 export type Principal = { actorId: string; role: Role; customerId?: string; orgId: 'northline'; expiresAt: number };
@@ -13,6 +14,13 @@ const personas: Record<string, { role: Role; customerId?: string }> = {
   manager_demo: { role: 'manager' },
 };
 
+export function isSupabaseAuthMode(): boolean {
+  const mode = process.env.AMBASSADORS_AUTH_MODE?.trim().toLowerCase();
+  if (!mode || mode === 'local') return false;
+  if (mode === 'supabase') return true;
+  throw new AppError('NOT_CONFIGURED', 'AMBASSADORS_AUTH_MODE must be local or supabase.');
+}
+
 function secret(): string {
   const value = process.env.AMBASSADORS_SESSION_SECRET;
   if (!value || value.length < 32) throw new AppError('NOT_CONFIGURED', 'A server-only demo session secret of at least 32 characters is required.');
@@ -25,7 +33,7 @@ export function assertLocalDemo(request: Request): void {
   let actual: URL;
   try { actual = new URL(`${url.protocol}//${host}`); }
   catch { throw new AppError('UNAUTHORIZED', 'Invalid local host.'); }
-  if (process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !localHosts.includes(url.hostname) || !localHosts.includes(actual.hostname)) {
+  if (isSupabaseAuthMode() || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !localHosts.includes(url.hostname) || !localHosts.includes(actual.hostname)) {
     throw new AppError('UNAUTHORIZED', 'Local demo sessions are disabled on this host.');
   }
   const forwardedHost = request.headers.get('x-forwarded-host');
@@ -36,6 +44,14 @@ export function assertLocalDemo(request: Request): void {
 }
 
 export function assertSameOrigin(request: Request): void {
+  if (isSupabaseAuthMode()) {
+    const expected = getHostedAppOrigin();
+    const site = request.headers.get('sec-fetch-site');
+    if (request.headers.get('origin') !== expected || (site && site.toLowerCase() !== 'same-origin')) {
+      throw new AppError('UNAUTHORIZED', 'An explicit same-origin action is required.');
+    }
+    return;
+  }
   const url = new URL(request.url);
   const origin = `${url.protocol}//${request.headers.get('host') || url.host}`;
   if (request.headers.get('origin') !== origin || ['cross-site', 'same-site'].includes(request.headers.get('sec-fetch-site') || '')) {
@@ -68,6 +84,10 @@ export function getPrincipal(request: Request): Principal {
     throw new AppError('UNAUTHORIZED', 'Invalid or expired demo session.');
   }
   return principal;
+}
+
+export async function resolvePrincipal(request: Request): Promise<Principal> {
+  return isSupabaseAuthMode() ? resolveHostedPrincipal(request) : getPrincipal(request);
 }
 
 export function requireRole(principal: Principal, role: Role | 'staff'): void {

@@ -9,6 +9,8 @@ const resetScript = fileURLToPath(new URL('../../scripts/reset-demo.mjs', import
 const canonicalRelations = [
   'action_receipts',
   'agent_events',
+  'agent_delegations',
+  'auth_bindings',
   'agent_messages',
   'agent_runs',
   'campaigns',

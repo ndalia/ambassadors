@@ -1,12 +1,33 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { AppError } from '../errors';
+import { rpc } from '../db';
+import { getHostedAppOrigin } from '../hosted-auth';
+import { isSupabaseAuthMode } from '../auth';
 
 export type ExternalAgentPrincipal = {
   actorId: 'personal_agent_demo';
   customerId: string;
   orgId: 'northline';
   allowPurchases: boolean;
+  delegationId?: string;
 };
+
+export async function resolveExternalAgent(request: Request): Promise<ExternalAgentPrincipal> {
+  if (!isSupabaseAuthMode()) return requireExternalAgent(request);
+  const origin = request.headers.get('origin');
+  if (origin && origin !== getHostedAppOrigin()) throw new AppError('UNAUTHORIZED', 'Cross-origin agent requests are not allowed.');
+  const token = request.headers.get('authorization')?.match(/^Bearer (amb_[a-f0-9]{64})$/)?.[1];
+  if (!token) throw new AppError('UNAUTHORIZED', 'A valid customer delegation is required.');
+  const rows = await rpc<{ id: string; customer_id: string; org_id: string; allow_purchases: boolean }[]>(
+    'ambassadors_resolve_agent_delegation', { p_token_hash: createHash('sha256').update(token).digest('hex') },
+  );
+  const row = rows?.length === 1 ? rows[0] : undefined;
+  if (!row || row.org_id !== 'northline' || !['maya', 'jordan', 'priya'].includes(row.customer_id)
+    || typeof row.allow_purchases !== 'boolean' || !row.id) {
+    throw new AppError('UNAUTHORIZED', 'A valid customer delegation is required.');
+  }
+  return { actorId: 'personal_agent_demo', customerId: row.customer_id, orgId: 'northline', allowPurchases: row.allow_purchases, delegationId: row.id };
+}
 
 export function requireExternalAgent(request: Request): ExternalAgentPrincipal {
   const token = process.env.AMBASSADORS_AGENT_TOKEN;
