@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Customer, PersonalAgentResponse } from '../../contracts';
 import type { Principal } from '../auth';
 import { AppError } from '../errors';
+import { localMemoryProjectionSchema, type LocalMemoryProjection } from './local-memory-projection';
 import { rankRecommendations } from '../domain/recommendation-ranking';
 import type { ExternalAgentPrincipal } from '../policies/external-agent';
 import type { ProductStock } from '../repositories/reads';
@@ -10,6 +11,8 @@ import { createTrustedQueueAdapter } from '../protocols/a2a/trusted-queue-adapte
 import { createA2AWorker, WorkerGuardError, type BoundWorkerWork } from '../protocols/a2a/worker-orchestrator';
 import { taskFromSnapshot } from '../protocols/a2a/task-snapshot';
 import { assertRecommendationAuthorized } from '../protocols/a2a/recommendation-executor';
+
+export type { LocalMemoryProjection } from './local-memory-projection';
 
 const id = z.string().uuid();
 const customer = z.enum(['maya', 'jordan', 'priya']);
@@ -51,12 +54,6 @@ export type LocalMemoryQueueBackend = {
   loadOperation(reference: LocalMemoryOperation): Promise<unknown>;
   loadCustomer(customerId: string): Promise<Customer | null>;
   loadCatalog(): Promise<ProductStock[]>;
-};
-export type LocalMemoryProjection = {
-  taskId: string; version: number; status: 'working' | 'canceled' | 'failed' | 'review_required';
-  result?: PersonalAgentResponse;
-  actions: { name: 'review_recommendations'; taskId: string }[];
-  simulated: true;
 };
 
 function requireValue(value: unknown, code = 'UNAUTHORIZED'): asserts value {
@@ -180,10 +177,10 @@ export function createLocalMemoryQueueFlow(options: { enabled?: boolean; now: ()
       await owner(request, reference); await assertBound(reference); const stored = await operation(reference);
       const base = { taskId: reference.taskId, version: stored.row.version, simulated: true as const };
       await assertBound(reference); await owner(request, reference);
-      if (stored.task.status?.state === TaskState.TASK_STATE_CANCELED) return { ...base, status: 'canceled', actions: [] };
-      if (stored.task.status?.state === TaskState.TASK_STATE_FAILED) return { ...base, status: 'failed', actions: [] };
+      if (stored.task.status?.state === TaskState.TASK_STATE_CANCELED) return localMemoryProjectionSchema.parse({ ...base, status: 'canceled', actions: [] });
+      if (stored.task.status?.state === TaskState.TASK_STATE_FAILED) return localMemoryProjectionSchema.parse({ ...base, status: 'failed', actions: [] });
       const before = await context(request, reference);
-      if (before.task.status?.state !== TaskState.TASK_STATE_COMPLETED) return { ...base, version: before.row.version, status: 'working', actions: [] };
+      if (before.task.status?.state !== TaskState.TASK_STATE_COMPLETED) return localMemoryProjectionSchema.parse({ ...base, version: before.row.version, status: 'working', actions: [] });
       const part = before.task.artifacts?.[0]?.parts?.[0];
       requireValue(part?.content?.$case === 'data', 'CONFLICT');
       const response = part.content.value as PersonalAgentResponse;
@@ -199,8 +196,8 @@ export function createLocalMemoryQueueFlow(options: { enabled?: boolean; now: ()
       requireValue(after.row.version === before.row.version && after.task.status?.state === TaskState.TASK_STATE_COMPLETED, 'CONFLICT');
       const prices = new Map(catalog.map(item => [item.product.id, item.product.priceCents]));
       const result: PersonalAgentResponse = { proposals: ranked.map(item => ({ productId: item.productId, priceCents: prices.get(item.productId)!, rationale: 'A current in-stock option within the approved recommendation budget.' })), requiresCustomerApproval: true, simulated: true };
-      return { ...base, version: after.row.version, status: 'review_required', result,
-        actions: result.proposals.length ? [{ name: 'review_recommendations', taskId: reference.taskId }] : [] };
+      return localMemoryProjectionSchema.parse({ ...base, version: after.row.version, status: 'review_required', result,
+        actions: result.proposals.length ? [{ name: 'review_recommendations', taskId: reference.taskId }] : [] });
     },
   };
 }

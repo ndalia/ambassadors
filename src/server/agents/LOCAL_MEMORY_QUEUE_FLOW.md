@@ -112,10 +112,80 @@ case assertions, 14 retained events in its isolated database. See
 `../protocols/a2a/TRUSTED_WORKER_QUEUE_VERIFICATION.md`. That proof covers queue
 SQL, not this new cross-module memory composition.
 
-Remaining: a concrete owner-authenticated local persistence adapter and positive
-persisted composition test using already-authorized current consent; an
+The concrete owner-authenticated persistence adapter is now implemented in
+`local-memory-persistence.ts`; its call contracts are described below. Remaining:
+a positive persisted composition test using already-authorized current consent; an
 integrator-approved first-party API adapter for the UI; any reviewed atomic
 memory-derived persistence; explicit worker runtime/background enrollment policy
 and activation; separately authorized hosted/auth/protocol-client verification.
 No new credentials, hosted schema, production scope, external communication,
 push, merge or deployment is part of this milestone.
+
+
+## Explicit real persistence adapter (not activated)
+
+`createPersistedLocalMemoryQueueFlow` takes the existing server-resolved
+`Request`, clock, and **mandatory** adapters: the selected server Supabase client,
+RPC function, configuration guard, `resolvePrincipal`, `getCustomer`,
+`getCatalogWithStock`, and customer-owned `getBrain`. It selects no provider,
+loads no environment credential, and performs no constructor I/O. It returns
+null unless explicitly enabled in a test process. The request stays in an
+in-memory closure; session material is never stored or projected. Enrollment,
+manual tick and projection reuse the accepted composition unchanged.
+
+Canonical operation loading now performs actual scoped client queries:
+
+| Existing table | Scope and selected content |
+|---|---|
+| `customer_agents` | Northline + current customer + active; stable agent ID only |
+| `a2a_task_messages` | Same org/agent/task/message digest/existing delegation; mode and immutable binding only |
+| `a2a_task_snapshots` | Same org/agent/customer/task; mode, version, fence, step, approved input and minimized snapshot |
+| `agent_delegations` | Same org/customer/delegation; issuer ID and live read-only grant metadata |
+| `auth_bindings` | Same issuer/org/customer/actor, enabled customer role; enabled flag only |
+
+These reads use SELECT already granted to `service_role` in migrations
+`20261027003506_customer_agent_memory_tasks.sql`,
+`20261027003629_durable_a2a_tasks.sql`,
+`20261027014839_durable_a2a_checkpoints.sql`,
+`20261026205347_hosted_agent_delegations.sql`, and
+`20261026205229_hosted_auth_bindings.sql`. They need no new table, RPC, policy or
+grant. An unavailable table/column/permission fails closed; this adapter neither
+applies nor repairs schema. `delegation_id` still requires the separately
+reviewed existing-grant binding source already applied to the isolated queue
+target; its presence on any other target is unverified.
+
+`ambassadors_a2a_check_with_delegation` runs before and after canonical reads;
+lookup alone is never authority. Fresh customer-session resolution surrounds
+repository and RPC calls. Existing worker RPCs retain the canonical job ID,
+queue revision, task version/fence, transient lease token and message binding.
+No duplicate idempotency ledger or synthetic task is introduced. The adapter
+forwards replay conflicts to the existing fenced worker handling.
+
+Private memory goes through the existing `getBrain(principal)` repository only,
+with the freshly resolved matching customer. That repository invokes the
+existing customer-owned brain RPC and checks current profile consent. The brain
+RPC can scrub expired memory and invalidate affected first-party tasks under
+its existing semantics; this is not a new read-only SQL guarantee. No such RPC
+was executed for this milestone. Current catalog/profile reads use the existing
+repositories with configuration required, avoiding their unconfigured preview
+fallback. All supplied dependencies must refer to the same approved isolated
+local target. No default connection or production registration is provided.
+
+## Bounded result/action contract for Viraj
+
+`local-memory-projection.ts` exports `localMemoryProjectionSchema` and its
+inferred server-only type. Every projection return is validated: at most three
+unique products, positive bounded integer prices, rationale up to 512
+characters, at most one review descriptor bound to the same task, explicit
+separate purchase approval and `simulated: true`. Unknown fields are refused.
+Working/canceled/failed states contain no result or action; an empty review has
+no action. The descriptor cannot execute a purchase. This is a backend handoff
+candidate; no route, shared DTO, renderer or UI has been changed.
+
+The 37 adapter/projection tests use call-capture doubles to verify exact queries,
+filters, repository arguments and RPC forwarding plus denial cases. They do not
+implement a database, authenticate a provider session, prove durable replay or
+substitute for persisted verification. Together with the original 36 composition
+tests, **73 focused tests pass** and typecheck passes. A positive real-database
+composition journey remains unverified. No database connection, credential,
+hosted change, scheduler, route, external registration or activation occurred.
