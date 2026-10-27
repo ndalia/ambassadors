@@ -34,10 +34,15 @@ Memory-export access also expires no later than its retention consent and
 export approval. No wildcard task/customer/tenant or implicit future-resource
 permission is allowed.
 
-Use server/database time. A future issue request must request 60–3,600 seconds
-and fail if the underlying authority cannot cover that interval; never extend
+Use server/database time. Future capability and export-approval issue requests
+must request 60–3,600 seconds and fail if underlying authority cannot cover
+that interval; never extend
 an underlying expiry. Only the verified owning customer may approve an export
 or capability. Staff and external agents cannot self-approve it.
+For a memory binding, require capability expiry no later than the selected
+export approval or retention consent, and export approval expiry no later than
+retention consent. A shorter-lived capability remains valid; the read view's
+`expiresAt` is the effective capability expiry, not the longer approval expiry.
 
 The verified transport principal supplies tenant/customer/delegation identity.
 Require equality with every capability, task, export, memory and consent row;
@@ -222,10 +227,20 @@ contain no private memory/proposals; and mutations require independent scopes,
 current ownership, idempotency and version CAS. Test simulated capabilities only
 behind an explicitly injected local test fixture, never production credentials.
 
-Next bounded slice after integrator review: a test-only read projection and
-permission resolver using injected fixture records, exercised by the official
-MCP client, with production registration still disabled. Approval issuance,
-real capability storage and positive production exposure need separate explicit
+The integrator approved only a test-only read projection and permission resolver.
+`customer-agent-read-fixture.ts` requires explicit `enabled: true` and
+`NODE_ENV=test`, reloads injected synthetic evidence on each call, and exposes
+only discover/status/export projection methods. Production routes/factory do
+not import it. Read templates exist only in the test adapter; they are never
+registered by production code. The fixture performs no database cleanup,
+credential validation/issuance, persistence, replay lookup or mutation. Its
+positive tests prove the proposed read model, not real database authorization.
+The separate SQL tests prove canonical retention cleanup and tenant isolation.
+
+Next bounded slice: review and model a test-only operation-replay receipt
+projection, scoped to capability/delegation/task/action/key, without consulting
+first-party keys or registering a production tool. Approval issuance, real
+capability storage and positive production exposure still need separate explicit
 permission and contract review. Resume/cancel follows the actor-aware mutation
 contract; it is not smuggled into the read slice.
 
