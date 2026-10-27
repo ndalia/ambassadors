@@ -1,49 +1,88 @@
-# Prepared existing-grant SQL verification
+# Existing-grant SQL verification
 
-Status: **NOT EXECUTED**. This is preparation for a separately authorized database
-verification gate. The SQL fixture is not a Vitest test and cannot auto-run with
-`npm run test`.
+Status on 2026-10-26: **LOCAL SQL PASSED**. This does not prove Supabase provider
+Auth, live HTTP interoperability or a hosted deployment.
 
-Use only a newly created, disposable local database named
-`ambassadors_a2a_grant_binding_test`. Do not reuse, reset or alter an existing
-database or a hosted project. Its minimal local `auth.users` / `auth.sessions`
-fixture must be explicitly prepared for that database before the app migrations;
-the existing auth fixture script deliberately does not allow this new name.
-Apply all baseline migrations and the seed, then the proposed SQL source, only
-after approval of those exact writes. No provider Auth credential is needed.
-The prepared SQL uses fictional pre-existing grant metadata with hashes having
-no known bearer. It never calls issuance or refresh functions.
+The user explicitly approved creating a new local-only database, applying the
+14 baseline migrations plus the reviewed candidate, and running fictional-data
+concurrency tests. The coordinator prepared only
+`postgresql://neha@127.0.0.1:54329/ambassadors_a2a_grant_binding_test` and reported
+the rollback-only SQL fixture passed. Before this test run, the database identity
+and zero users, bindings, grants, tasks, journals, orders and events were
+independently confirmed. No existing database was reset or migrated.
 
-After the approved setup, run `a2a-existing-grant-binding.sql` with `psql -X` and
-`ON_ERROR_STOP=1`. It checks its exact database name before any fixture mutation,
-uses a transaction, and rolls back all test changes. It prepares assertions for
-same-grant replay, unchanged fingerprints, cross-grant and legacy denial,
-immutable binding, owner read/cancel, explicit paused continuation, expired and
-foreign grants, revoked authority, audit retention after deletion and zero orders.
-It does not prove real Supabase Auth.
+The applied candidate source SHA-256 remains
+`bd238a1c42d9a4b6ee21e0b9e7806c6094f93e85c79705cead88b4826a630df0`.
+Its source remains in `supabase/proposed_migrations/`, outside the migration
+runner. It was applied only to this new local test database. The baseline and
+candidate were not reapplied by the concurrency suite, and no production source
+or schema changes were needed for the tests to pass.
 
-Before declaring the SQL gate complete, add deterministic two-session tests:
+## Reproducible local gate
 
-- Hold the customer advisory lock in session A. Begin a hosted call in B with a
-  grant whose real expiry passes while B is blocked. Release A after the expiry;
-  B must deny and leave journal, task, events and stock unchanged.
-- Revoke first while holding the grant row in A; B waits and then denies. Reverse
-  the order with B holding shared authority locks: B may commit once, A then
-  revokes, and subsequent calls deny without another transition or event.
-- Delete/disable the issuer binding while another call is waiting; verify denial
-  and retained journal tombstones without a grant foreign-key cascade.
-- Race cancel against advance using transaction barriers. Exactly one transition
-  may win; stale token/fence cannot commit after cancellation.
-- Exercise new-message rejection for queued/running sync and checkpoint work,
-  terminal refusal, profile-consent withdrawal scrubbing, direct browser-role
-  RPC denial and no duplicate A2A exchange/request/completion telemetry.
+`tests/server/a2a-existing-grant-persistence.test.ts` runs only when
+`AMBASSADORS_A2A_GRANT_TEST_DATABASE_URL` is configured. It checks exact protocol,
+host, port, username and database name, rejects password/query/fragment overrides,
+verifies the connected server identity and reviewed source hash, and refuses
+unexpected mutable fixture state before writing anything. It requires the
+already-prepared isolated database; it never creates/applies/resets a database.
 
-Use bounded worker/transaction barriers and PostgreSQL's actual clock. Do not
-copy the local coordinator's fake clock or lease-renewal fixture into production.
-No DB lock may span a JavaScript callback.
+Run with Node 24 and only this database variable enabled:
 
-The next live HTTP gate additionally needs a separately authorized, already-valid
-existing bearer. Do not issue or refresh a grant just to unblock it. The current
-hosted verification script issues a temporary grant, so it is unsuitable unchanged
-for this slice's restricted existing-grant test. Do not infer provider login,
-public API deployment, a scheduler or automatic recovery from SQL/unit success.
+```
+AMBASSADORS_A2A_GRANT_TEST_DATABASE_URL=postgresql://neha@127.0.0.1:54329/ambassadors_a2a_grant_binding_test \
+AMBASSADORS_PSQL=/opt/homebrew/bin/psql \
+npx vitest run tests/server/a2a-existing-grant-persistence.test.ts --bail=1
+```
+
+The suite inserts synthetic SQL users with no passwords/sessions and fictional
+pre-existing grant metadata whose hash preimages are deliberately not valid
+bearers. It never calls issuance or refresh. Interactive PostgreSQL transactions
+form the concurrency barriers; `pg_blocking_pids` must show the expected lock
+wait before release. Expiry uses PostgreSQL's actual clock, with bounded polling
+and worker timeouts. No fixture clock or production lease renewal is used.
+
+Only temporary mutable rows identified by this process's fixture IDs are cleaned
+up. Append-only audit events are retained. Repeated runs accept retained audit
+events while requiring zero mutable fixture rows at startup. No trigger is
+disabled and no TRUNCATE, reset, schema apply, role creation or drop occurs.
+
+## Verified cases
+
+Thirteen tests passed:
+
+1. Grant expires behind a customer advisory lock: new claim denies without state.
+2. Grant expires behind a task-row lock: advance denies without transition/events.
+3. Revocation commits first: waiting call denies without a journal/task.
+4. Completion holds authority first: it commits once; revocation then wins and
+   future replay denies. Exactly one exchange/request/completion is recorded.
+5. Issuer disable blocks a waiting read; grant provenance and task stay unchanged.
+6. Issuer deletion blocks a waiting read, cascades the grant only, and preserves
+   the immutable journal UUID/fingerprint and task before fixture cleanup.
+7. Cancel wins: stale advance is fenced; repeated cancel is stable.
+8. Completion wins: waiting cancel refuses; replay adds no duplicate exchange.
+9. A different grant cannot adopt expired queued synchronous work.
+10. A different grant cannot adopt expired queued checkpoint work.
+11. A new message targeting a canceled task returns terminal refusal without a
+    journal insertion or state change.
+12. Base-consent withdrawal scrubs completed and active tasks, fences leases,
+    marks messages complete and denies subsequent read/replay execution.
+13. All eight functions remain SECURITY INVOKER and service-only; PUBLIC, anon
+    and authenticated lack EXECUTE, and actual browser-role calls are rejected.
+
+Inventory is compared with the initial snapshot after every test, and all tests
+leave zero orders. The focused 13-test run passed; the full suite with only this
+DB enabled passed **210 tests, 76 skipped** across **30 passed / 7 skipped files**.
+Other database suites remained disabled. Typecheck passed. An initial harness
+attempt stopped on a boolean-to-JSON cast typo in the lock observer; it was fixed
+before these passing runs. No candidate/production change was needed.
+
+The post-run audit found zero users, auth sessions, bindings, grants, tasks,
+journal rows, customer agents, orders, exchanges, mutation receipts, negative
+stock rows and active test sessions. Append-only events remain as test evidence.
+No credentials, hosted connection, remote Git operation, PR change, deployment,
+scheduler or database reset was performed by this verification task.
+
+The next HTTP gate needs a separately authorized, already-valid existing bearer.
+Do not issue/refresh one just to unblock it. The hosted verifier issues a temporary
+grant, so it is unsuitable unchanged for this restricted existing-grant slice.
