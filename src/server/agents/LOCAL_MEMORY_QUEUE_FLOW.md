@@ -1,4 +1,4 @@
-# Local memory / grant / queue composition — source-and-test milestone
+# Local memory / grant / queue composition — local backend milestones
 
 `local-memory-queue.ts` composes the existing grant-binding RPC, customer-owned
 brain RPC, trusted queue adapter and real manual worker orchestrator. It is
@@ -105,7 +105,7 @@ binding, base/memory consent, cancellation, concurrent memory/profile changes,
 server-price/stock filtering, malformed output and private-data exclusion.
 The focused run passes **36 tests**; typecheck passes and the full suite
 passes **334 tests with 89 skipped** (33 passed / 8 skipped files). This is
-**unit integration evidence**, not a new persisted-database or hosted journey. No database connection or write was made for this composition milestone.
+**unit integration evidence**, not a new persisted-database or hosted journey. That initial source milestone made no database connection or write. The later authorized rollback-scoped SQL verification below supersedes its unverified-persistence status.
 
 The separately completed queue SQL gate remains valid: 13 actual groups, 164
 case assertions, 14 retained events in its isolated database. See
@@ -114,8 +114,8 @@ SQL, not this new cross-module memory composition.
 
 The concrete owner-authenticated persistence adapter is now implemented in
 `local-memory-persistence.ts`; its call contracts are described below. Remaining:
-a positive persisted composition test using already-authorized current consent; an
-integrator-approved first-party API adapter for the UI; any reviewed atomic
+actual PostgREST/provider-session interoperability and a durable restart journey;
+an integrator-approved public API registration for the UI; any reviewed atomic
 memory-derived persistence; explicit worker runtime/background enrollment policy
 and activation; separately authorized hosted/auth/protocol-client verification.
 No new credentials, hosted schema, production scope, external communication,
@@ -165,8 +165,8 @@ Private memory goes through the existing `getBrain(principal)` repository only,
 with the freshly resolved matching customer. That repository invokes the
 existing customer-owned brain RPC and checks current profile consent. The brain
 RPC can scrub expired memory and invalidate affected first-party tasks under
-its existing semantics; this is not a new read-only SQL guarantee. No such RPC
-was executed for this milestone. Current catalog/profile reads use the existing
+its existing semantics; this is not a new read-only SQL guarantee. That RPC was later executed only inside the authorized rollback-scoped local
+SQL fixtures described in `LOCAL_MEMORY_PERSISTED_VERIFICATION.md`. Current catalog/profile reads use the existing
 repositories with configuration required, avoiding their unconfigured preview
 fallback. All supplied dependencies must refer to the same approved isolated
 local target. No default connection or production registration is provided.
@@ -186,6 +186,8 @@ The 37 adapter/projection tests use call-capture doubles to verify exact queries
 filters, repository arguments and RPC forwarding plus denial cases. They do not
 implement a database, authenticate a provider session, prove durable replay or
 substitute for persisted verification. Together with the original 36 composition
-tests, **73 focused tests pass** and typecheck passes. A positive real-database
-composition journey remains unverified. No database connection, credential,
-hosted change, scheduler, route, external registration or activation occurred.
+tests, **73 focused tests pass** and typecheck passes. The later authorized local SQL run passes 13 additional cases with real
+repository/client mappings and canonical functions in rollback-only fixtures.
+See `LOCAL_MEMORY_PERSISTED_VERIFICATION.md` for the exact target, retained audit,
+transport/authentication limits, handler behavior and the blocked action CAS.
+No credential, hosted change, scheduler, route registration or activation occurred.
