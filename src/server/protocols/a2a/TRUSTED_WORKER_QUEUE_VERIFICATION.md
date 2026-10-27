@@ -1,0 +1,206 @@
+# Consolidated future queue verification gate — NOT AUTHORIZED TO EXECUTE
+
+This is the single future DB plan for the local queue implementation. It
+supersedes earlier suggestions to test renewal in the 30-event grant-binding DB.
+No DB connection, SQL execution, migration, credential or scheduler was used to
+prepare this source. All SQL remains under `proposed_migrations` or marked test
+fixtures; source/unit success does not prove SQL compilation or concurrency.
+
+## Implemented source and remaining boundary
+
+`trusted-queue-adapter.ts` composes the real default-off orchestrator with typed
+RPC storage, authority and queue-aware checkpoint adapters. Constructor and manual
+composition require explicit test opt-in and perform no RPC. Enrollment accepts
+only a strict customer-agent/message locator plus due/deadline. SQL derives all
+identity, task and bound delegation; caller identity/grant fields are not arguments.
+Due scope is a filter, not authority. Raw lease tokens are only transient method
+arguments/replies; they are never stored by the queue. The adapter has no app
+route, registration, timer, process, public tool, credential issuer or side effect.
+
+The queue DDL and RPC candidate implement explicit enrollment, deterministic
+bounded claim, guarded inspection, exact canonical reconcile, queue-only defer/
+stop, and deadline-aware renewal/advance. They are NOT APPLIED OR EXECUTED.
+They use the existing journal/grant/snapshot graph, a private non-exposed schema,
+service-only SECURITY INVOKER functions and no new roles or authority table.
+Application activation and background enrollment semantics remain unapproved.
+
+## Self-review fixes included
+
+- Composite row lookup is a separate `%rowtype` SELECT, not `j.* INTO row,scalar`.
+- Enrollment uses the existing authority helper, which holds issuer-binding,
+  grant and profile FOR SHARE locks until commit, then fresh expiry checks.
+  Revoke-vs-enroll in both orders is prepared as a DB lock-wait gate.
+- Immutable `enrolled_due_at` preserves idempotent enrollment after retry moves
+  only `due_at`. A fixed DB-enforced five-minute horizon also cannot exceed grant
+  expiry. Maximum attempts, deadline, lease duration and operation are immutable.
+- Due polling retires expired/exhausted/terminal/ineligible queue metadata under
+  revision + observed canonical version/fence CAS; it does not strand those rows
+  or mark Tasks failed. Polling a still-live leased final attempt does not fence it.
+- Stop reasons require canonical cancel/scrub with the exact incremented fence;
+  deadline/exhaustion use DB time/count; authority-ended requires actual ended
+  eligibility. A live token alone cannot assert a false terminal reason. FENCED
+  cannot stop another owner. Queue-only STEP_FAILED never changes Task state.
+- A busy original HTTP lease is not stolen: only non-owned ready/retry metadata
+  is deferred without an attempt. A real claim and queue generation commit in
+  one transaction; a final pass rechecks all returned leases before commit.
+- Reconciliation requires the exact expected step/version/state/fence and journal
+  completion, tolerating only the corresponding queue revision or revision+1.
+  Unknown advance responses reconcile; deterministic refusals do not retry.
+
+## One fresh target; no reset or reuse
+
+Additional approval is required to create only
+`postgresql://neha@127.0.0.1:54329/ambassadors_a2a_worker_queue_test` if absent.
+Do not create it now. On an unexpected existing target, stop; do not reset/drop
+or truncate it. Never connect to the existing `ambassadors_a2a_grant_binding_test`
+or a hosted project for this gate; its 30 audit events must remain untouched.
+
+Preflight after approval: exact host/port/user/name, no URL overrides/password,
+source hashes, empty new schema/fixture state, pre-existing local anon /
+authenticated / service_role roles and required invoker privileges. No role
+creation is authorized; missing roles/permissions are a blocker. Keep all
+connection configuration local and credential-free, with no provider Auth users.
+
+## Application order, only after separate approval
+
+1. Create the absent fresh DB once; stop on any identity/state mismatch.
+2. Apply `tests/server/fixtures/a2a-trusted-queue-auth.sql` to that exact new DB:
+   minimal SQL `auth.users/auth.sessions`, not provider authentication.
+3. Apply exactly the 14 existing migrations in filename order from
+   `0001_initial.sql` through `20261027014839_durable_a2a_checkpoints.sql`.
+4. Load only insert statements for fictional Northline org, three customers,
+   Fall Edit, 30 products and 60 inventory rows. Do not execute the seed's reset /
+   TRUNCATE statements or run the reset helper. No actual customer data.
+5. Apply `hosted_a2a_existing_grant_binding.sql` once in this fresh target.
+6. Apply `a2a_existing_grant_lease_renewal.sql` once.
+7. In one transaction apply the queue DDL `a2a_trusted_worker_queue.sql`, then
+   `a2a_trusted_worker_queue_rpcs.sql`. Roll back on any DDL/ACL/compile failure;
+   no PUBLIC EXECUTE exposure window or private-schema API exposure.
+8. Audit schema/ACL: all RPCs INVOKER, PUBLIC/anon/authenticated denied, service
+   only, private schema not exposed. No role creation, grant issuance or RLS bypass.
+
+These source files are candidates, not registered migrations. Approval to run
+this isolated gate does not approve placement in migration history, hosted apply,
+background enrollment policy, route registration, scheduler activation or deploy.
+
+## Prepared tests and execution sequence
+
+- `a2a-trusted-queue-regression.sql`: rollback-only strict enrollment/idempotency,
+  fixed horizon, live-lease non-steal, immutable limits, no business effects and ACL.
+- `a2a-trusted-queue-concurrency.md`: exact 13-case DB matrix, NOT EXECUTED.
+- `a2a-trusted-queue-lock-waits.sql`: two-session interactive SQL branches;
+  the future runner must supply validated derived locators, one operation per
+  actor, all other flags false, and explicit blocker/real-clock assertions.
+- `a2a-trusted-queue-stop-reasons.sql`: on an actually claimed live first-attempt
+  job, mismatched reasons must fail and leave queue/task/journal/event digests
+  unchanged. It creates only temporary test helpers inside its rolled-back scope.
+- Renewal lock patterns in `a2a-worker-renewal-lock-waits.md` are reusable cases,
+  not permission to run old-target files. Use the fresh target and queue-aware
+  renewal. Do not bypass the old fixtures' exact-database guards.
+
+Future concurrent fixtures must be committed so both actors see them; generate
+only synthetic SQL users/bindings and unusable grant hash metadata, no passwords,
+auth sessions or bearer issuance. Wait for actual canonical lease expiry by
+bounded observation queries without sleep/clock override, then claim via the
+queue RPC. Never UPDATE expiry to simulate recovery. Keep raw lease tokens only
+in runner memory/stdin, not files, process arguments, reports or queue state.
+
+Observe real `pg_blocking_pids` / lock waits before releasing each holder. Cover
+claim/SKIP LOCKED/no duplicates, defer/stop CAS, revoke-vs-enroll, renew vs cancel /
+revoke / consent, post-wait grant/lease/deadline expiry, exact uncertain commit
+reconcile, process restart/reclaim/stale fence, retirement and tenant/ACL denial.
+No barrier observation means FAILED/UNVERIFIED, never pass based on elapsed time.
+
+Compare canonical and queue digests, fixed operation/fingerprint/deadline,
+version/fence/token-hash/lease, attempt/revision/state, stock and actual event /
+receipt counts. Denials produce no Task output/orders/events. Only a valid final
+canonical recommendation transition may append its expected requested/completed
+pair. Canonical revoke may append its expected event. Those new fictional audit
+rows remain; cleanup removes only recorded mutable fixture IDs, never audit rows.
+Verify closed sessions, no negative stock, no orders/purchase receipts, stable
+original fixture hashes and exact remaining audit counts. Do not train anything.
+
+## Checks and missing approvals
+
+Credential-free unit/contract tests exercise the actual TS adapter via injected
+RPC responses and the real manual orchestrator, with an injected clock. They
+prove serialization, strict locators, response/owner validation, CAS ack checks,
+default-off gates and uncertain-result control flow. They do not implement or
+prove PostgreSQL locks, SKIP LOCKED, transaction atomicity, SQL grammar or durable
+process recovery. Prepared SQL tests have not run. SQL syntax/concurrency and
+production transport behavior remain unverified gates.
+
+Still required: approval for the exact fresh-target creation/apply/test scope
+and its fictional audit appends; SQL/ACL/concurrency verification; explicit
+background enrollment semantics under the currently manual-retry A2A contract;
+then separate runtime activation/deployment. External effects and purchases are
+excluded. The app continues with no registered queue worker or live scheduler.
+
+## Future commands — NOT RUN
+
+After the fresh-target approval and preflight only, use `psql -X -w` with
+`ON_ERROR_STOP=1` and the exact password-free URI above. Apply the auth scaffold
+first, each baseline file in filename order with `--single-transaction`, and the
+insert-only fictional seed. Apply the binding and renewal candidates once each
+with `--single-transaction`. The final pair must be atomic:
+
+```
+psql -X -w -v ON_ERROR_STOP=1 --single-transaction \
+  -d postgresql://neha@127.0.0.1:54329/ambassadors_a2a_worker_queue_test \
+  -f supabase/proposed_migrations/a2a_trusted_worker_queue.sql \
+  -f supabase/proposed_migrations/a2a_trusted_worker_queue_rpcs.sql
+```
+
+Then run the rollback-only regression with `psql -X -w -v ON_ERROR_STOP=1 -d`
+and this same URI plus `-f tests/server/fixtures/a2a-trusted-queue-regression.sql`.
+The stop-reason and interactive lock fixtures require the separately approved
+future runner's derived in-memory locators; do not invoke them with fabricated
+claims or print the variables. The concurrency runner is not implemented or
+executed; the SQL branches and matrix are prepared specifications.
+
+Credential-free source checks (already run with all Ambassadors/Supabase/PG/DB
+configuration removed from the child environment) are:
+
+```
+npm run typecheck
+npm run test -- tests/server/a2a-trusted-queue-adapter.test.ts tests/server/a2a-worker-orchestrator.test.ts tests/server/a2a-existing-grant-authority.test.ts tests/server/a2a-local-coordinator.test.ts
+npm run test
+git diff --check
+```
+
+Final source results: **81 focused tests passed** in four files; aggregate
+**249 passed, 89 skipped**, **31 passed / 8 skipped files**. All DB suites were
+unconfigured. Typecheck, diffcheck and an isolated `npm run build -- --webpack` passed. No SQL parser, DB test or fixture
+was run; SQL remains uncompiled/unverified.
+
+## Exact apply and fixture hash manifest
+
+Every hash below is SHA-256 of the local source file, not proof of execution.
+Baseline files are the exact 14-file range in the order listed. Queue DDL and
+RPCs must be reviewed/applied together; the old schema-only draft is superseded.
+
+| Order | File | SHA-256 |
+| --- | --- | --- |
+| 2 | `tests/server/fixtures/a2a-trusted-queue-auth.sql` | `db0c1009216843489e14f394136b2c77cc4130bbe31398a9c61e0d8512309ba4` |
+| 3.1 | `supabase/migrations/0001_initial.sql` | `558c60a94d945ee3662361fe868d77dcb6e47b658daedd185e02f9a1197af434` |
+| 3.2 | `supabase/migrations/20261026180027_persisted_commerce.sql` | `4b9c030bbeeb0c0a8dee46abff07ce7f1974e30fbdc456f9041c1263288f2f34` |
+| 3.3 | `supabase/migrations/20261026180123_operator_learning.sql` | `77a5fb26e1ed649722e218cf0ee8524234346e3ef453a894352bcb10a2ccc2a8` |
+| 3.4 | `supabase/migrations/20261026180125_campaign_launch.sql` | `43ad267d1bbe9ba8bd285ea66bc1f48a0e5833842ca18d7253ff963d6dec8b74` |
+| 3.5 | `supabase/migrations/20261026190034_agent_protocol_telemetry.sql` | `e473f3d2fd5d6bf576c72e50c88433c50d2e1e5f896f030c248a59cf85af5214` |
+| 3.6 | `supabase/migrations/20261026190153_freeze_launched_recommendations.sql` | `953a8df2386ed94dc20ff0035a75feb330461bdf7a9bcda8f7285396cb963171` |
+| 3.7 | `supabase/migrations/20261026190300_revalidate_consent_after_inventory_lock.sql` | `c5c93380ab6245f83c472548bcc38ba9a8bf946949521c83b016338e78b0b278` |
+| 3.8 | `supabase/migrations/20261026190400_support_extensions_schema.sql` | `a577807e91f1b53bf97daa4e6f0165c39f8cb694e431bb9af78c56d222a4ba91` |
+| 3.9 | `supabase/migrations/20261026205229_hosted_auth_bindings.sql` | `4527a9d608c9de5d9a9ece0b23b4863f7974645f47ec2bcbea7cc13facd2ee49` |
+| 3.10 | `supabase/migrations/20261026205347_hosted_agent_delegations.sql` | `cf752c1b2f51535ca8a73c0fbaae602b90d4127dc7c104ce9bd7c3500641fb0f` |
+| 3.11 | `supabase/migrations/20261027003506_customer_agent_memory_tasks.sql` | `6306fd0f77ece8bc37ceca7b9cc81255cca7a7601dfb3ad96b960f103f463e25` |
+| 3.12 | `supabase/migrations/20261027003629_durable_a2a_tasks.sql` | `15aba117c6e4d1bbbf0bce73ac1e499984b248a62baf1856a937d52e29e026fe` |
+| 3.13 | `supabase/migrations/20261027004341_one_time_credential_receipts.sql` | `9084eada4c1fab53471759b4ea5b4d5d30f010ebc2ba7e61c497d4d2b4f6c40f` |
+| 3.14 | `supabase/migrations/20261027014839_durable_a2a_checkpoints.sql` | `d3d3c8e2c736aa67559b5802d6b2cfa66ce855725059f01ead126fa59b48e227` |
+| 5 | `supabase/proposed_migrations/hosted_a2a_existing_grant_binding.sql` | `bd238a1c42d9a4b6ee21e0b9e7806c6094f93e85c79705cead88b4826a630df0` |
+| 6 | `supabase/proposed_migrations/a2a_existing_grant_lease_renewal.sql` | `032655489f34a8536a50c42753df612110840d5177d5241869be084bafec2df6` |
+| 7a | `supabase/proposed_migrations/a2a_trusted_worker_queue.sql` | `fae6ae3cbca6ca3d555806cd0f2b82d519a8b003209600f16d129fc59df8c44e` |
+| 7b | `supabase/proposed_migrations/a2a_trusted_worker_queue_rpcs.sql` | `be9680e666a3536b936e4ed52ce34d1c6f77e4eec7e5e43c81a4bd9fbdc7841d` |
+| test | `tests/server/fixtures/a2a-trusted-queue-regression.sql` | `70aae6895fa801f2ad49fcef5abefe6413fdf1606b23c33fbfb67f41942b350c` |
+| test | `tests/server/fixtures/a2a-trusted-queue-stop-reasons.sql` | `e5a542be502f32c22572eccc989a64077f733374fc82bed62ed34b7d95b80cb2` |
+| test | `tests/server/fixtures/a2a-trusted-queue-lock-waits.sql` | `f646258ac12c750d8ac602d46bbe8fa6cf181caedafcf99a2844196169ef07a8` |
+| test | `tests/server/fixtures/a2a-trusted-queue-concurrency.md` | `77161de4e81f075b3cd92e78dde308b8531760dd00661ceb8fd1799d8b481a53` |

@@ -74,11 +74,12 @@ concurrency gate must additionally exercise expiry and cancel/commit contention
 while renewal waits on a row lock, using real DB time and transaction barriers.
 No database access, schema apply or test-data write occurred for this slice.
 
-There is no production storage/queue adapter. `takeDue`, `inspect`, `reconcile`,
-`defer` and `stop` currently have only injected test implementations. A production
-adapter must prove atomic trusted enrollment/due claiming, canonical reconciliation
-and queue CAS against the exact lease/revision without deriving authority from
-synthetic fixtures. Its schema/access SQL is not implemented or approved here.
+A typed queue adapter and candidate RPC source now exist in
+`trusted-queue-adapter.ts` and `a2a_trusted_worker_queue_rpcs.sql`. They remain
+unregistered, default-off/test-gated, unapplied and SQL-unverified. The current
+consolidated fresh-target approval/order/fixture plan is
+`TRUSTED_WORKER_QUEUE_VERIFICATION.md`; it supersedes the older single-renewal
+DB target request below. No application route or scheduler was added.
 
 Runtime activation therefore needs: separate approval of background enrollment /
 invocation semantics (the existing wire contract still requires explicit retries),

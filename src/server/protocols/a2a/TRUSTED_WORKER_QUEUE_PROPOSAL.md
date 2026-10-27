@@ -1,15 +1,15 @@
-# Trusted worker queue — DESIGN ONLY, UNAPPLIED / NOT EXECUTED
+# Trusted worker queue — SOURCE IMPLEMENTED, SQL UNAPPLIED / NOT EXECUTED
 
-This is the smallest proposed durable adapter for the default-off worker module.
-It is not implemented storage, approved background enrollment, a running scheduler,
-or permission to apply SQL. No database, credentials or audit rows were accessed
+The local typed adapter and candidate RPC source are now implemented for the
+default-off worker module. This is not SQL-verified storage, approved background
+enrollment, a running scheduler or permission to apply SQL. No database, credentials or audit rows were accessed
 or changed while preparing it. The existing 30 audit events remain untouched.
 
 ## Canonical identity and metadata-only schema
 
 Proposed DDL: `supabase/proposed_migrations/a2a_trusted_worker_queue.sql`.
 It creates one private schema/table, service-only RLS/access, a due index and an
-identity-integrity trigger. It creates no enrollment/claim/renew/advance RPC.
+identity-integrity trigger. The paired `a2a_trusted_worker_queue_rpcs.sql` candidate implements the RPCs.
 The private schema must stay absent from PostgREST exposed schemas.
 
 The operation key is tenant + customer-agent + task + message digest + immutable
@@ -31,12 +31,12 @@ snapshot. A lease token exists only in worker memory / transient RPC arguments.
 The DDL freezes identity, initial deadline, maximum, lease duration and created
 at. Its insert trigger checks journal/snapshot consistency and excludes unbound,
 completed, non-sync and INPUT_REQUIRED work. It is an integrity check, **not** live
-authority or enrollment approval. RPCs and their tests are still missing. Applying
-the table alone would not provide a safe adapter or authorize direct service DML.
+authority or enrollment approval. The RPC source and credential-free adapter tests exist; SQL compile/concurrency
+verification is still missing. Applying the table alone is insufficient.
 
-## Explicit enrollment contract (not an implemented RPC)
+## Implemented enrollment candidate (unapplied)
 
-A proposed `ambassadors_worker_enroll` SECURITY INVOKER RPC, EXECUTE only for
+The candidate `ambassadors_worker_enroll` SECURITY INVOKER RPC, EXECUTE only for
 service_role, would accept a trusted server operation reference and bounded
 server-configured due/deadline. It must not accept a delegation ID, caller role,
 worker identity, arbitrary payload or tool instruction. It joins the journal,
@@ -46,8 +46,8 @@ read-only grant shape supported by the worker module is eligible.
 Under the lock order below, validate live issuer binding, exact journal-bound
 active grant, base consent/current profile, sync mode, state WORKING, checkpoint
 queued/profile_loaded and incomplete original message. Reject legacy/null binding,
-terminal, canceled/scrubbed and INPUT_REQUIRED tasks. Deadline is immutable and
-no later than the current grant expiry; a later shortened grant still wins.
+terminal, canceled/scrubbed and INPUT_REQUIRED tasks. Original due/deadline are immutable, limited to five minutes from enrollment
+and no later than the current grant expiry; a later shortened grant still wins.
 Same-operation/same-limits enrollment is idempotent; changed limits conflict.
 No enrollment extends a grant, resets an attempt, changes a fingerprint, steals
 an active HTTP lease, starts a task or changes canonical Task status.
@@ -110,7 +110,7 @@ USAGE, table access or EXECUTE. Private RLS is defense in depth; the server's
 service role remains privileged and must not be supplied to external callers.
 No MCP/A2A/public route exposes these enrollment or queue capabilities.
 
-| Existing port | Required durable contract; not implemented |
+| Existing port | Implemented candidate contract; not SQL-verified |
 | --- | --- |
 | `takeDue` | The atomic flow above; returns only original bound work, no parallel authority. |
 | `inspect` / authority | Fresh canonical ownership, queue revision, version/token/fence, live lease, grant/issuer and base/profile consent. Denial cannot publish output or mark Task failed. |
@@ -124,8 +124,8 @@ Bare `advanceA2ACheckpoint` does not validate a future queue deadline; the curre
 server bridge alone is therefore insufficient for durable runtime activation.
 Similarly the renewal proposal caps at its trusted deadline argument but cannot
 independently verify a deadline in a queue table that does not yet exist. Both
-need the queue-aware wrappers before production use. No such wrapper is created
-by this DDL. Existing `WorkerStorage` / `WorkerCheckpoints` port shapes can map to
+use the new queue-aware wrappers in the separate RPC candidate. Those wrappers
+are unexecuted and require the consolidated DB gate before runtime activation. Existing `WorkerStorage` / `WorkerCheckpoints` port shapes can map to
 them, but DTO validation/guard mapping and transaction integration need review.
 
 Unknown commit results must reload canonical state before retry. A one-version
@@ -138,27 +138,26 @@ explicit unresolved-state guard; the draft does not grant that maintenance scope
 ## Required approvals and tests
 
 Proposed order: 14 baseline migrations; binding candidate; renewal proposal;
-queue DDL **plus still-missing enrollment/claim/CAS/queue-aware checkpoint RPCs**.
-Do not apply the partial DDL alone or reapply existing prerequisites. No target
-has been approved for queue migration. If separately approved, prepare a fresh
-isolated queue test DB; do not create/reset it now or use a hosted project.
+queue DDL plus `a2a_trusted_worker_queue_rpcs.sql` in one transaction.
+Do not apply the DDL alone or reapply existing prerequisites. The single future
+fresh-target/order/seed/ACL/fixture/event-handling plan is
+[TRUSTED_WORKER_QUEUE_VERIFICATION.md](./TRUSTED_WORKER_QUEUE_VERIFICATION.md).
+No target creation or DB write has been authorized/executed for these candidates.
 
-Before activation, approve background enrollment semantics; finish/review exact
-RPC SQL + production adapter; authorize an isolated migration/test gate; prove
-multi-worker SKIP LOCKED/no duplicate claims, CAS races, immutable limits, no
-cross-owner/cross-grant adoption, restart/uncertain commit, hard DB deadline,
-renewal/cancel/revoke/consent ordering, ACL and zero purchases/output on denial.
-The separately prepared renewal lock-wait plan covers only renewal, not queue
-correctness. Schema/RPC application, runtime enablement, scheduler/deployment and
-any external effects each remain separate approvals. The worker stays default-off.
+`trusted-queue-adapter.ts` is actual server source with an injectable RPC transport,
+strict operation locators, response/owner validation and manual composition with
+the existing worker. It is test-gated/default-off and unregistered. Unit mocks
+prove contract/control flow, not durable SQL locks or transaction atomicity.
 
-No SQL or tests hitting a DB were run for these artifacts. Only static file/hash
-and whitespace checks are appropriate here; no server implementation changed.
+All new schema/access RPC source needs independent SQL compilation, ACL and
+concurrency verification. Background enrollment semantics, migration execution,
+activation/deployment, and external effects each require separate approvals.
+The 30 audit events in the earlier DB were not read or changed. No SQL was
+executed here. Tests below are credential-free and have all DB variables removed.
 
-## Review artifact hashes
+## Final artifact hashes
 
-Unapplied queue DDL SHA-256:
-`4691f0b6d8b8b024754a991198809ee30d5adadc352a63e5d4696b3cb7d7e1c5`.
-
-Unexecuted renewal lock-wait plan SHA-256:
-`63920b7a076bb140a3fe0a24786abcfd217990a1d4a2f9da8f5c0b995cf84c02`.
+See the consolidated verification plan's hash manifest for the exact current
+DDL, RPC and fixture sources. The earlier schema-only hash is superseded by the
+implementation candidate; the approved grant-binding and renewal hashes remain
+unchanged. Do not apply a stale schema-only draft.

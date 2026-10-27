@@ -40,7 +40,7 @@ export function digestA2AMessageId(messageId: string): string {
   return createHash('sha256').update(messageId, 'utf8').digest('hex');
 }
 
-function parseClaim(value: unknown, messageIdHash: string): A2ACheckpointClaim {
+export function parseA2ACheckpointClaim(value: unknown, messageIdHash: string): A2ACheckpointClaim {
   const parsed = claimEnvelopeSchema.safeParse(value);
   if (!parsed.success) throw new Error('A2A checkpoint service returned an invalid claim.');
   const task = taskFromSnapshot(parsed.data.task);
@@ -74,7 +74,7 @@ export async function claimA2ACheckpoint(input: A2ACheckpointClaimInput): Promis
     p_expected_version: input.expectedVersion,
     p_lease_seconds: input.leaseSeconds ?? 30,
   });
-  return parseClaim(result, input.messageIdHash);
+  return parseA2ACheckpointClaim(result, input.messageIdHash);
 }
 
 export async function advanceA2ACheckpoint(
@@ -98,7 +98,7 @@ export async function advanceA2ACheckpoint(
     p_step: step,
     p_response: response ?? null,
   });
-  return parseClaim(result, claim.messageIdHash);
+  return parseA2ACheckpointClaim(result, claim.messageIdHash);
 }
 
 export async function cancelA2ACheckpoint(
@@ -144,7 +144,7 @@ export async function renewA2ACheckpoint(
   if (!Number.isSafeInteger(deadlineAtMs) || deadlineAtMs < 0 || !Number.isFinite(new Date(deadlineAtMs).getTime()) || !Number.isInteger(leaseSeconds) || leaseSeconds < 10 || leaseSeconds > 60) {
     throw new AppError('INVALID_INPUT', 'A bounded worker lease and deadline are required.');
   }
-  return parseClaim(await rpc<unknown>('ambassadors_a2a_renew_with_delegation', {
+  return parseA2ACheckpointClaim(await rpc<unknown>('ambassadors_a2a_renew_with_delegation', {
     p_org: principal.orgId, p_customer: principal.customerId, p_principal: principal.actorId,
     p_delegation_id: delegationId, p_message_id_hash: claim.messageIdHash, p_task_id: claim.task.id,
     p_expected_version: claim.version, p_lease_token: claim.leaseToken, p_lease_fence: claim.leaseFence,

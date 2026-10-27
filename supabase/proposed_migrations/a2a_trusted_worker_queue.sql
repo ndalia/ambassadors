@@ -1,4 +1,4 @@
--- DESIGN PROPOSAL ONLY: UNAPPLIED, NOT EXECUTED, NOT A COMPLETE ADAPTER.
+-- UNAPPLIED CANDIDATE, NOT EXECUTED. Pair with a2a_trusted_worker_queue_rpcs.sql.
 -- Prerequisites: 14 baseline migrations + existing-grant binding proposal.
 -- Renewal RPC, enrollment semantics and queue RPCs need separate review/approval.
 -- No payload, memory, bearer, raw lease token or parallel authority record.
@@ -13,6 +13,7 @@ create table ambassadors_worker_private.jobs (
   task_id text not null,
   message_id_hash text not null check (message_id_hash ~ '^[0-9a-f]{64}$'),
   delegation_id uuid not null,
+  enrolled_due_at timestamptz not null check (isfinite(enrolled_due_at)),
   due_at timestamptz not null check (isfinite(due_at)),
   deadline_at timestamptz not null check (isfinite(deadline_at)),
   attempt integer not null default 0,
@@ -32,7 +33,7 @@ create table ambassadors_worker_private.jobs (
   foreign key (org_id,customer_agent_id,task_id)
     references public.a2a_task_snapshots(org_id,customer_agent_id,task_id) on delete cascade,
   check (attempt between 0 and max_attempts),
-  check (deadline_at>created_at and due_at<deadline_at),
+  check (deadline_at>created_at and deadline_at<=created_at+interval '5 minutes' and due_at>=enrolled_due_at and due_at<deadline_at),
   check ((claimed_version is null)=(claimed_fence is null)),
   check (state<>'leased' or (attempt>0 and claimed_version is not null and claimed_fence is not null))
 );
@@ -55,9 +56,9 @@ returns trigger language plpgsql security invoker set search_path='' as $$
 begin
   if tg_op='UPDATE' then
     if row(new.id,new.org_id,new.customer_agent_id,new.task_id,new.message_id_hash,new.delegation_id,
-      new.deadline_at,new.max_attempts,new.lease_seconds,new.created_at) is distinct from
+      new.enrolled_due_at,new.deadline_at,new.max_attempts,new.lease_seconds,new.created_at) is distinct from
       row(old.id,old.org_id,old.customer_agent_id,old.task_id,old.message_id_hash,old.delegation_id,
-      old.deadline_at,old.max_attempts,old.lease_seconds,old.created_at) then
+      old.enrolled_due_at,old.deadline_at,old.max_attempts,old.lease_seconds,old.created_at) then
       raise exception using message='UNAUTHORIZED',detail='Enrolled operation and limits are immutable.';
     end if;
   elsif not exists (select 1 from public.a2a_task_messages m
@@ -79,5 +80,5 @@ create trigger jobs_immutable_identity before insert or update
   execute function ambassadors_worker_private.guard_job_identity();
 revoke all on function ambassadors_worker_private.guard_job_identity() from public,anon,authenticated;
 grant execute on function ambassadors_worker_private.guard_job_identity() to service_role;
--- No enrollment, selection, renewal or queue-CAS RPC is created by this proposal.
--- Do not apply this DDL or expose the private schema before the missing RPC/policy review.
+-- Queue RPCs are provided in the separate, also-unapplied RPC candidate.
+-- Do not expose this private schema or activate enrollment before explicit policy approval.
