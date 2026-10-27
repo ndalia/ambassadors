@@ -55,7 +55,7 @@ export function command(op,a={}) {
  case 'cancel_task':return `select public.ambassadors_a2a_cancel_with_delegation(${own},${lit(f.grants[0])},${lit(a.task)});`;
  case 'canonical_advance':return `select public.ambassadors_a2a_advance_with_delegation(${own},${lit(f.grants[0])},${lit(a.hash)},${lit(a.claim.task.id)},${num(a.claim.version)},${lit(a.claim.leaseToken)},${num(a.claim.leaseFence)},${lit(a.step)},${a.step==='proposals_ready'?json(proposal):'null'});`;
  case 'revoke':return `select public.ambassadors_revoke_agent_delegation('northline','maya',${lit(f.grants[0])},${lit(a.key)});`;
- case 'consent':return `update public.customers set consented=${a.value?'true':'false'} where org_id='northline' and id='maya' and exists(select 1 from auth.users where id=${lit(f.users[0])});`;
+ case 'consent':return `update public.customers c set consented=${a.value?'true':'false'} where c.org_id='northline' and c.id='maya' and exists(select 1 from public.auth_bindings b where b.auth_user_id=${lit(f.users[0])} and b.org_id=c.org_id and b.customer_id=c.id and b.role='customer');`;
  case 'disable':return `update public.auth_bindings set enabled=false where auth_user_id=${lit(f.users[0])};`;
  case 'lock_task':return `select 1 from public.a2a_task_snapshots where org_id='northline' and task_id=${lit(a.task)} for update;`;
  case 'lock_message':return `select 1 from public.a2a_task_messages where org_id='northline' and customer_agent_id=${lit(a.agent)} and message_id_hash=${lit(a.hash)} for update;`;
@@ -100,4 +100,4 @@ export function command(op,a={}) {
  default:throw new Error('INVALID_COMMAND');
  }
 }
-export const SERVICE_OPS=new Set(['original','enroll','take','inspect','renew','advance','reconcile','defer','stop','cancel_task','canonical_advance','revoke','disable','lock_task','lock_message','lock_queue','immutable']);
+export const SERVICE_OPS=new Set(['original','enroll','take','inspect','renew','advance','reconcile','defer','stop','cancel_task','canonical_advance','revoke','consent','disable','lock_task','lock_message','lock_queue','immutable']);

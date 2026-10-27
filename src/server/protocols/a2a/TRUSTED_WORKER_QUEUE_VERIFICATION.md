@@ -59,13 +59,25 @@ owned-session identity, wait_event_type and pg_blocking_pids for lock barriers.
 Client cadence never establishes a barrier or fakes expiry. The corrected
 read-only 30-second probe passed after 30.016 seconds and 2,603 observations,
 with actual expiry reached and no fixture/event changes. The affected case
-must pass before the full matrix resumes; no group is counted as passed yet.
+passed in isolation at `e957e8da4a007ad1eee4804df2c5e0311d782f93`, with actual
+Lock/advisory waits and complete cleanup. The full matrix then passed
+concurrent_claim, skip_locked, original_due and queue_cas, followed by renewal
+lease_task, lease_message, grant_task, grant_message, deadline and cancel_first.
+It stopped before a consent_first lock barrier with PERMISSION_DENIED.
+
+Read-only inspection showed all fixtures/events/orders/receipts/sessions zero,
+unchanged stock and consent restored. Privilege checks proved service_role can
+UPDATE customers and SELECT auth_bindings but cannot SELECT auth.users. The
+harness consent fixture's EXISTS guard wrongly read auth.users. Its repair uses
+the synthetic auth_user_id plus exact org/customer/role binding guard, and
+explicit service-role execution. No candidate permission or schema change is
+made. Only renewal_races may be retried first; later groups remain unverified.
 A read-only check confirmed no queue schema/RPCs at the original rollback checkpoint, 3 customers, 30 products,
 60 inventory rows, no negative stock and zero auth users/sessions, grants, tasks,
 orders, receipts, audit events or other target sessions. All seven applied
 `*_with_delegation` functions are INVOKER and deny anon/authenticated while
 allowing service_role. The existing grant-binding database was never connected.
-Non-DB checks still pass: typecheck, 297 tests (89 skipped), and static plan.
+Non-DB checks still pass: typecheck, 298 tests (89 skipped), and static plan.
 No usable credential, provider Auth user, hosted change, scheduler, push, merge
 or deployment was created. Detailed setup receipt, error, original approved
 manifest and proposed diff are retained under
@@ -273,8 +285,8 @@ Safety review and injected-port coverage:
   observer success/failure cleanup and zero active fake sessions. These are
   injected-port tests, not PostgreSQL concurrency evidence.
 
-Current evidence: **48 harness unit/static tests pass**. With Ambassadors, Supabase, Postgres
-and DATABASE_URL settings removed, the full suite passes **297 tests with 89 skipped**
+Current evidence: **49 harness unit/static tests pass**. With Ambassadors, Supabase, Postgres
+and DATABASE_URL settings removed, the full suite passes **298 tests with 89 skipped**
 (**32 passed / 8 skipped files**); typecheck and diffcheck pass. The safe plan path
 was run. **All 13 real SQL groups remain NOT_EXECUTED** and all four candidates
 remain unapplied/uncompiled/unverified for this gate. No database connection,
@@ -368,8 +380,8 @@ RPCs must be reviewed/applied together; the old schema-only draft is superseded.
 | test | `tests/server/fixtures/a2a-trusted-queue-lock-waits.sql` | `9f02e69cba58fb62ea0eae9ade5d20aaf7f9c37bdd904b72139b591468a95631` |
 | test | `tests/server/fixtures/a2a-trusted-queue-concurrency.md` | `75a951d9ccdcd52a31fd11066db9475ac0a996941648e9790f4bfd1103470d4d` |
 | runner | `scripts/verify-trusted-queue.mjs` | `e1b4fa0464fca2069fb95d999eab09a45b8c2909d2f3c7d5e90ffb0019e92d7a` |
-| runner | `tests/server/helpers/trusted-queue-commands.mjs` | `05e6cbda9d78717018ddc8fc90d71e16ac294dcc4eb1b894b16c60974a227431` |
+| runner | `tests/server/helpers/trusted-queue-commands.mjs` | `8ad860ba478b0a793f3ddf79c996cf03f738d88bbd3a40f84f0d50caa73b6120` |
 | runner | `tests/server/helpers/trusted-queue-plan.mjs` | `12de9b570fdd4d7ae63ea0d81233eafa1d3e4fa3f656675b30910600d45d6daf` |
 | runner | `tests/server/helpers/trusted-queue-process.mjs` | `662f978774f65fa4b06bb9716af922fc55cac525b549a7e5715747705156f618` |
 | runner | `tests/server/helpers/trusted-queue-harness.mjs` | `96addf76a0761b90f4848679012118465eb3f0ad31542f0604f0645164c7415b` |
-| runner | `tests/server/a2a-trusted-queue-harness.test.ts` | `09f14c8b792754da695ade18464bd594ff9ce9c8837335bea5d07290c83771d6` |
+| runner | `tests/server/a2a-trusted-queue-harness.test.ts` | `bd93419ea9420edb8eb948dacbfec77feed36775f11331cd46a431cd5a7e3fc1` |

@@ -218,3 +218,11 @@ describe('bounded observation cadence; injected clock only',()=>{
   let polls=0;const yieldPoll=vi.fn(async()=>{});await observedUntil({now:()=>0,query:async()=>++polls===3,predicate:v=>v===true,yieldPoll});expect(polls).toBe(3);expect(yieldPoll).toHaveBeenCalledTimes(2);
  });
 });
+
+
+describe('consent fixture service-role boundary; injected transport only',()=>{
+ it('guards only the synthetic customer binding and explicitly uses service role without auth.users access',async()=>{
+  const child=new FakeChild({database:'ambassadors_a2a_worker_queue_test',host:'127.0.0.1',port:54329,user:'neha',pid:10});const port=createProcessPort({target:TARGET,spawnProcess:()=>child});const session=await port.open();
+  await session.exec('begin');await session.exec('consent',{fixture:{users:['synthetic-user']},value:false});const sql=child.sent.find(v=>v.includes('update public.customers'))!;expect(sql).toContain('set role service_role;');expect(sql).toContain('public.auth_bindings');expect(sql).toContain("b.auth_user_id='synthetic-user'");expect(sql).toContain('b.org_id=c.org_id');expect(sql).toContain('b.customer_id=c.id');expect(sql).not.toContain('auth.users');await session.exec('rollback');await session.close();expect(port.activeCount).toBe(0);
+ });
+});
