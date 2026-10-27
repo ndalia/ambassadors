@@ -254,7 +254,7 @@ async function request(label, appOrigin, method, path, { jar, body, expectedCode
     verify(envelope?.ok === false && envelope?.error?.code === expectedCode, `${label}.error`, `Expected ${expectedCode}.`);
     const allowedStatuses = expectedStatus || [401, 403];
     verify(allowedStatuses.includes(response.status), `${label}.status`, 'The denial used an unexpected HTTP status.');
-    return { status: response.status, errorCode: envelope.error.code, setCookies };
+    return { status: response.status, errorCode: envelope.error.code, errorDetails: envelope.error.details, setCookies };
   }
 
   verify(envelope?.ok === true && response.ok, `${label}.result`, 'Expected a successful Result<T> response.');
@@ -412,9 +412,18 @@ async function run() {
   const consentReplay = await request('commerce.consent_replay', appOrigin, 'POST', '/api/v1/consents', {
     jar: maya,
     body: consentInput,
-    expectedStatus: 200,
+    expectedCode: 'CONFLICT',
+    expectedStatus: 409,
   });
-  same(consentReplay.data, consent.data, 'commerce.consent_idempotent_replay');
+  const consentReplayReceipt = consentReplay.errorDetails?.receipt;
+  verify(consentReplay.errorDetails?.reason === 'CREDENTIAL_ALREADY_ISSUED'
+    && consentReplayReceipt?.customerId === 'maya'
+    && consentReplayReceipt?.productId === 'denim-wide-01'
+    && consentReplayReceipt?.maxPriceCents === 8900
+    && consentReplayReceipt?.simulated === true
+    && !Object.hasOwn(consentReplayReceipt ?? {}, 'authorizationToken')
+    && !JSON.stringify(consentReplay.errorDetails).includes(consent.data.authorizationToken),
+  'commerce.consent_one_time_replay', 'Same-key replay must return a credential-free conflict receipt.');
 
   const initialOrderInput = {
     customerId: 'maya',

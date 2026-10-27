@@ -112,7 +112,7 @@ export async function POST(request: Request): Promise<Response> {
     if (scoped.error) return scoped.error;
 
     const context = new ServerCallContext({
-      // The SDK's in-memory stores scope task access to authenticated userName.
+      // The TaskStore scopes snapshots to this authenticated actor and customer.
       user: { isAuthenticated: true, userName: `${principal.actorId}:${principal.customerId}` },
       requestedVersion: request.headers.get('A2A-Version') ?? A2A_PROTOCOL_VERSION,
       state: new Map([[EXTERNAL_AGENT_CONTEXT_KEY, principal]]),

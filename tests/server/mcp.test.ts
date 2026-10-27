@@ -89,7 +89,10 @@ beforeEach(() => {
   inventoryQuery.eq.mockReturnValue(inventoryQuery);
   mocks.getDb.mockReturnValue({ from: vi.fn(() => inventoryQuery) });
   mocks.getCatalog.mockResolvedValue([product]);
-  mocks.getCustomer.mockResolvedValue({ id: 'maya', name: 'Maya Chen', consented: true });
+  mocks.getCustomer.mockResolvedValue({
+    id: 'maya', name: 'Maya Chen', preferredStyles: ['minimal', 'wide-leg'],
+    preferredColors: ['cream', 'navy'], size: 'M', budgetCents: 15000, consented: true,
+  });
   mocks.rpc.mockImplementation(async (name: string) => name === 'ambassadors_agent_order' ? completedAttempt : 'event-mcp-id');
   routeStatuses.length = 0;
 });
@@ -148,6 +151,42 @@ describe('official MCP Streamable HTTP interoperability', () => {
       'catalog_search',
       'inventory_check',
     ]);
+  });
+
+  it('discovers the fixed private customer profile resource without adding tools', async () => {
+    const { client, transport } = clientFor(agentToken);
+    await client.connect(transport);
+
+    const [resources, tools] = await Promise.all([client.listResources(), client.listTools()]);
+    expect(resources.resources.map(resource => resource.uri)).toEqual(['ambassadors://customer/profile']);
+    expect(tools.tools.map(tool => tool.name).sort()).toEqual([
+      'catalog_search', 'create_simulated_order', 'inventory_check',
+    ]);
+
+    const result = await client.readResource({ uri: 'ambassadors://customer/profile' });
+    expect(result.contents).toHaveLength(1);
+    expect(result.contents[0]).toMatchObject({ uri: 'ambassadors://customer/profile', mimeType: 'application/json' });
+    const profile = JSON.parse((result.contents[0] as { text: string }).text);
+    expect(profile).toEqual({
+      customerId: 'maya',
+      preferredStyles: ['minimal', 'wide-leg'],
+      preferredColors: ['cream', 'navy'],
+      size: 'M',
+      budgetCents: 15000,
+    });
+    expect(JSON.stringify(profile)).not.toContain('Maya Chen');
+    expect(mocks.getCustomer).toHaveBeenCalledWith('maya');
+  });
+
+  it('rechecks consent when reading the profile and rejects URI customer overrides', async () => {
+    const { client, transport } = clientFor(agentToken);
+    await client.connect(transport);
+
+    const consented = { id: 'maya', preferredStyles: ['minimal'], preferredColors: ['cream'], size: 'M', budgetCents: 15000, consented: true };
+    mocks.getCustomer.mockResolvedValueOnce(consented).mockResolvedValueOnce({ ...consented, consented: false });
+    await expect(client.readResource({ uri: 'ambassadors://customer/profile' })).rejects.toThrow();
+
+    await expect(client.readResource({ uri: 'ambassadors://customer/profile?customerId=jordan' })).rejects.toThrow();
   });
 
   it('refuses a purchase when the delegated agent has read-only scope', async () => {

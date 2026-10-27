@@ -1,6 +1,7 @@
-import { DefaultRequestHandler, InMemoryTaskStore, JsonRpcTransportHandler } from '@a2a-js/sdk/server';
+import { DefaultRequestHandler, JsonRpcTransportHandler } from '@a2a-js/sdk/server';
 import { buildAgentCard } from './agent-card';
 import { RecommendationExecutor } from './recommendation-executor';
+import { DurableA2ATaskStore } from './task-store';
 
 const servers = new Map<string, { requestHandler: DefaultRequestHandler; transport: JsonRpcTransportHandler }>();
 
@@ -9,7 +10,7 @@ export function getA2AServer(origin: string) {
   if (!server) {
     const requestHandler = new DefaultRequestHandler(
       buildAgentCard(origin),
-      new InMemoryTaskStore(),
+      new DurableA2ATaskStore(),
       new RecommendationExecutor(),
       undefined,
       undefined,

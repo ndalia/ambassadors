@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { TaskState } from '@a2a-js/sdk';
+import { TaskNotCancelableError } from '@a2a-js/sdk/errors';
 import { AgentEvent, type AgentExecutor, type ExecutionEventBus, type RequestContext } from '@a2a-js/sdk/server';
 import type { PersonalAgentResponse } from '../../../contracts';
 import { AppError } from '../../errors';
@@ -57,7 +58,7 @@ export class RecommendationExecutor implements AgentExecutor {
       status: { state: TaskState.TASK_STATE_SUBMITTED, message: undefined, timestamp: new Date().toISOString() },
       artifacts: [],
       history: [],
-      metadata: { simulated: true, transportTaskDurability: 'in_memory' },
+      metadata: { simulated: true, transportTaskDurability: 'active_in_process' },
     }));
     publishStatus(eventBus, taskId, contextId, TaskState.TASK_STATE_WORKING);
 
@@ -127,6 +128,6 @@ export class RecommendationExecutor implements AgentExecutor {
   }
 
   async cancelTask(_taskId: string, _eventBus: ExecutionEventBus): Promise<void> {
-    // Recommendations complete in one short turn; no background action remains to cancel.
+    throw new TaskNotCancelableError('Recommendation processing cannot be canceled safely while it is running.');
   }
 }

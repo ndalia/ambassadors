@@ -12,7 +12,7 @@ export function buildAgentCard(origin: string): AgentCard {
   const authRequirement = { schemes: { demoBearer: { list: [] } } };
   return {
     name: 'Northline Apparel Demo Agent',
-    description: 'A fictional demo agent that proposes personalized catalog items. It never creates an order, makes a purchase, or mints purchase consent. A2A task history is held in memory and may not survive a restart; recommendation telemetry is persisted.',
+    description: 'A fictional demo agent that proposes personalized catalog items. It never creates an order, makes a purchase, or mints purchase consent. Completed A2A task snapshots are persisted in Supabase and scoped to the authenticated customer. Active execution streams cannot resume after a server restart; recommendation telemetry is also persisted.',
     supportedInterfaces: [{
       url: new URL('/api/a2a', origin).toString(),
       protocolBinding: 'JSONRPC',
