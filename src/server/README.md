@@ -116,8 +116,10 @@ they never grant permissions. Hosted mode uses the Supabase Auth endpoints above
 - Consent lasts 15 minutes and covers one customer/product/maximum total and one
   purchase run. A human case reserves that consent; resolution rechecks expiry,
   consent status, server price, budget and stock. A new request needs new consent.
-- Repeating the same mutation/key returns the stored response. Changed requests
-  using the same key return `CONFLICT`. Refresh `/runs/:id` after resolution to
+- Except for one-time credential issuance, repeating the same mutation/key
+  returns the stored response. Changed requests using the same key return
+  `CONFLICT`. Ended memory consent can redact/invalidate old content-bearing
+  outcomes or return `CONSENT_REQUIRED`. Refresh `/runs/:id` after resolution to
   read the latest state; an idempotency replay preserves its original snapshot.
 - Approval decision is `approve` or `reject`; evidence, resolution and review
   notes need at least 10 characters. Keys need 8–160 characters.
@@ -171,7 +173,13 @@ and the approved playbook display.
 
 ## Hosted backend verification
 
-Hosted status is **PASSED** for two complete commerce journeys and official
+This section records the earlier merged baseline. It predates the new
+customer-agent/memory/task slice and one-time credential replay policy. The
+new slice is **locally tested only**; its migrations and updated hosted harness
+expectations have not been applied or verified on the hosted project. See the
+[first-slice design coverage and local evidence](./CUSTOMER_AGENT_SLICE.md).
+
+Hosted baseline status is **PASSED** for two complete commerce journeys and official
 A2A/MCP client checks against `ambassadors-demo` (`swvvnbnatmxuzfptufkc`,
 `us-east-1`, Free). No paid plan was created. The production Next.js API
 process used `http://127.0.0.1:3012`; Supabase Auth and PostgreSQL were hosted.
@@ -262,6 +270,14 @@ and MCP resolve only these persisted, expiring grants and ignore the local demo
 token environment variables. Even a purchase-enabled delegation still needs a
 separate customer-issued, one-use product consent token. External agents cannot
 mint product consent, resolve cases or approve playbooks.
+
+The current source delivers delegation and purchase-consent credentials only
+once. Their first successful DTOs are unchanged; identical issuance retries
+return `CONFLICT` with `details.reason='CREDENTIAL_ALREADY_ISSUED'` and a
+non-secret receipt. A fresh explicit confirmation/key is needed to issue again.
+Ordinary order replay remains unchanged. The local migration scrubs old nested
+credential fields and guards all receipt writes; the historical hosted
+instance retains its previous behavior until a separately approved rollout.
 
 Local demo mode uses the server-configured `AMBASSADORS_AGENT_TOKEN`,
 `AMBASSADORS_AGENT_CUSTOMER_ID` and future ISO timestamp in
