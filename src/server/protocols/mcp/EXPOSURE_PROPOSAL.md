@@ -45,6 +45,9 @@ perform these joins in the database, not only in the transport callback. Check
 active delegation, capability and profile consent on every discovery/read/call,
 including already initialized clients and idempotent retries. Local static
 bearers have no persisted delegation ID and receive no proposed capability.
+The customer-agent identity must also remain active and match the selected
+task/export/memory rows. Disabling it denies these views without deleting
+otherwise consented source data.
 
 Capability/export issuance and revocation need a separately approved
 first-party customer confirmation contract and durable approval records. They

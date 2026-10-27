@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Client, ResourceNotFoundError, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { Client, ProtocolError, ResourceNotFoundError, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { POST } from '../../src/app/api/mcp/route';
 
 const mocks = vi.hoisted(() => ({
@@ -81,12 +81,12 @@ async function expectResourceNotFound(client: Client, uri: string): Promise<void
 }
 
 async function expectToolUnavailable(client: Client, name: string, args: Record<string, unknown>): Promise<void> {
-  const outcome = await client.callTool({ name, arguments: args }).then(
-    (result) => ({ result }),
-    (error: unknown) => ({ error }),
-  );
-  if ('result' in outcome) expect(outcome.result.isError).toBe(true);
-  else expect(outcome.error).toBeTruthy();
+  const error = await client.callTool({ name, arguments: args }).then(() => undefined, (reason: unknown) => reason);
+  expect(error).toBeInstanceOf(ProtocolError);
+  expect(error).toMatchObject({
+    code: -32602,
+    message: `Tool ${name} not found`,
+  });
 }
 
 beforeEach(() => {
