@@ -19,7 +19,7 @@ export type SmsClaim = {
   revision: number; attempt: number; attemptId: string;
 };
 export type SmsEnqueue = Omit<SmsClaim, 'id' | 'revision' | 'attempt' | 'attemptId'> & { idempotencyKey: string; fingerprint: string };
-/** Persistence contract only. No schema, SQL adapter or in-memory production fallback exists.
+/** Persistence contracts for the separately proposed private-schema RPCs. No schema is applied and no in-memory production fallback exists.
  * Every method must append redacted trace evidence atomically with its CAS/receipt.
  */
 export type SmsOutboxStore = {

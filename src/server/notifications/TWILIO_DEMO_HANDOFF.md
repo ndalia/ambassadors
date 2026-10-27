@@ -6,8 +6,10 @@ This is an inert, local source/test milestone. `twilio.ts` binds the official
 Twilio SDK interface; `outbox.ts` implements bounded enqueue/manual-dispatch
 policy against a mandatory durable-store contract; `webhooks.ts` implements
 unregistered status and opt-out handlers. Every factory returns null by default
-and in production. There is no runtime registration, SDK dependency installation,
-provider connection, contact provisioning, schema application or SMS send.
+and in production. There is no runtime registration, SDK dependency installation, provider connection,
+contact provisioning, schema application or SMS send. The later source-only
+persistence candidate and repository are documented in `SMS_PERSISTENCE_PROPOSAL.md`;
+that proposal supersedes the earlier unimplemented-storage status below.
 
 The process and repository env-file inspection found no configured Twilio
 account/auth token/API key/API secret/Messaging Service/sender/recipient values.
@@ -144,7 +146,7 @@ copying phone/body. Redacted event evidence contains notification/attempt/task
 IDs, versions, bounded statuses and numeric error codes. Provider SIDs are
 internal delivery identifiers, not authorization tokens.
 
-## Exact storage gap: proposal only, no SQL applied
+## Initial storage design, superseded by the unapplied SQL/repository candidate
 
 Existing `agent_messages` is an A2A exchange journal; the dashboard counts it as
 A2A volume. It has no SMS consent, verified contact, unique notification key,
@@ -175,8 +177,9 @@ anon/authenticated direct access and bound every query by org/customer. Store
 traces atomically; no `SECURITY DEFINER` permission workaround. The live final
 send check must revalidate base/SMS consent, contact verification/revision,
 opt-out, current task/version and TTL. Do not authorize a send because an old
-outbox row exists. No migration, grant, table or SQL function is created here;
-this design needs integrator review and separate isolated execution approval.
+outbox row exists. The later candidate now defines these objects as source, but no migration, grant,
+table or SQL function has been applied. That proposal still needs integrator
+review and separate isolated execution approval.
 
 ## Gates before any real demo send
 
