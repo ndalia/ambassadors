@@ -103,3 +103,21 @@ The original and corrected preference confirmation receipts remain as
 The final independent SQL snapshot found zero retained preference-value rows,
 zero memory receipt values, zero credential fields in mutation receipts, zero
 retained proposals on the canceled task, and zero orders.
+
+## Credential-boundary review findings
+
+The independent pre-patch review confirmed that delegation `token` and purchase
+`authorizationToken` flowed from their initial SQL response into the generic
+mutation receipt and could be replayed after expiry/revocation. The exposure
+was in service-role-only storage/backups; it was not a browser-role or tenant
+authorization bypass. The former frozen contract explicitly allowed that
+retention, so ADR #18 changed the replay behavior before the local fix.
+
+The fresh candidate reviewer found one conditional migration regression:
+root-only legacy cleanup was followed by a recursive guard, so an existing
+nested credential field could prevent migration and leave the old behavior.
+A rollback-only fixture confirmed this; recursive object/array cleanup across
+legacy actions now precedes the guard and preserves unrelated metadata. No
+current-flow replay bypass was found by that review. Local regression tests
+also verify initial credential usability and unchanged ordinary order replay.
+The hosted instance has not received this remediation in this milestone.
