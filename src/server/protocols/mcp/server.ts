@@ -2,12 +2,35 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { AppError } from '../../errors';
 import type { ExternalAgentPrincipal } from '../../policies/external-agent';
+import { getCustomer } from '../../repositories/reads';
 import { catalogSearch, createSimulatedOrder, inventoryCheck } from '../../tools/commerce';
 import { id, idempotencyKey } from '../../validation';
 
 export function createMcpServer(principal: ExternalAgentPrincipal): McpServer {
   const server = new McpServer({ name: 'ambassadors-mcp-server', version: '0.1.0' });
   const read = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+  server.registerResource('customer-profile', 'ambassadors://customer/profile', {
+    title: 'Consent-scoped customer profile',
+    description: 'Returns allowlisted profile preferences for the authenticated customer delegation.',
+    mimeType: 'application/json',
+    cacheHint: { ttlMs: 0, cacheScope: 'private' },
+  }, async (uri) => {
+    if (uri.href !== 'ambassadors://customer/profile') {
+      throw new AppError('NOT_FOUND', 'The requested customer profile resource is not available.');
+    }
+    const customer = await getCustomer(principal.customerId);
+    if (!customer?.consented) {
+      throw new AppError('UNAUTHORIZED', 'The delegated customer profile is unavailable or has withdrawn consent.');
+    }
+    const profile = {
+      customerId: customer.id,
+      preferredStyles: customer.preferredStyles,
+      preferredColors: customer.preferredColors,
+      size: customer.size,
+      budgetCents: customer.budgetCents,
+    };
+    return { contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(profile) }] };
+  });
   const respond = async (action: () => Promise<unknown>) => {
     try {
       const result = { ok: true, data: await action() };

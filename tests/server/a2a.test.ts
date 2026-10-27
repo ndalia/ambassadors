@@ -7,11 +7,13 @@ const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
   getCustomer: vi.fn(),
   getCatalogWithStock: vi.fn(),
+  taskSnapshots: new Map<string, unknown>(),
 }));
 
 vi.mock('../../src/server/db', () => ({
   isDbConfigured: mocks.isDbConfigured,
   rpc: mocks.rpc,
+  ORG_ID: 'northline',
 }));
 
 vi.mock('../../src/server/repositories/reads', () => ({
@@ -114,8 +116,27 @@ beforeEach(() => {
   process.env.AMBASSADORS_AGENT_EXPIRES_AT = new Date(Date.now() + 60_000).toISOString();
   delete process.env.AMBASSADORS_AGENT_ALLOW_PURCHASES;
   mocks.isDbConfigured.mockReturnValue(true);
-  mocks.rpc.mockResolvedValue('persisted-message-id');
-  mocks.getCustomer.mockResolvedValue(customer);
+  mocks.taskSnapshots.clear();
+  mocks.rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+    if (name === 'ambassadors_record_a2a') return 'persisted-message-id';
+    if (name === 'ambassadors_a2a_task_save') {
+      const task = args.p_task as { id: string };
+      mocks.taskSnapshots.set(`${args.p_org}:${args.p_customer}:${task.id}`, structuredClone(task));
+      return null;
+    }
+    if (name === 'ambassadors_a2a_task_load') {
+      return mocks.taskSnapshots.get(`${args.p_org}:${args.p_customer}:${args.p_task_id}`);
+    }
+    if (name === 'ambassadors_a2a_task_list') {
+      const prefix = `${args.p_org}:${args.p_customer}:`;
+      const tasks = [...mocks.taskSnapshots.entries()]
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([, task]) => task);
+      return { tasks, totalSize: tasks.length };
+    }
+    return null;
+  });
+  mocks.getCustomer.mockImplementation(async (id: string) => ({ ...customer, id }));
   mocks.getCatalogWithStock.mockResolvedValue(inventory);
 });
 
@@ -140,12 +161,13 @@ describe('A2A JSON-RPC adapter', () => {
     expect(wireCard.securitySchemes.demoBearer.httpAuthSecurityScheme.scheme).toBe('Bearer');
     expect(JSON.stringify(wireCard)).not.toContain('"$case"');
     expect(wireCard.skills.map((skill: { id: string }) => skill.id)).toEqual(['recommend_and_prepare_cart']);
-    expect(wireCard.description).toContain('may not survive a restart');
+    expect(wireCard.description).toContain('Completed A2A task snapshots are persisted');
+    expect(wireCard.description).toContain('Active execution streams cannot resume');
 
     const client = await makeClient(bearerToken);
     const task = await client.sendMessage({
       tenant: 'northline',
-      message: sendRequest({}, recommendationRequest()).message,
+      message: sendRequest({ metadata: { privatePrompt: 'do not save this history' } }, recommendationRequest()).message,
       configuration: undefined,
       metadata: undefined,
     });
@@ -153,7 +175,7 @@ describe('A2A JSON-RPC adapter', () => {
     expect('status' in task).toBe(true);
     if (!('status' in task)) throw new Error('Expected an A2A task result.');
     expect(task.status?.state).toBe(TaskState.TASK_STATE_COMPLETED);
-    expect(task.metadata).toMatchObject({ simulated: true, transportTaskDurability: 'in_memory' });
+    expect(task.metadata).toMatchObject({ simulated: true, transportTaskDurability: 'durable_task_snapshot' });
     const artifact = task.artifacts.find((item) => item.artifactId === 'recommendation-proposals');
     expect(artifact?.parts[0].content).toMatchObject({
       $case: 'data',
@@ -164,16 +186,22 @@ describe('A2A JSON-RPC adapter', () => {
       : [];
     expect(proposals).toHaveLength(2);
     expect(proposals.every((proposal) => proposal.priceCents <= 15000)).toBe(true);
-    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith('ambassadors_record_a2a', expect.objectContaining({
+    const persistedTask = await client.getTask({ tenant: 'northline', id: task.id });
+    expect(persistedTask.history).toEqual([]);
+    expect(JSON.stringify(persistedTask)).not.toContain('privatePrompt');
+    expect(JSON.stringify(persistedTask)).not.toContain('do not save this history');
+    await expect(client.cancelTask({ tenant: 'northline', id: task.id, metadata: undefined })).rejects.toThrow(/task not cancelable/i);
+    const telemetryCall = mocks.rpc.mock.calls.find(([name]) => name === 'ambassadors_record_a2a');
+    expect(telemetryCall).toBeDefined();
+    expect(telemetryCall).toEqual(['ambassadors_record_a2a', expect.objectContaining({
       p_org: 'northline',
       p_customer: 'maya',
       p_principal: 'personal_agent_demo',
       p_task: task.id,
       p_request: { intent: 'recommend_and_prepare_cart', budgetCents: 15000, preferredStyles: ['wide-leg'] },
-    }));
-    expect(JSON.stringify(mocks.rpc.mock.calls[0])).not.toContain(bearerToken);
-    expect(JSON.stringify(mocks.rpc.mock.calls[0])).not.toContain('private prompt');
-    expect(mocks.rpc.mock.calls[0][0]).toBe('ambassadors_record_a2a');
+    })]);
+    expect(JSON.stringify(telemetryCall)).not.toContain(bearerToken);
+    expect(JSON.stringify(telemetryCall)).not.toContain('private prompt');
   });
 
   it('fails unauthorized, spoofed-customer, and over-budget requests without persisting telemetry', async () => {
@@ -189,7 +217,9 @@ describe('A2A JSON-RPC adapter', () => {
     ] }))).rejects.toThrow(/text\/plain/);
     expect('status' in spoofed && spoofed.status?.state).toBe(TaskState.TASK_STATE_FAILED);
     expect('status' in overBudget && overBudget.status?.state).toBe(TaskState.TASK_STATE_FAILED);
-    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.rpc.mock.calls.some(([name]) => name === 'ambassadors_record_a2a')).toBe(false);
+    expect([...mocks.taskSnapshots.values()].map((task) => (task as { status?: { state?: number } }).status?.state))
+      .toEqual([TaskState.TASK_STATE_FAILED, TaskState.TASK_STATE_FAILED]);
   });
 
   it('scopes SDK task retrieval to the authenticated customer', async () => {
@@ -201,7 +231,7 @@ describe('A2A JSON-RPC adapter', () => {
     process.env.AMBASSADORS_AGENT_CUSTOMER_ID = 'jordan';
     const otherCustomer = await makeClient(bearerToken);
     await expect(otherCustomer.getTask({ tenant: 'northline', id: task.id })).rejects.toThrow(/not found/i);
-    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith('ambassadors_record_a2a', expect.anything());
+    expect(mocks.rpc.mock.calls.filter(([name]) => name === 'ambassadors_record_a2a')).toHaveLength(1);
   });
 
   it('blocks retrieval of existing task history after customer consent is withdrawn', async () => {
@@ -222,7 +252,7 @@ describe('A2A JSON-RPC adapter', () => {
     for await (const event of client.sendMessageStream(sendRequest({}, recommendationRequest()))) events.push(event);
     expect(events.length).toBeGreaterThan(0);
     expect(observedContentTypes).toContain('text/event-stream');
-    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith('ambassadors_record_a2a', expect.anything());
+    expect(mocks.rpc.mock.calls.filter(([name]) => name === 'ambassadors_record_a2a')).toHaveLength(1);
   });
 
   it('bounds declared and streamed request bodies before JSON-RPC parsing', async () => {
