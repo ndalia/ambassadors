@@ -193,10 +193,35 @@ describe('official MCP Streamable HTTP interoperability', () => {
     const { client, transport } = clientFor(agentToken);
     await client.connect(transport);
 
-    const templates = await client.listResourceTemplates();
+    const [resources, templates, tools] = await Promise.all([
+      client.listResources(),
+      client.listResourceTemplates(),
+      client.listTools(),
+    ]);
+    expect(resources.resources.map(resource => resource.uri)).toEqual(['ambassadors://customer/profile']);
     expect(templates.resourceTemplates).toEqual([]);
+    expect(tools.tools.map(tool => tool.name).sort()).toEqual([
+      'catalog_search', 'create_simulated_order', 'inventory_check',
+    ]);
+
+    const rpcCount = mocks.rpc.mock.calls.length;
     await expect(client.readResource({ uri: 'ambassadors://customer/brain' })).rejects.toThrow();
     await expect(client.readResource({ uri: 'ambassadors://customer/tasks/a-private-task' })).rejects.toThrow();
+    await expect(client.readResource({ uri: 'ambassadors://customer/memory/export' })).rejects.toThrow();
+    await expect(client.readResource({ uri: 'ambassadors://customer/memory-export' })).rejects.toThrow();
+
+    for (const name of ['customer_agent_task_resume', 'customer_agent_task_cancel']) {
+      let unavailable = false;
+      try {
+        const result = await client.callTool({ name, arguments: { taskId: 'a-private-task' } });
+        unavailable = result.isError === true;
+      } catch {
+        unavailable = true;
+      }
+      expect(unavailable).toBe(true);
+    }
+
+    expect(mocks.rpc).toHaveBeenCalledTimes(rpcCount);
     expect(rpcCalls('ambassadors_get_customer_agent_brain')).toHaveLength(0);
     expect(rpcCalls('ambassadors_get_agent_task')).toHaveLength(0);
   });
@@ -213,10 +238,36 @@ describe('official MCP Streamable HTTP interoperability', () => {
         authorizationToken: consentToken,
         idempotencyKey: 'mcp-readonly-order-001',
       },
+      _meta: {
+        customerId: 'jordan',
+        orgId: 'other-organization',
+        actorId: 'manager_demo',
+        role: 'manager',
+        allowPurchases: true,
+        delegationId: 'forged-purchase-delegation',
+      },
     });
 
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toMatchObject({ ok: false, error: { code: 'UNAUTHORIZED' } });
+    expect(rpcCalls('ambassadors_agent_order')).toHaveLength(0);
+
+    const forgedScopeInBody = await client.callTool({
+      name: 'create_simulated_order',
+      arguments: {
+        productId: product.id,
+        qty: 1,
+        authorizationToken: consentToken,
+        idempotencyKey: 'mcp-readonly-forged-body-001',
+        customerId: 'jordan',
+        orgId: 'other-organization',
+        actorId: 'manager_demo',
+        role: 'manager',
+        allowPurchases: true,
+        delegationId: 'forged-purchase-delegation',
+      },
+    });
+    expect(forgedScopeInBody.isError).toBe(true);
     expect(rpcCalls('ambassadors_agent_order')).toHaveLength(0);
   });
 
