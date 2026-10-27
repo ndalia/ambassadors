@@ -25,7 +25,7 @@ export async function runHarness({target=TARGET,port,cases=CASES,progress=()=>{}
  const test=(v,code)=>{checks++;check(v,code);};
  const clock=()=>ok(observer,'clock');
  const waitClock=async at=>{check((typeof at==='string'&&Number.isFinite(Date.parse(at)))||Number.isFinite(at),'INVALID_CLOCK_BOUNDARY');
-  let polls=0;const started=port.now();progress({stage:'clock_barrier',status:'WAITING'});try{await observedUntil({now:port.now,query:()=>{polls++;return ok(observer,'clock_reached',{at});},predicate:v=>v===true,budgetMs:40000,signal});progress({stage:'clock_barrier',status:'OBSERVED',polls,elapsedMs:Math.round(port.now()-started)});}catch(error){progress({stage:'clock_barrier',status:'FAILED',polls,elapsedMs:Math.round(port.now()-started)});throw error;}};
+  let polls=0,maxGap=0;const started=port.now(),wallStarted=Date.now();let previous=started;const timing=()=>{const now=port.now();return{polls,elapsedMs:Math.round(now-started),wallElapsedMs:Date.now()-wallStarted,maxObservationGapMs:Math.round(Math.max(maxGap,now-previous))};};progress({stage:'clock_barrier',status:'WAITING'});try{await observedUntil({now:port.now,query:()=>{const now=port.now();maxGap=Math.max(maxGap,now-previous);previous=now;polls++;return ok(observer,'clock_reached',{at});},predicate:v=>v===true,budgetMs:40000,signal});progress({stage:'clock_barrier',status:'OBSERVED',...timing()});}catch(error){progress({stage:'clock_barrier',status:'FAILED',...timing()});throw error;}};
  let fixture;
  async function scenario(fn,{ttl=900}={}){
   check(!fixture,'NESTED_FIXTURE');const clean=await ok(observer,'preflight');assertPreflight(clean);check(clean.stock===stock,'STOCK_BASELINE_CHANGED');

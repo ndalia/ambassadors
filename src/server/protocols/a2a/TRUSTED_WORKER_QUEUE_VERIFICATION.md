@@ -71,7 +71,18 @@ UPDATE customers and SELECT auth_bindings but cannot SELECT auth.users. The
 harness consent fixture's EXISTS guard wrongly read auth.users. Its repair uses
 the synthetic auth_user_id plus exact org/customer/role binding guard, and
 explicit service-role execution. No candidate permission or schema change is
-made. Only renewal_races may be retried first; later groups remain unverified.
+made. The renewal-only retry passed all ten variants with 42 case assertions in
+184.36 seconds at `2735a7fea565be6bace85397425372e156b5d75e`, retaining two
+expected revocation events and no mutable fixtures. The other-12 invocation
+then passed concurrent_claim, skip_locked, original_due, queue_cas,
+hard_deadline and uncertain_commit. It failed closed in restart when a
+30-second clock wait reported 79.994 seconds of monotonic elapsed time.
+Read-only inspection confirmed four expected immutable events, zero mutable
+fixtures/orders/receipts/sessions and unchanged stock. No timeout was widened.
+The harness now records wall elapsed and maximum observation gap as well.
+Restart must be retried alone with a temporary process-scoped idle-sleep
+inhibitor before the unverified groups proceed; the cause of the host timing
+gap remains unproven.
 A read-only check confirmed no queue schema/RPCs at the original rollback checkpoint, 3 customers, 30 products,
 60 inventory rows, no negative stock and zero auth users/sessions, grants, tasks,
 orders, receipts, audit events or other target sessions. All seven applied
@@ -383,5 +394,5 @@ RPCs must be reviewed/applied together; the old schema-only draft is superseded.
 | runner | `tests/server/helpers/trusted-queue-commands.mjs` | `8ad860ba478b0a793f3ddf79c996cf03f738d88bbd3a40f84f0d50caa73b6120` |
 | runner | `tests/server/helpers/trusted-queue-plan.mjs` | `12de9b570fdd4d7ae63ea0d81233eafa1d3e4fa3f656675b30910600d45d6daf` |
 | runner | `tests/server/helpers/trusted-queue-process.mjs` | `662f978774f65fa4b06bb9716af922fc55cac525b549a7e5715747705156f618` |
-| runner | `tests/server/helpers/trusted-queue-harness.mjs` | `96addf76a0761b90f4848679012118465eb3f0ad31542f0604f0645164c7415b` |
+| runner | `tests/server/helpers/trusted-queue-harness.mjs` | `23a7e931086f97a57a518900465db6630f9c22b0927d541cca7253556df4dbca` |
 | runner | `tests/server/a2a-trusted-queue-harness.test.ts` | `bd93419ea9420edb8eb948dacbfec77feed36775f11331cd46a431cd5a7e3fc1` |
