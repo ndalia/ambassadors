@@ -9,7 +9,7 @@ vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', rpc: mocks.rpc }));
 vi.mock('../../src/server/repositories/reads', () => ({ getCustomer: mocks.getCustomer, getCatalogWithStock: mocks.getCatalogWithStock }));
 
 import { getA2ADelegationId, type ExternalAgentPrincipal } from '../../src/server/policies/external-agent';
-import { advanceA2ACheckpoint, assertA2ACheckpointAuthority, cancelA2ACheckpoint, claimA2ACheckpoint } from '../../src/server/protocols/a2a/checkpoint-service';
+import { advanceA2ACheckpoint, assertA2ACheckpointAuthority, cancelA2ACheckpoint, claimA2ACheckpoint, renewA2ACheckpoint } from '../../src/server/protocols/a2a/checkpoint-service';
 import { A2A_CHECKPOINT_CONTEXT_KEY, type A2ACheckpointClaim } from '../../src/server/protocols/a2a/checkpoint-context';
 import { EXTERNAL_AGENT_CONTEXT_KEY, RecommendationExecutor } from '../../src/server/protocols/a2a/recommendation-executor';
 import { DurableA2ATaskStore } from '../../src/server/protocols/a2a/task-store';
@@ -71,6 +71,18 @@ describe('existing hosted grant context and RPC selection', () => {
     expect(mocks.rpc.mock.calls[1][1]).not.toHaveProperty('p_delegation_id');
     await assertA2ACheckpointAuthority(principal, claim);
     expect(mocks.rpc).toHaveBeenCalledTimes(2);
+  });
+  it('uses only the proposed bound renewal RPC, with the original version/token/fence and deadline', async () => {
+    await renewA2ACheckpoint(principal, claim, 120000, 30);
+    expect(mocks.rpc).toHaveBeenCalledWith('ambassadors_a2a_renew_with_delegation', expect.objectContaining({
+      p_delegation_id: grantId, p_message_id_hash: claim.messageIdHash, p_task_id: claim.task.id,
+      p_expected_version: claim.version, p_lease_token: claim.leaseToken, p_lease_fence: claim.leaseFence,
+      p_deadline_at: new Date(120000).toISOString(), p_lease_seconds: 30,
+    }));
+    await expect(renewA2ACheckpoint(principal,claim,Number.MAX_SAFE_INTEGER,30)).rejects.toMatchObject({ code:'INVALID_INPUT' });
+    vi.stubEnv('AMBASSADORS_AUTH_MODE','local');
+    await expect(renewA2ACheckpoint(principal,claim,120000,30)).rejects.toMatchObject({ code:'UNAUTHORIZED' });
+    expect(mocks.rpc).toHaveBeenCalledTimes(1);
   });
   it('guards owner reads and list without binding them to an originating message', async () => {
     const store = new DurableA2ATaskStore();

@@ -20,36 +20,40 @@ public Task payload, wire error mapping and purchase authority are unchanged.
 
 The additive candidate is
 `supabase/proposed_migrations/hosted_a2a_existing_grant_binding.sql`, outside the
-migration runner's directory. It is **UNAPPLIED and SQL execution is UNVERIFIED**.
-The Supabase CLI is unavailable here; no migration timestamp was invented.
-After separate approval, create a migration via the CLI and transfer/review this
-candidate before applying it. It adds a nullable immutable journal UUID with no
-grant FK or backfill, binds only new hosted messages, preserves owner reads and
-cancel, limits new-message continuation to a paused checkpoint, and uses live
-grant/issuer/consent checks with consistent short transaction locks. Hosted claim
-leases cannot outlive their grant. It adds no queue, scheduler, issuance, scope,
-renewal, revocation trigger or hosted-to-local fallback.
+migration runner's directory. SHA-256:
+`bd238a1c42d9a4b6ee21e0b9e7806c6094f93e85c79705cead88b4826a630df0`.
+With explicit user approval, the 14 baseline migrations and this exact candidate
+were applied only to the newly created local database
+`postgresql://neha@127.0.0.1:54329/ambassadors_a2a_grant_binding_test`.
+It has not been applied to a hosted project or an existing database.
 
-The prepared SQL fixture and remaining concurrency matrix are in
-`tests/server/fixtures/a2a-existing-grant-binding.sql` and its companion Markdown.
-They have not been executed. No existing database was reset or mutated for this
-checkpoint. No credentials were read or issued. No hosted migration was applied.
+The candidate adds immutable journal grant provenance without a grant FK or
+backfill, enforces existing-grant checks and consistent short transaction locks,
+preserves owner read/cancel, and caps claims at grant expiry. It introduces no
+scheduler, worker invocation, credential issuance or renewal of grants.
 
-Validation of the current local source:
+Verification at exact source head
+`67bc8dca020b8959643a30bb77e2ea0cf18bae50` is complete for the local SQL slice:
 
-- `npm run typecheck`: passed.
-- `npm run test` with all Ambassadors, Supabase and PostgreSQL environment
-  configuration removed: **197 passed, 76 skipped**. All DB-dependent suites
-  skipped; this is unit evidence only. The new authority suite has 15 tests.
-- Candidate SQL structure and whitespace checked locally; no SQL executed.
-- Isolated `npm run build`: **BLOCKED**. After replacing an out-of-root
-  dependency symlink with a real local copy, Turbopack could not bind its internal
-  PostCSS worker port under the sandbox (`Operation not permitted`). No build
-  success is claimed; the attempt was not retried after that sandbox failure.
+- **13/13** focused persistence/concurrency tests passed.
+- Aggregate **210 passed, 76 skipped** with only this dedicated DB configured;
+  other DB suites were unconfigured. This is not an all-databases test pass.
+- Exact-head typecheck passed. The coordinator also confirmed an isolated
+  Webpack production build passed. The earlier sandboxed Turbopack attempt was
+  blocked by an internal port bind; it is superseded by that Webpack check, not
+  reclassified as a successful Turbopack build.
+- The final audit retained **30 append-only test events** and found zero synthetic
+  users, sessions, bindings, grants, tasks, journal rows, orders, exchanges,
+  mutation receipts, negative inventory or running test sessions.
 
-Required next gate: explicit approval to prepare a fresh dedicated local test DB,
-apply the baseline plus candidate, and execute the prepared SQL and concurrency
-tests. Positive HTTP/provider authentication, hosted schema compatibility and
-cutover remain separate verification/deployment gates. This source must not be
-activated against a DB lacking its new RPCs. During a future cutover, stop old
-hosted processes before enabling this path; legacy RPCs remain local-only.
+The detailed cases, command, cleanup boundaries and limitations are recorded in
+[the SQL verification note](../../../../tests/server/fixtures/a2a-existing-grant-binding.md).
+The rollback-only SQL fixture was also executed by the coordinator. All fixture
+identities and grant hashes were fictional and unusable as credentials. No
+existing database was reset; no credentials were read or issued; no hosted
+migration, push, PR change, merge or deployment occurred in this verification.
+
+This proves local SQL behavior and source/build checks. It does not prove
+hosted/provider Auth, live HTTP interoperability, hosted migration compatibility
+or deployment. Those remain separate gates. A future cutover must stop old
+hosted processes before enabling guarded RPCs; legacy RPCs remain local-only.

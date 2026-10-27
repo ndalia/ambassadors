@@ -1,4 +1,5 @@
 import type { A2ACheckpointClaim } from './checkpoint-context';
+import { COORDINATOR_MAX_ATTEMPTS, nextCoordinatorRetry, nextSyncCheckpoint } from './coordinator-policy';
 
 /**
  * Test-only local coordinator boundary. This module is not imported by server
@@ -135,7 +136,7 @@ type CoordinatorOptions = {
   now: () => number;
 };
 
-const MAX_ATTEMPTS = 3;
+const MAX_ATTEMPTS = COORDINATOR_MAX_ATTEMPTS;
 const DEFAULT_BATCH_SIZE = 10;
 const MAX_BATCH_SIZE = 100;
 
@@ -196,10 +197,7 @@ function isCanceled(work: LocalSyncWork): boolean {
 }
 
 function nextStep(work: LocalSyncWork): LocalCoordinatorStep | null {
-  if (work.claim.mode !== 'sync') return null;
-  if (work.claim.checkpointStep === 'queued') return 'profile_loaded';
-  if (work.claim.checkpointStep === 'profile_loaded') return 'proposals_ready';
-  return null;
+  return nextSyncCheckpoint(work.claim);
 }
 
 function validateWorkForScope(work: LocalSyncWork, scope: LocalCoordinatorScope): boolean {
@@ -406,9 +404,8 @@ function createEnabledFixture(options: CoordinatorOptions): LocalCoordinatorFixt
     result: LocalCoordinatorTickResult,
   ): Promise<void> => {
     const nowMs = options.now();
-    const delayMs = Math.max(work.leaseDurationMs, work.leaseDurationMs * work.attempt);
-    const nextAttemptAtMs = nowMs + delayMs;
-    if (work.attempt >= MAX_ATTEMPTS || nextAttemptAtMs >= work.deadlineAtMs) {
+    const nextAttemptAtMs = nextCoordinatorRetry(nowMs, work.attempt, work.leaseDurationMs, work.deadlineAtMs);
+    if (nextAttemptAtMs === null) {
       await options.backend.stop(work, { nowMs, safeCode });
       result.queueStopped += 1;
       return;

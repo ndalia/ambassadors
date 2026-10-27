@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Task } from '@a2a-js/sdk';
 import { z } from 'zod';
 import { rpc } from '../../db';
+import { AppError } from '../../errors';
 import { getA2ADelegationId, type ExternalAgentPrincipal } from '../../policies/external-agent';
 import type { A2ACheckpointClaim, A2ACheckpointStep, A2AExecutionMode } from './checkpoint-context';
 import { taskFromSnapshot } from './task-snapshot';
@@ -129,4 +130,24 @@ export async function assertA2ACheckpointAuthority(
     p_message_id_hash: claim.messageIdHash,
     p_task_id: claim.task.id,
   });
+}
+
+// Requires the separately proposed renewal RPC. There is deliberately no local fallback.
+export async function renewA2ACheckpoint(
+  principal: ExternalAgentPrincipal,
+  claim: A2ACheckpointClaim,
+  deadlineAtMs: number,
+  leaseSeconds: number,
+): Promise<A2ACheckpointClaim> {
+  const delegationId = getA2ADelegationId(principal);
+  if (!delegationId || !claim.leaseToken) throw new AppError('UNAUTHORIZED', 'An existing bound execution lease is required.');
+  if (!Number.isSafeInteger(deadlineAtMs) || deadlineAtMs < 0 || !Number.isFinite(new Date(deadlineAtMs).getTime()) || !Number.isInteger(leaseSeconds) || leaseSeconds < 10 || leaseSeconds > 60) {
+    throw new AppError('INVALID_INPUT', 'A bounded worker lease and deadline are required.');
+  }
+  return parseClaim(await rpc<unknown>('ambassadors_a2a_renew_with_delegation', {
+    p_org: principal.orgId, p_customer: principal.customerId, p_principal: principal.actorId,
+    p_delegation_id: delegationId, p_message_id_hash: claim.messageIdHash, p_task_id: claim.task.id,
+    p_expected_version: claim.version, p_lease_token: claim.leaseToken, p_lease_fence: claim.leaseFence,
+    p_deadline_at: new Date(deadlineAtMs).toISOString(), p_lease_seconds: leaseSeconds,
+  }), claim.messageIdHash);
 }
