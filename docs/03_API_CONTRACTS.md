@@ -428,8 +428,18 @@ from committing. Cancellation does not advance `checkpointVersion`. A repeated
 cancel returns the current canceled task without another fencing-generation or
 checkpoint-version change.
 Completed, failed, or rejected task cancellation returns `TaskNotCancelableError`
-(`-32002`); canceled tasks cannot restart. A `SendMessage` to any terminal task
-returns `UnsupportedOperationError` (`-32004`); a new attempt needs a new task ID.
+(`-32002`); canceled tasks cannot restart. After replay lookup, a new
+`messageId` sent to a terminal task returns `UnsupportedOperationError`
+(`-32004`); a new attempt needs a new task ID.
+
+Checkpointed mode supports non-streaming `SendMessage` only. A valid,
+negotiated checkpoint request sent through SDK `sendMessageStream` / JSON-RPC
+`SendStreamingMessage` returns `UnsupportedOperationError` (`-32004`) before
+creating a replay record or acquiring a lease. Existing synchronous SSE
+streaming remains supported and keeps its current first-call event sequence.
+Apply the same `messageId` deduplication to synchronous SSE sends; a replay hit
+emits one current `Task` snapshot event and closes the stream. Keep the Agent
+Card's existing `streaming: true`. Push notifications remain out of scope.
 
 #### Replay, leases, and errors
 
@@ -458,8 +468,9 @@ type SendMessageFingerprint = {
 ```
 
 Use deterministic JSON encoding with sorted object keys after skill validation;
-reject non-JSON values. Persist only a digest of this canonical JSON and a
-digest of `messageId`, not the raw fingerprint input. Exclude `messageId` from
+reject non-JSON values. Discard the canonical JSON after computing a digest;
+persist only that digest and a digest of `messageId`, not the raw fingerprint
+input. Exclude `messageId` from
 the fingerprint because it is the replay key. Do not fingerprint server-
 generated task or context IDs. A same-ID, same-fingerprint retry after commit
 returns the current durable task without advancing or returning an old proposal
@@ -472,10 +483,11 @@ increments the internal fencing generation so an expired worker cannot commit.
 Check authorization and task ownership before replay lookup. Compare the
 fingerprint and lease under a lock on the replay key; when a task exists, lock
 its row in the same transaction before comparing checkpoint version or
-committing a transition. Reusing an ID with changed mode, input,
-caller-supplied task or context ID, or `expectedVersion`, or sending a valid but
-stale `expectedVersion`, returns the conflict below without changing task
-state.
+committing a transition. A committed same-ID, same-fingerprint replay returns
+the current Task before terminal-state checks. Reusing an ID with changed mode,
+input, caller-supplied task or context ID, or `expectedVersion`, or sending a
+valid but stale `expectedVersion`, returns the conflict below without changing
+task state.
 
 Malformed metadata, missing or partial negotiation, or an invalid version uses
 the SDK's `RequestMalformedError`, which maps to JSON-RPC `-32602` (the SDK does
@@ -530,14 +542,36 @@ versions use `-32602`; only valid but stale versions use
 `CHECKPOINT_CONFLICT`.
 
 Implement this as a decorator of the SDK's `A2ARequestHandler`. It wraps all
-`SendMessage` calls for replay/lease handling, validates checkpoint opt-in
-before default-handler task history mutation, and applies fenced row locking
-when canceling a checkpointed task. Delegate unrelated methods to the existing
-handler. Keep JSON-RPC parsing and serialization in the official SDK transport.
-Streaming and push notifications are out of scope. Derive customer identity
-from the verified existing local delegation, use only its allowlisted profile,
-and do not read customer-agent private memory. This recommendation flow creates
-no order and mints no purchase consent.
+`SendMessage` and default synchronous `sendMessageStream` calls for replay/lease
+handling, validates checkpoint opt-in before default-handler task history
+mutation, and applies fenced row locking when canceling a checkpointed task.
+Delegate unrelated methods to the existing handler. Keep JSON-RPC parsing and
+serialization in the official SDK transport. Derive customer identity from the
+verified existing local delegation, use only its allowlisted profile, and do
+not read customer-agent private memory. This recommendation flow creates no
+order and mints no purchase consent.
+
+For restart recovery, persist only the minimal validated profile-dependent
+execution input in the owner-scoped job record:
+
+```ts
+type PersistedRecommendationInput = {
+  budgetCents: number;
+  preferredStyles: string[];
+};
+```
+
+Each value must already pass the existing delegation checks (`budgetCents` is
+within the delegated budget and every style is in the delegated profile).
+Derive organization and customer from the authenticated delegation and keep
+them in the existing owner scope, not in this payload. The intent and
+`customerApprovalRequired: true` are constants, not persisted input. Persisted
+A2A `Task.history` must redact the original JSON parts and metadata; do not put
+the canonical fingerprint or raw skill input in the message journal. On base
+profile-consent withdrawal, invalidate active leases, cancel every nonterminal
+task, and scrub execution input, history content, and proposal artifacts for
+all task states, including terminal snapshots. Retain only non-content task
+IDs, status, checkpoint version, owner scope, timestamps, and replay digests.
 
 ### MCP tool interface
 
