@@ -89,12 +89,16 @@ A2UI-over-A2A support are separate and are not established by these tests.
 
 ## Recorded local checks
 
-At functional commit `2c9d7c1`, the full suite passed **225/225 tests in 31
+At functional commit `b035f41`, the full suite passed **226/226 tests in 31
 files**, with all seven isolated database variables configured and no skips.
 The seven local fixtures were rebuilt from all 14 migrations and fictional
 seed data. Typecheck passed, and the default production build passed in an
 isolated checkout at that exact commit. The focused SQL, official SDK and
-harness-guard suites passed 14/14, 12/12 and 12/12 respectively.
+harness-guard suites passed 14/14, 13/13 and 12/12 respectively. The source
+review identified two compatibility gaps in the earlier candidate; regressions
+now verify the original submitted/working/artifact/completed first-stream
+sequence and ordinary synchronous sends carrying unrelated extension markers.
+Recovered queued work stays working rather than regressing to submitted.
 
 The Supabase CLI security/performance advisor found no warnings or errors on
 the isolated loopback database. This is not a repository security audit.
