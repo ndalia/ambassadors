@@ -278,6 +278,7 @@ describe.skipIf(!database)('A2A checkpoint recovery on the allowlisted local dat
       expect(completed.task.status.state).toBe(TaskState.TASK_STATE_COMPLETED);
       expect(completed.version).toBe(2);
       const beforeReplay = telemetry(initial.task.id);
+      const beforeReplayTask = taskState(initial.task.id);
       expect(beforeReplay).toEqual({ messages: 2, agentMessages: 1, requested: 1, completed: 1 });
 
       expect(claimSql(firstHash).claimState).toBe('replay');
@@ -289,6 +290,7 @@ describe.skipIf(!database)('A2A checkpoint recovery on the allowlisted local dat
       });
       expect(terminalReplay.claimState).toBe('terminal');
       expect(telemetry(initial.task.id)).toEqual(beforeReplay);
+      expect(taskState(initial.task.id)).toEqual(beforeReplayTask);
       expect(taskState(initial.task.id).messageCount).toBe(2);
     } finally {
       await stopPsql(worker.child);
