@@ -30,9 +30,43 @@ function service<T = unknown>(statement: string): T {
 }
 
 function issue(actor: string, key: string, allowPurchases = false, expiresInSeconds = 300): Delegation {
-  return service<Delegation>(`select public.ambassadors_issue_agent_delegation(
+  return service<Delegation>(issueStatement(actor, key, allowPurchases, expiresInSeconds));
+}
+
+function issueStatement(actor: string, key: string, allowPurchases = false, expiresInSeconds = 300): string {
+  return `select public.ambassadors_issue_agent_delegation(
     'northline', ${literal(actor)}, ${json({ idempotencyKey: key, expiresInSeconds, allowPurchases })}
-  );`);
+  );`;
+}
+
+function sqlFailure(statement: string) {
+  try {
+    execFileSync(psql, ['-X', '-qAt', '-d', database!, '-v', 'ON_ERROR_STOP=1'], {
+      input: statement,
+      encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    return { code: 'NO_ERROR' };
+  } catch (error) {
+    const stderr = (error as { stderr?: string }).stderr || '';
+    const rawDetail = stderr.match(/DETAIL:\s+([^\n]+)/)?.[1] || '';
+    let parsedDetail: Record<string, unknown> | undefined;
+    try {
+      const value = JSON.parse(rawDetail);
+      if (value && typeof value === 'object' && !Array.isArray(value)) parsedDetail = value;
+    } catch { /* Keep only the error code if detail is not structured JSON. */ }
+    const rawReceipt = parsedDetail?.receipt;
+    const receipt = rawReceipt && typeof rawReceipt === 'object' && !Array.isArray(rawReceipt)
+      ? Object.fromEntries(Object.entries(rawReceipt).filter(([key]) =>
+        ['id', 'customerId', 'productId', 'allowPurchases', 'expiresAt', 'maxPriceCents', 'simulated'].includes(key)))
+      : undefined;
+    return {
+      code: stderr.match(/ERROR:\s+([A-Z_]+)/)?.[1] || 'QUERY_FAILED',
+      reason: parsedDetail?.reason,
+      receipt,
+      detailHasCredentialField: /"(?:token|authorizationToken)"\s*:/.test(rawDetail),
+    };
+  }
 }
 
 function revoke(actor: string, delegationId: string, key: string) {
@@ -157,15 +191,20 @@ describe.skipIf(!database)('hosted customer delegation persistence', () => {
     bindingsFixture();
   });
 
-  it('issues a customer-scoped grant, replays the same token, and conflicts on changed request', () => {
+  it('returns a customer-scoped grant once and does not persist or replay its token', () => {
     const first = issue('maya', 'delegation-issue-replay-001', true);
-    const replay = issue('maya', 'delegation-issue-replay-001', true);
-
-    expect(first.id).toBe(replay.id);
     expect(first.customerId).toBe('maya');
     expect(first.allowPurchases).toBe(true);
-    expect(typeof first.token === 'string' && first.token === replay.token).toBe(true);
+    expect(typeof first.token === 'string' && resolve(first.token).length === 1).toBe(true);
     expect(count('agent_delegations')).toBe(1);
+
+    const replay = sqlFailure(`set role service_role; ${issueStatement('maya', 'delegation-issue-replay-001', true)}`);
+    expect(replay).toMatchObject({
+      code: 'CONFLICT',
+      reason: 'CREDENTIAL_ALREADY_ISSUED',
+      receipt: { id: first.id, customerId: 'maya', allowPurchases: true },
+      detailHasCredentialField: false,
+    });
     expect(() => issue('maya', 'delegation-issue-replay-001', false)).toThrow('CONFLICT');
 
     const issueTrace = sql<boolean>(`select to_json(
@@ -174,8 +213,54 @@ describe.skipIf(!database)('hosted customer delegation persistence', () => {
         and e.redacted_data->>'delegationId'=${literal(first.id)})
       and not exists(select 1 from public.agent_events e where e.org_id='northline'
         and e.redacted_data::text like '%'||${literal(first.token)}||'%')
+      and not exists(select 1 from public.mutation_receipts mr where mr.org_id='northline'
+        and mr.action='agent_delegation_issue' and mr.idempotency_key='delegation-issue-replay-001'
+        and (jsonb_path_exists(mr.response_json,'$.**.token')
+          or jsonb_path_exists(mr.response_json,'$.**.authorizationToken')
+          or position(${literal(first.token)} in mr.response_json::text)>0))
     );`);
     expect(issueTrace).toBe(true);
+  });
+
+  it('does not redisclose a delegation token after the grant expires or is revoked', () => {
+    const first = issue('maya', 'delegation-replay-expiry-001', true);
+    const replay = () => sqlFailure(`set role service_role; ${issueStatement('maya', 'delegation-replay-expiry-001', true)}`);
+    sql(`update public.agent_delegations set expires_at=clock_timestamp()-interval '1 second'
+      where org_id='northline' and id=${literal(first.id)}::uuid;`);
+    expect(replay()).toMatchObject({ code: 'CONFLICT', reason: 'CREDENTIAL_ALREADY_ISSUED', detailHasCredentialField: false });
+
+    revoke('maya', first.id, 'delegation-replay-expiry-revoke-001');
+    expect(replay()).toMatchObject({ code: 'CONFLICT', reason: 'CREDENTIAL_ALREADY_ISSUED', detailHasCredentialField: false });
+    expect(() => issue('maya', 'delegation-replay-expiry-001', false)).toThrow('CONFLICT');
+  });
+
+  it('scrubs nested credential fields across legacy receipts before enforcing the table guard', () => {
+    const migration = readFileSync(new URL('../../supabase/migrations/20261027004341_one_time_credential_receipts.sql', import.meta.url), 'utf8');
+    const result = sql<boolean>(`begin;
+      alter table public.mutation_receipts drop constraint if exists mutation_receipts_no_raw_credential_fields;
+      insert into public.mutation_receipts(org_id,action,idempotency_key,request_fingerprint,response_json)
+      values
+        ('northline','agent_delegation_issue','legacy-credential-receipt-001',repeat('a',64),
+          '{"id":"legacy-grant","customerId":"maya","allowPurchases":false,"expiresAt":"2030-01-01T00:00:00Z","token":"legacy-canary"}'::jsonb),
+        ('northline','ordinary_order','legacy-nested-credential-001',repeat('b',64),
+          '{"status":"completed","receipt":{"steps":[{"token":"nested-canary","safe":"preserve-one"},{"authorizationToken":"array-canary","safe":"preserve-two"}]}}'::jsonb);
+      ${migration}
+      select
+        (select count(*) = 2 and bool_and(
+          not jsonb_path_exists(response_json,'$.**.token')
+          and not jsonb_path_exists(response_json,'$.**.authorizationToken')
+        ) from public.mutation_receipts where org_id='northline'
+          and idempotency_key in ('legacy-credential-receipt-001','legacy-nested-credential-001'))
+        and (select response_json->>'id' = 'legacy-grant'
+          from public.mutation_receipts where org_id='northline'
+            and idempotency_key='legacy-credential-receipt-001')
+        and (select response_json->>'status' = 'completed'
+          and response_json->'receipt'->'steps'->0->>'safe' = 'preserve-one'
+          and response_json->'receipt'->'steps'->1->>'safe' = 'preserve-two'
+          from public.mutation_receipts where org_id='northline'
+            and idempotency_key='legacy-nested-credential-001');
+      rollback;`);
+    expect(result).toBe(true);
   });
 
   it('denies operator issuance and cross-customer revocation', () => {

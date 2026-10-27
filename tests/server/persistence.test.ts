@@ -119,6 +119,23 @@ describe.skipIf(!database)('real Postgres persisted workflow', () => {
     expect(() => order(approval.authorizationToken, 'purchase-test-002', 'tee-black-01')).toThrow('CONSENT_REQUIRED');
   });
 
+  it('returns purchase consent once, stores only nonsecret receipt data, and keeps the initial token usable', () => {
+    const approval = consent('tee-black-01', 'consent-one-time-001');
+    expect(typeof approval.authorizationToken).toBe('string');
+    expect(sql<boolean>(`select not (response_json ? 'authorizationToken')
+      and not (response_json ? 'token')
+      and not jsonb_path_exists(response_json,'$.**.authorizationToken')
+      and not jsonb_path_exists(response_json,'$.**.token')
+      and position(${literal(approval.authorizationToken)} in response_json::text)=0
+      from public.mutation_receipts where org_id='northline' and action='purchase_consent'
+        and idempotency_key='consent-one-time-001';`)).toBe(true);
+
+    expect(() => consent('tee-black-01', 'consent-one-time-001')).toThrow('CONFLICT');
+    const completed = order(approval.authorizationToken, 'consent-one-time-order-001', 'tee-black-01');
+    expect(completed.receipt.totalCents).toBe(3200);
+    expect(count('orders')).toBe(1);
+  });
+
   it('rejects forged customer identity, wrong organization, and expired consent', () => {
     expect(() => call('ambassadors_consent', 'jordan', { customerId: 'maya', productId: 'denim-wide-01', maxPriceCents: 8900, idempotencyKey: 'forged-consent-001' })).toThrow('UNAUTHORIZED');
     const approval = consent();

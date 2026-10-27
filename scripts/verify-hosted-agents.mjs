@@ -348,10 +348,20 @@ async function run(settings) {
   const readonlyExpiry = Date.parse(readonlyGrant.expiresAt);
   verify(Number.isFinite(readonlyExpiry) && readonlyExpiry > Date.now() && readonlyExpiry <= Date.now() + 610_000,
     'delegation.readonly.expiry');
-  const readonlyReplay = await successfulApi('delegation.readonly.replay', settings.appOrigin, 'POST', '/api/v1/agent-delegations', { jar: maya, body: readonlyInput });
-  verify(readonlyReplay?.id === readonlyGrant.id && readonlyReplay?.customerId === readonlyGrant.customerId
-    && readonlyReplay?.allowPurchases === readonlyGrant.allowPurchases && readonlyReplay?.expiresAt === readonlyGrant.expiresAt
-    && readonlyReplay?.token === readonlyGrant.token, 'delegation.readonly.idempotent_replay');
+  const readonlyReplay = await apiRequest('delegation.readonly.replay', settings.appOrigin, 'POST', '/api/v1/agent-delegations', { jar: maya, body: readonlyInput });
+  const readonlyReplayError = readonlyReplay.envelope?.error;
+  const readonlyReplayReceipt = readonlyReplayError?.details?.receipt;
+  verify(readonlyReplay.status === 409 && readonlyReplay.envelope?.ok === false
+    && readonlyReplayError?.code === 'CONFLICT'
+    && readonlyReplayError?.details?.reason === 'CREDENTIAL_ALREADY_ISSUED'
+    && readonlyReplayReceipt?.id === readonlyGrant.id
+    && readonlyReplayReceipt?.customerId === readonlyGrant.customerId
+    && readonlyReplayReceipt?.allowPurchases === readonlyGrant.allowPurchases
+    && readonlyReplayReceipt?.expiresAt === readonlyGrant.expiresAt
+    && !Object.hasOwn(readonlyReplayReceipt ?? {}, 'token')
+    && !JSON.stringify(readonlyReplayError?.details ?? null).includes(readonlyGrant.token),
+  'delegation.readonly.replay_denies_credential_redelivery',
+  'Same-key replay must return a credential-free conflict receipt.');
 
   const wrongOwner = await apiRequest('delegation.wrong_customer_revoke', settings.appOrigin, 'POST',
     `/api/v1/agent-delegations/${encodeURIComponent(readonlyGrant.id)}/revoke`, {
