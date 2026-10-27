@@ -217,7 +217,7 @@ begin
   if p_expected_step is null or p_expected_step not in ('profile_loaded','proposals_ready') or p_version is null or p_version<0
     or p_fence is null or p_fence<1 or p_revision is null or p_revision<1
     or q.revision not in (p_revision,p_revision+1) then raise exception using message='CONFLICT',detail='Queue reconciliation changed.'; end if;
-  if t.version=p_version and t.checkpoint_step=case p_expected_step when 'profile_loaded' then 'queued' else 'profile_loaded' end
+  if t.version=p_version and t.checkpoint_step=(case p_expected_step when 'profile_loaded' then 'queued' else 'profile_loaded' end)
     and q.revision=p_revision then
     perform ambassadors_worker_private.assert_lease(q,p_version,p_fence,p_token);
     return ambassadors_worker_private.work(q,p_token);
@@ -236,7 +236,7 @@ begin
       state=case when t.status_state=3 then 'completed' else 'leased' end,last_error=null,updated_at=pg_catalog.clock_timestamp()
       where id=q.id and revision=p_revision and claimed_version=p_version and claimed_fence=p_fence returning * into q;
   elsif q.claimed_version is distinct from t.version or q.claimed_fence is distinct from t.lease_fence
-    or q.state<>case when t.status_state=3 then 'completed' else 'leased' end then
+    or q.state<>(case when t.status_state=3 then 'completed' else 'leased' end) then
     raise exception using message='CONFLICT',detail='Queue progress does not match canonical state.';
   end if;
   if q.id is null then raise exception using message='CONFLICT',detail='Queue CAS lost.'; end if;

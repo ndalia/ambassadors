@@ -8,7 +8,7 @@ export const CANDIDATES=Object.freeze({
  'supabase/proposed_migrations/hosted_a2a_existing_grant_binding.sql':'bd238a1c42d9a4b6ee21e0b9e7806c6094f93e85c79705cead88b4826a630df0',
  'supabase/proposed_migrations/a2a_existing_grant_lease_renewal.sql':'032655489f34a8536a50c42753df612110840d5177d5241869be084bafec2df6',
  'supabase/proposed_migrations/a2a_trusted_worker_queue.sql':'fae6ae3cbca6ca3d555806cd0f2b82d519a8b003209600f16d129fc59df8c44e',
- 'supabase/proposed_migrations/a2a_trusted_worker_queue_rpcs.sql':'be9680e666a3536b936e4ed52ce34d1c6f77e4eec7e5e43c81a4bd9fbdc7841d',
+ 'supabase/proposed_migrations/a2a_trusted_worker_queue_rpcs.sql':'3e24b0a3d452bfb2e8a20f8549055261207bdc852a10513df2a7c6fcda43a4f7',
 });
 export function validateFixture(source){
  const uncommented=source.replace(/--[^\n]*/g,'');

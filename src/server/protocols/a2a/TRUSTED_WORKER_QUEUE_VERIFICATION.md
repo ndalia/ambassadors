@@ -1,4 +1,53 @@
-# Consolidated future queue verification gate — NOT AUTHORIZED TO EXECUTE
+# Local queue verification — revised RPC approval pending
+
+
+## Current database checkpoint: original apply stopped on compilation
+
+The user approved the original exact-hash local plan on 2026-10-27 at
+17:28:49 UTC: "yes, do the work and create the db". The approved source was
+`848a65489ea5cc6d23cc063bf292047484aaf14a`. An exact loopback maintenance-catalog
+probe confirmed that `ambassadors_a2a_worker_queue_test` was absent before
+creation. The new database identity was verified as neha / 127.0.0.1 / 54329 and
+zero application tables. No existing database was reused or reset.
+
+Applied only to that fresh target: local SQL auth scaffold, all 14 baseline
+migrations, six insert-only fictional seed statements, the unchanged grant
+binding candidate, and the unchanged renewal candidate. The extracted seed
+SHA-256 is `2247ea6030e08ef2097c9e9309117ed7eb33242bc0022c059e75f169ed8f2f37`.
+The original queue DDL and RPC pair was attempted in one transaction and rolled
+back on the RPC compilation failure:
+
+```
+psql:supabase/proposed_migrations/a2a_trusted_worker_queue_rpcs.sql:245:
+ERROR: syntax error at end of input
+LINE 11: ...nt_step=case p_expected_step when 'profile_loaded' then 'que...
+```
+
+The proposed minimal source fix parenthesizes the CASE expressions at source
+lines 220 and 239, both used in PL/pgSQL IF/ELSIF comparisons. No function
+signature, schema, ACL, RLS policy or intended condition changes. Original RPC
+SHA-256 was `be9680e666a3536b936e4ed52ce34d1c6f77e4eec7e5e43c81a4bd9fbdc7841d`;
+revised source SHA-256 is
+`3e24b0a3d452bfb2e8a20f8549055261207bdc852a10513df2a7c6fcda43a4f7`.
+The source pin below reflects this proposed revision, **not apply approval**.
+
+**Do not apply the revised bytes until the user reapproves them.** No revised
+queue file has been applied, and none of the 13 SQL scenario groups has run.
+A read-only check confirmed no queue schema/RPCs, 3 customers, 30 products,
+60 inventory rows, no negative stock and zero auth users/sessions, grants, tasks,
+orders, receipts, audit events or other target sessions. All seven applied
+`*_with_delegation` functions are INVOKER and deny anon/authenticated while
+allowing service_role. The existing grant-binding database was never connected.
+Non-DB checks still pass: typecheck, 295 tests (89 skipped), and static plan.
+No usable credential, provider Auth user, hosted change, scheduler, push, merge
+or deployment was created. Detailed setup receipt, error, original approved
+manifest and proposed diff are retained under
+`/private/tmp/ambassadors-queue-db-verification-8oi6xh2z/`.
+
+## Historical source-only plan and verification
+
+The following sections record the preparation/source checkpoint before the
+approved database apply. Current execution status is the checkpoint above.
 
 This is the single future DB plan for the local queue implementation. It
 supersedes earlier suggestions to test renewal in the 30-event grant-binding DB.
@@ -286,14 +335,14 @@ RPCs must be reviewed/applied together; the old schema-only draft is superseded.
 | 5 | `supabase/proposed_migrations/hosted_a2a_existing_grant_binding.sql` | `bd238a1c42d9a4b6ee21e0b9e7806c6094f93e85c79705cead88b4826a630df0` |
 | 6 | `supabase/proposed_migrations/a2a_existing_grant_lease_renewal.sql` | `032655489f34a8536a50c42753df612110840d5177d5241869be084bafec2df6` |
 | 7a | `supabase/proposed_migrations/a2a_trusted_worker_queue.sql` | `fae6ae3cbca6ca3d555806cd0f2b82d519a8b003209600f16d129fc59df8c44e` |
-| 7b | `supabase/proposed_migrations/a2a_trusted_worker_queue_rpcs.sql` | `be9680e666a3536b936e4ed52ce34d1c6f77e4eec7e5e43c81a4bd9fbdc7841d` |
+| 7b | `supabase/proposed_migrations/a2a_trusted_worker_queue_rpcs.sql` | `3e24b0a3d452bfb2e8a20f8549055261207bdc852a10513df2a7c6fcda43a4f7` |
 | test | `tests/server/fixtures/a2a-trusted-queue-regression.sql` | `70aae6895fa801f2ad49fcef5abefe6413fdf1606b23c33fbfb67f41942b350c` |
 | test | `tests/server/fixtures/a2a-trusted-queue-stop-reasons.sql` | `e9f9a18839e83864feaa9d08e5fb6242cd7d8d3a428ee082127cad135c01f4d6` |
 | test | `tests/server/fixtures/a2a-trusted-queue-lock-waits.sql` | `9f02e69cba58fb62ea0eae9ade5d20aaf7f9c37bdd904b72139b591468a95631` |
 | test | `tests/server/fixtures/a2a-trusted-queue-concurrency.md` | `75a951d9ccdcd52a31fd11066db9475ac0a996941648e9790f4bfd1103470d4d` |
 | runner | `scripts/verify-trusted-queue.mjs` | `e1b4fa0464fca2069fb95d999eab09a45b8c2909d2f3c7d5e90ffb0019e92d7a` |
 | runner | `tests/server/helpers/trusted-queue-commands.mjs` | `24d1129ab73a2e19dc3ff8fbb581d287a4f4292142b7669696930ffaffcfce32` |
-| runner | `tests/server/helpers/trusted-queue-plan.mjs` | `1275907a0959362440496c4844aa294887adcd4c312115f5dc75e8a2f9d2e167` |
+| runner | `tests/server/helpers/trusted-queue-plan.mjs` | `f401a521e580330d09a8b9a309c4fbe278258ae5cd16c337283573ffc62a9733` |
 | runner | `tests/server/helpers/trusted-queue-process.mjs` | `662f978774f65fa4b06bb9716af922fc55cac525b549a7e5715747705156f618` |
 | runner | `tests/server/helpers/trusted-queue-harness.mjs` | `3af5fc3716a177933c416958edda518ef01547b5c0c28463aa86603bf9856ce2` |
 | runner | `tests/server/a2a-trusted-queue-harness.test.ts` | `686c6e92255447a6391976a56b939605efa5718218e888adf2238cbb56d1cea9` |
