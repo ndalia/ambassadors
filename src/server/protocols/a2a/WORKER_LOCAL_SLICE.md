@@ -1,5 +1,24 @@
 # Default-off worker orchestration: local implementation boundary
 
+## Current local status (supersedes the historical checkpoints below)
+
+The isolated worker-queue SQL gate is complete: 13 actual groups, 164 case
+assertions, 14 preserved audit events, invoker/service-only ACLs and clean mutable
+state. Binding, renewal and the queue pair are applied only to the new local
+`ambassadors_a2a_worker_queue_test` target. See
+`TRUSTED_WORKER_QUEUE_VERIFICATION.md` for the authoritative hashes and receipts.
+The older renewal-only request against the 30-event database is superseded;
+that database was never connected or modified for the queue gate. Do not execute
+that retired request or infer hosted/application activation from local proof.
+
+The new manual customer-memory/queue composition is described in
+`../../agents/LOCAL_MEMORY_QUEUE_FLOW.md`. It adds a default-off source/unit slice
+with no new route, protocol capability, private-memory persistence or runtime
+activation. The 13 SQL groups do not establish persisted integration of that
+new composition.
+
+## Historical source-only checkpoint
+
 This slice is server module code, not an active worker deployment. It is based on
 accepted coordinator `be30ed2` / PR #28. Only its deterministic next-checkpoint
 and bounded full-lease retry policy were extracted to `coordinator-policy.ts`;
@@ -56,7 +75,7 @@ configuration was removed. Typecheck, diffcheck and the isolated
 `npm run build -- --webpack` passed. These worker-slice checks are separate from
 the earlier 13/13 SQL baseline; the renewal SQL and fixture remain unexecuted.
 
-## Unapplied access proposal and activation gates
+## Historical access proposal and activation gates
 
 `supabase/proposed_migrations/a2a_existing_grant_lease_renewal.sql` is an exact,
 UNAPPLIED proposal for the missing `ambassadors_a2a_renew_with_delegation` RPC.
@@ -76,8 +95,8 @@ No database access, schema apply or test-data write occurred for this slice.
 
 A typed queue adapter and candidate RPC source now exist in
 `trusted-queue-adapter.ts` and `a2a_trusted_worker_queue_rpcs.sql`. They remain
-unregistered, default-off/test-gated, unapplied and SQL-unverified. The current
-consolidated fresh-target approval/order/fixture plan is
+unregistered and default-off/test-gated. They have since passed the isolated
+local SQL gate; current applied-source and verification evidence is in
 `TRUSTED_WORKER_QUEUE_VERIFICATION.md`; it supersedes the older single-renewal
 DB target request below. No application route or scheduler was added.
 
@@ -90,7 +109,7 @@ scheduler, credential issuance, hosted access, remote Git change or purchase is
 part of this work. The earlier 13/13 local binding SQL pass and retained 30 events
 remain historical evidence for that binding candidate, not this renewal proposal.
 
-## Concrete renewal approval request
+## Retired renewal-only request (do not execute)
 
 The renewal proposal SHA-256 is
 `032655489f34a8536a50c42753df612110840d5177d5241869be084bafec2df6`.

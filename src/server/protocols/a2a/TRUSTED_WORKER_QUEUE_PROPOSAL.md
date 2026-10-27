@@ -1,9 +1,17 @@
-# Trusted worker queue — SOURCE IMPLEMENTED, SQL UNAPPLIED / NOT EXECUTED
+# Trusted worker queue — default-off; local SQL verified
 
-The local typed adapter and candidate RPC source are now implemented for the
-default-off worker module. This is not SQL-verified storage, approved background
-enrollment, a running scheduler or permission to apply SQL. No database, credentials or audit rows were accessed
-or changed while preparing it. The existing 30 audit events remain untouched.
+The typed adapter and queue RPCs were applied and verified only in the isolated
+local `ambassadors_a2a_worker_queue_test` database: 13 actual groups, 164 case
+assertions and 14 retained audit events. All invoker/service-only ACL and cleanup
+checks passed. The source remains a proposed migration for other environments;
+no background enrollment, scheduler or hosted deployment is activated.
+
+The authoritative applied hashes, failure history and exact scope are in
+`TRUSTED_WORKER_QUEUE_VERIFICATION.md`. The existing 30-event grant-binding
+database was not connected. Historical design language below does not mean the
+completed local SQL gate is still pending. The later memory/queue composition
+in `../../agents/LOCAL_MEMORY_QUEUE_FLOW.md` is source/unit-tested only and adds
+no protocol memory access or public wire contract.
 
 ## Canonical identity and metadata-only schema
 
@@ -31,10 +39,11 @@ snapshot. A lease token exists only in worker memory / transient RPC arguments.
 The DDL freezes identity, initial deadline, maximum, lease duration and created
 at. Its insert trigger checks journal/snapshot consistency and excludes unbound,
 completed, non-sync and INPUT_REQUIRED work. It is an integrity check, **not** live
-authority or enrollment approval. The RPC source and credential-free adapter tests exist; SQL compile/concurrency
-verification is still missing. Applying the table alone is insufficient.
+authority or enrollment approval. The RPC source and credential-free adapter tests exist; local SQL compile and
+concurrency verification passed. Other-environment application and runtime
+activation remain separate decisions; applying the table alone is insufficient.
 
-## Implemented enrollment candidate (unapplied)
+## Implemented enrollment candidate (local verified, runtime inactive)
 
 The candidate `ambassadors_worker_enroll` SECURITY INVOKER RPC, EXECUTE only for
 service_role, would accept a trusted server operation reference and bounded
