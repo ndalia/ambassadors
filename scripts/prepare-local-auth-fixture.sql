@@ -3,7 +3,8 @@ do $$ begin
   if current_database() not in (
     'ambassadors_backend_test','ambassadors_audit_test','ambassadors_protocol_test',
     'ambassadors_extension_test','ambassadors_auth_test','ambassadors_delegation_test',
-    'ambassadors_identity_test','ambassadors_a2a_tasks_test','ambassadors_a2a_recovery_test'
+    'ambassadors_identity_test','ambassadors_a2a_tasks_test','ambassadors_a2a_recovery_test',
+    'ambassadors_a2a_scheduler_test'
   ) then
     raise exception 'Refusing an auth fixture outside the isolated local test databases';
   end if;
