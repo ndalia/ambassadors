@@ -209,6 +209,23 @@ begin
     );
     v_count := v_count + 1;
   end loop;
+  for v_task in
+    select t.* from public.agent_tasks t
+     where t.org_id = p_org and t.customer_agent_id = p_agent and t.state = 'canceled'
+     for update
+  loop
+    v_response := jsonb_build_object(
+      'id', v_task.id, 'agentId', v_task.customer_agent_id, 'customerId', v_task.customer_id,
+      'kind', v_task.kind, 'state', v_task.state, 'version', v_task.version,
+      'brainRevision', v_task.brain_revision, 'memoryConsentId', v_task.memory_consent_id,
+      'checkpoint', v_task.checkpoint_json, 'stale', false, 'receipt', v_task.receipt_json,
+      'createdAt', v_task.created_at, 'updatedAt', v_task.updated_at
+    );
+    update public.mutation_receipts mr set response_json = v_response
+     where mr.org_id = p_org
+       and mr.action in ('agent_task_create:' || v_task.customer_id, 'agent_task_advance:' || v_task.customer_id)
+       and mr.response_json->>'id' = v_task.id::text;
+  end loop;
   update public.mutation_receipts mr
      set response_json = jsonb_set(mr.response_json, '{brainRevision}', to_jsonb(p_brain_revision), true)
    where mr.org_id = p_org and mr.action like 'customer_agent_bootstrap:%'
@@ -417,6 +434,7 @@ declare
   v_request jsonb;
   v_response jsonb;
   v_consent public.agent_memory_consents%rowtype;
+  v_previous public.agent_memory_consents%rowtype;
 begin
   if p_org is distinct from 'northline' or coalesce(trim(p_actor), '') = ''
      or jsonb_typeof(p_payload) is distinct from 'object'
@@ -438,6 +456,37 @@ begin
   v_request := jsonb_build_object('customerId', p_actor, 'purpose', 'recommendations', 'expiresInSeconds', v_seconds);
   v_response := public.ambassadors_mutation_replay(p_org, 'agent_memory_consent_grant:' || p_actor, v_key, v_request);
   if v_response is not null then return v_response; end if;
+
+  for v_previous in
+    select c.* from public.agent_memory_consents c
+     where c.org_id = p_org and c.customer_agent_id = v_agent.id and c.customer_id = p_actor
+       and c.purpose = 'recommendations' and c.revoked_at is null
+       and c.expires_at > clock_timestamp() and c.scrubbed_at is null
+     for update
+  loop
+    update public.agent_memories set value_json = '[]'::jsonb, status = 'expired'
+     where memory_consent_id = v_previous.id and customer_agent_id = v_agent.id
+       and status <> 'revoked';
+    update public.mutation_receipts mr set response_json = mr.response_json - 'value'
+     where mr.org_id = p_org and mr.action = 'agent_memory_save:' || p_actor
+       and mr.response_json->>'id' in (
+         select m.id::text from public.agent_memories m where m.memory_consent_id = v_previous.id
+       );
+    update public.agent_memory_consents set expires_at = clock_timestamp(), scrubbed_at = clock_timestamp()
+     where id = v_previous.id;
+    update public.mutation_receipts mr
+       set response_json = jsonb_set(mr.response_json, '{expiresAt}', to_jsonb(c.expires_at), true)
+      from public.agent_memory_consents c
+     where c.id = v_previous.id and mr.org_id = p_org
+       and mr.action = 'agent_memory_consent_grant:' || p_actor
+       and mr.response_json->>'id' = v_previous.id::text;
+    perform public.ambassadors_emit_event(
+      p_org, null, 'agent_memory_consent_superseded', 'customer', 'ok', 'grant_recommendation_memory_consent', null, null,
+      'A prior recommendation memory consent was retired when the customer granted new consent.',
+      jsonb_build_object('customerAgentId', v_agent.id, 'customerId', p_actor,
+        'consentId', v_previous.id, 'reason', 'consent_replaced')
+    );
+  end loop;
 
   insert into public.agent_memory_consents(org_id, customer_agent_id, customer_id, purpose, granted_by, expires_at)
   values (p_org, v_agent.id, p_actor, 'recommendations', p_actor, clock_timestamp() + make_interval(secs => v_seconds))
@@ -482,7 +531,16 @@ begin
      or p_consent_id is null or length(coalesce(p_key, '')) not between 8 and 160 then
     raise exception using message = 'INVALID_INPUT', detail = 'A customer, consent, and idempotency key are required.';
   end if;
-  v_agent_id := public.ambassadors_resolve_customer_agent(p_org, p_actor);
+  -- Revocation must remain available after the customer's product-data consent
+  -- is withdrawn, but only for an already-existing customer-owned identity.
+  select a.id into v_agent_id
+    from public.customer_agents a
+    join public.customers c on c.org_id = a.org_id and c.id = a.customer_id
+   where a.org_id = p_org and a.customer_id = p_actor
+   for share of c;
+  if v_agent_id is null then
+    raise exception using message = 'UNAUTHORIZED', detail = 'The existing customer agent is unavailable.';
+  end if;
   select a.* into v_agent from public.customer_agents a where a.id = v_agent_id and a.org_id = p_org for update;
   perform public.ambassadors_scrub_expired_customer_agent_memory(p_org, v_agent.id);
   select a.* into v_agent from public.customer_agents a where a.id = v_agent_id and a.org_id = p_org;

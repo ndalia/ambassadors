@@ -104,6 +104,10 @@ function readTask(customerId: string, taskId: string): CustomerAgentTask {
   return rpc('ambassadors_get_agent_task', `${quote('northline')},${quote(customerId)},${quote(taskId)}::uuid`);
 }
 
+function cancelTask(customerId: string, taskId: string, expectedVersion: number, key = idempotencyKey('task-cancel')): CustomerAgentTask {
+  return rpc('ambassadors_cancel_agent_task', `${quote('northline')},${quote(customerId)},${quote(taskId)}::uuid,${json({ expectedVersion, idempotencyKey: key })}`);
+}
+
 function runSql(statement: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const child = spawn(psql, ['-X', '-qAt', '-d', database!, '-v', 'ON_ERROR_STOP=1']);
@@ -282,6 +286,140 @@ describe.skipIf(!database)('customer agent persistence', () => {
     expect(sql<string>("select to_json(coalesce(string_agg(redacted_data::text, ' '), ''))::text from public.agent_events where event_type like 'agent_memory_%' or event_type like 'customer_agent_task_%';")).not.toContain('technical');
     expect(count('orders')).toBe(0);
     expect(count('action_receipts')).toBe(0);
+  });
+
+  it.each(['revoke', 'expire'] as const)('scrubs proposal replays on canceled tasks after consent %s', (consentTransition) => {
+    const consent = grantConsent('maya', idempotencyKey(`canceled-${consentTransition}-consent`)) as { id: string };
+    const brain = readBrain('maya');
+    const task = createTask('maya');
+    const profile = advanceTask('maya', task.id, {
+      expectedVersion: 0, brainRevision: brain.agent.brainRevision, memoryConsentId: consent.id,
+      state: 'running', checkpoint: { step: 'profile_loaded', brainRevision: brain.agent.brainRevision, memoryConsentId: consent.id },
+      idempotencyKey: idempotencyKey('canceled-task-profile'),
+    });
+    const proposalPayload = {
+      expectedVersion: profile.version, brainRevision: brain.agent.brainRevision, memoryConsentId: consent.id,
+      state: 'input_required', checkpoint: {
+        step: 'proposals_ready', brainRevision: brain.agent.brainRevision, memoryConsentId: consent.id,
+        proposals: { proposals: [{ productId: 'tee-black-01', priceCents: 3200, rationale: 'PRIVATE_CANCELED_PROPOSAL_MARKER' }],
+          requiresCustomerApproval: true, simulated: true },
+      }, idempotencyKey: idempotencyKey('canceled-task-proposals'),
+    };
+    const ready = advanceTask('maya', task.id, proposalPayload);
+    expect(ready.state).toBe('input_required');
+    const canceled = cancelTask('maya', task.id, ready.version);
+    expect(canceled).toMatchObject({ state: 'canceled', version: ready.version + 1, checkpoint: { step: 'queued' } });
+
+    if (consentTransition === 'revoke') {
+      rpc('ambassadors_revoke_memory_consent', `${quote('northline')},${quote('maya')},${quote(consent.id)}::uuid,${quote(idempotencyKey('revoke-canceled-task'))}`);
+    } else {
+      sql(`update public.agent_memory_consents set expires_at=clock_timestamp()-interval '1 second' where id=${quote(consent.id)}::uuid;`);
+    }
+
+    const replay = advanceTask('maya', task.id, proposalPayload);
+    expect(replay).toMatchObject({ state: 'canceled', version: canceled.version, checkpoint: { step: 'queued' } });
+    expect(replay.checkpoint).not.toHaveProperty('proposals');
+    expect(JSON.stringify(replay)).not.toContain('PRIVATE_CANCELED_PROPOSAL_MARKER');
+    const current = readTask('maya', task.id);
+    expect(current).toMatchObject({ state: 'canceled', version: canceled.version, checkpoint: { step: 'queued' } });
+    expect(current.checkpoint).not.toHaveProperty('proposals');
+    const receipts = sql<string>(`select to_json(coalesce(string_agg(response_json::text, ' '), ''))::text from public.mutation_receipts where org_id='northline' and action='agent_task_advance:maya' and response_json->>'id'=${quote(task.id)};`);
+    expect(receipts).not.toContain('PRIVATE_CANCELED_PROPOSAL_MARKER');
+    expect(count('orders')).toBe(0);
+  });
+
+  it('retires prior consent memory when granting a new memory consent', () => {
+    const priorGrantKey = idempotencyKey('prior-memory-consent');
+    const prior = grantConsent('maya', priorGrantKey) as { id: string; expiresAt: string };
+    const priorMemory = saveMemory('maya', prior.id, 'preferred_styles', ['minimal']) as {
+      id: string; value: string[]; provenance: { receiptId: string };
+    };
+
+    const current = grantConsent('maya', idempotencyKey('current-memory-consent')) as { id: string };
+    expect(current.id).not.toBe(prior.id);
+    const brain = readBrain('maya');
+    expect(brain.memoryConsentId).toBe(current.id);
+    expect(brain.memories).toEqual([]);
+
+    const retired = sql<{ status: string; value: string[]; receiptId: string }>(`select jsonb_build_object(
+      'status', status, 'value', value_json, 'receiptId', source_receipt_id
+    )::text from public.agent_memories where id=${quote(priorMemory.id)}::uuid;`);
+    expect(retired).toMatchObject({ status: 'expired', value: [], receiptId: priorMemory.provenance.receiptId });
+    expect(sql<boolean>(`select expires_at <= clock_timestamp() and scrubbed_at is not null and revoked_at is null from public.agent_memory_consents where id=${quote(prior.id)}::uuid;`)).toBe(true);
+    expect(sql<string>(`select to_json(coalesce(string_agg(response_json::text, ' '), ''))::text from public.mutation_receipts where org_id='northline' and action='agent_memory_save:maya' and response_json->>'id'=${quote(priorMemory.id)};`)).not.toContain('minimal');
+    expect(sql<number>(`select count(*) from public.agent_events where org_id='northline' and event_type='agent_memory_consent_superseded' and redacted_data->>'consentId'=${quote(prior.id)} and redacted_data->>'reason'='consent_replaced';`)).toBe(1);
+    const priorReplay = grantConsent('maya', priorGrantKey) as { id: string; expiresAt: string };
+    expect(priorReplay.id).toBe(prior.id);
+    expect(Date.parse(priorReplay.expiresAt)).toBeLessThanOrEqual(Date.now());
+
+    const replacement = saveMemory('maya', current.id, 'preferred_styles', ['classic']) as {
+      id: string; value: string[]; revision: number; supersedesId: string | null; consentId: string;
+    };
+    expect(replacement).toMatchObject({ value: ['classic'], revision: 2, supersedesId: null, consentId: current.id });
+    expect(readBrain('maya').memories).toMatchObject([{ id: replacement.id, value: ['classic'], revision: 2 }]);
+    expect(() => saveMemory('maya', prior.id, 'preferred_styles', ['classic'])).toThrow('CONSENT_REQUIRED');
+  });
+
+  it('allows owner revocation after profile consent withdrawal, then closes customer-agent access', () => {
+    bootstrapSql('maya');
+    const consent = grantConsent('maya') as { id: string };
+    const memoryKey = idempotencyKey('memory-save-before-withdrawal');
+    const memory = saveMemory('maya', consent.id, 'preferred_styles', ['minimal'], {}, memoryKey) as { id: string };
+    const task = createTask('maya');
+    const profilePayload = {
+      expectedVersion: task.version, brainRevision: task.brainRevision, memoryConsentId: consent.id,
+      state: 'running', checkpoint: { step: 'profile_loaded', brainRevision: task.brainRevision, memoryConsentId: consent.id },
+      idempotencyKey: idempotencyKey('withdrawal-task-profile'),
+    };
+    const profile = advanceTask('maya', task.id, profilePayload);
+    const proposalPayload = {
+      expectedVersion: profile.version, brainRevision: profile.brainRevision, memoryConsentId: consent.id,
+      state: 'input_required', checkpoint: {
+        step: 'proposals_ready', brainRevision: profile.brainRevision, memoryConsentId: consent.id,
+        proposals: { proposals: [{ productId: 'tee-black-01', priceCents: 3200, rationale: 'PRIVATE_WITHDRAWAL_PROPOSAL_MARKER' }],
+          requiresCustomerApproval: true, simulated: true },
+      }, idempotencyKey: idempotencyKey('withdrawal-task-proposals'),
+    };
+    advanceTask('maya', task.id, proposalPayload);
+    sql("update public.customers set consented=false where org_id='northline' and id='maya';");
+
+    const args = `${quote('northline')},${quote('maya')},${quote(consent.id)}::uuid,${quote(idempotencyKey('revoke-withdrawal'))}`;
+    const first = rpc<{ revoked: boolean; scrubbedMemoryCount: number }>('ambassadors_revoke_memory_consent', args);
+    expect(first).toMatchObject({ revoked: true, scrubbedMemoryCount: 1 });
+    expect(rpc('ambassadors_revoke_memory_consent', args)).toEqual(first);
+    expect(sql<boolean>(`select c.revoked_at is not null and m.status='revoked' and m.value_json='[]'::jsonb
+      from public.agent_memory_consents c join public.agent_memories m on m.memory_consent_id=c.id
+      where c.id=${quote(consent.id)}::uuid and c.org_id='northline';`)).toBe(true);
+    expect(sql<boolean>(`select not (response_json ? 'value') from public.mutation_receipts
+      where org_id='northline' and action='agent_memory_save:maya' and idempotency_key=${quote(memoryKey)}
+        and response_json->>'id'=${quote(memory.id)};`)).toBe(true);
+    expect(sql<boolean>(`select state='queued' and not (checkpoint_json ? 'proposals') from public.agent_tasks
+      where org_id='northline' and id=${quote(task.id)}::uuid;`)).toBe(true);
+    expect(sql<number>(`select count(*) from public.mutation_receipts where org_id='northline'
+      and action='agent_task_advance:maya' and response_json->>'id'=${quote(task.id)}
+      and response_json->'checkpoint' ? 'proposals';`)).toBe(0);
+    expect(sql<string>(`select to_json(coalesce(string_agg(response_json::text, ' '), ''))::text
+      from public.mutation_receipts where org_id='northline' and action='agent_task_advance:maya'
+        and response_json->>'id'=${quote(task.id)};`)).not.toContain('PRIVATE_WITHDRAWAL_PROPOSAL_MARKER');
+    expect(() => readBrain('maya')).toThrow('UNAUTHORIZED');
+    expect(() => readTask('maya', task.id)).toThrow('UNAUTHORIZED');
+    expect(() => advanceTask('maya', task.id, profilePayload)).toThrow('UNAUTHORIZED');
+    expect(() => grantConsent('maya')).toThrow('UNAUTHORIZED');
+    expect(() => saveMemory('maya', consent.id, 'preferred_styles', ['minimal'])).toThrow('UNAUTHORIZED');
+    expect(() => createTask('maya')).toThrow('UNAUTHORIZED');
+    expect(sql<number>(`select count(*) from public.agent_memory_consents where org_id='northline' and customer_id='maya';`)).toBe(1);
+  });
+
+  it('does not reveal or revoke another customer consent', () => {
+    bootstrapSql('maya');
+    bootstrapSql('jordan');
+    const foreignConsent = grantConsent('jordan') as { id: string };
+    const foreignMemory = saveMemory('jordan', foreignConsent.id, 'preferred_styles', ['technical']) as { id: string };
+    const args = `${quote('northline')},${quote('maya')},${quote(foreignConsent.id)}::uuid,${quote(idempotencyKey('revoke-foreign'))}`;
+    expect(() => rpc('ambassadors_revoke_memory_consent', args)).toThrow('NOT_FOUND');
+    expect(sql<boolean>(`select c.revoked_at is null and m.value_json='["technical"]'::jsonb
+      from public.agent_memory_consents c join public.agent_memories m on m.memory_consent_id=c.id
+      where c.id=${quote(foreignConsent.id)}::uuid and m.id=${quote(foreignMemory.id)}::uuid;`)).toBe(true);
   });
 
   it('keeps task ownership private, supports cancellation, and does not turn tasks into orders', () => {

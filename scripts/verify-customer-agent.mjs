@@ -481,6 +481,14 @@ async function resume() {
   });
   verify(isDeepStrictEqual(readyReplay, ready), 'task_resume.proposal_idempotent_replay');
 
+  const cancelSurface = await createTaskSurface(state.maya.taskId, mayaJar, 'a2ui_cancel');
+  const cancelAction = taskAction(cancelSurface, state.maya.taskId, 'cancel_task', key('cancel-task'));
+  const canceled = await success('a2ui_cancel_task', 'POST', `/api/v1/customer-agent/tasks/${state.maya.taskId}/actions`, {
+    jar: mayaJar, body: cancelAction,
+  });
+  verify(canceled.state === 'canceled' && canceled.version === ready.version + 1
+    && canceled.checkpoint?.step === 'queued' && !canceled.checkpoint?.proposals, 'task_cancel.current_version');
+
   mutationsAttempted = true;
   const revoked = await success('memory_consent_revoke', 'POST',
     `/api/v1/customer-agent/memory-consents/${state.maya.consentId}/revoke`, {
@@ -501,17 +509,17 @@ async function resume() {
       supersedesId: state.maya.memoryCorrectionSupersedesId, idempotencyKey: state.maya.memoryCorrectionKey },
   });
   const taskAfterRevoke = await success('task_after_revoke', 'GET', `/api/v1/customer-agent/tasks/${state.maya.taskId}`, { jar: mayaJar });
-  verify(taskAfterRevoke.state === 'queued' && taskAfterRevoke.version === ready.version + 1
+  verify(taskAfterRevoke.state === 'canceled' && taskAfterRevoke.version === canceled.version
     && taskAfterRevoke.checkpoint?.step === 'queued' && !taskAfterRevoke.checkpoint?.proposals,
-    'memory_revoke.invalidates_task_proposals');
+    'memory_revoke.preserves_cancellation_without_proposals');
 
-  const cancelSurface = await createTaskSurface(state.maya.taskId, mayaJar, 'a2ui_cancel');
-  const cancelAction = taskAction(cancelSurface, state.maya.taskId, 'cancel_task', key('cancel-task'));
-  const canceled = await success('a2ui_cancel_task', 'POST', `/api/v1/customer-agent/tasks/${state.maya.taskId}/actions`, {
-    jar: mayaJar, body: cancelAction,
-  });
-  verify(canceled.state === 'canceled' && canceled.version === taskAfterRevoke.version + 1
-    && canceled.checkpoint?.step === 'queued' && !canceled.checkpoint?.proposals, 'task_cancel.current_version');
+  const oldAdvanceReplay = await success('a2ui_old_advance_replay_after_cancel_and_revoke', 'POST',
+    `/api/v1/customer-agent/tasks/${state.maya.taskId}/actions`, {
+      jar: mayaJar, body: action,
+    });
+  verify(oldAdvanceReplay.state === 'canceled' && oldAdvanceReplay.version === canceled.version
+    && oldAdvanceReplay.checkpoint?.step === 'queued' && !oldAdvanceReplay.checkpoint?.proposals,
+    'memory_revoke.scrubs_canceled_task_advance_receipt');
   const canceledReplay = await success('a2ui_cancel_task_replay', 'POST', `/api/v1/customer-agent/tasks/${state.maya.taskId}/actions`, {
     jar: mayaJar, body: cancelAction,
   });

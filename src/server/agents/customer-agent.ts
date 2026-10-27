@@ -199,10 +199,9 @@ export async function revokeMemoryConsent(
   consentId: string,
   idempotencyKey: string,
 ): Promise<CustomerAgentMemoryRevocation> {
-  const customerId = requireCustomer(principal);
+  requireCustomer(principal);
   requireUuid(consentId, 'memory consent id');
   requireIdempotencyKey(idempotencyKey);
-  await requireConsentedCustomer(customerId);
   return rpc<CustomerAgentMemoryRevocation>('ambassadors_revoke_memory_consent', {
     p_org: ORG_ID,
     p_actor: principal.actorId,
