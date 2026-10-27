@@ -44,7 +44,8 @@ export async function closeTracked({port,observer,sessions}){
  for(const session of sessions.filter(s=>s.pending))try{await port.cancel(observer,session);}catch{errors.push('CANCEL_FAILED');}
  for(const session of [...sessions].reverse()){
   try{if(!session.closed&&!session.pending){const r=await session.exec('rollback');if(r?.ok!==true)errors.push('ROLLBACK_FAILED');}}catch{errors.push('ROLLBACK_FAILED');}
-  try{await session.close();if(port.waitClosed)await port.waitClosed(observer,session);}catch{errors.push('CLOSE_FAILED');}
+  try{await session.close();}catch{errors.push('CLOSE_FAILED');}
+  try{if(port.waitClosed)await port.waitClosed(observer,session);}catch{errors.push('BACKEND_CLOSE_FAILED');}
  }
  if(errors.length)throw new Error('SESSION_CLEANUP_FAILED');
 }
@@ -53,10 +54,15 @@ export async function closeTracked({port,observer,sessions}){
 // The cleanup observer then disconnects gracefully; a forced/disordered close fails.
 export async function finishObserver({port,observer}){
  if(!port.waitClosed){await observer.close();return;}
- let verifier;
- try{
-  verifier=await port.open();if(observer.pending)await port.cancel(verifier,observer);
-  await observer.close();await port.waitClosed(verifier,observer);
-  const result=await verifier.exec('session_count');if(!result.ok||result.value!==0)throw new Error('SESSION_LEAK');
- }finally{await observer.close();if(verifier)await verifier.close({requireGraceful:true});}
+ let verifier,failed;
+ try{verifier=await port.open();if(observer.pending)await port.cancel(verifier,observer);}catch(error){failed=error;}
+ try{await observer.close();}catch(error){failed??=error;}
+ if(verifier){
+  try{
+   await port.waitClosed(verifier,observer);
+   const result=await verifier.exec('session_count');if(!result.ok||result.value!==0)throw new Error('SESSION_LEAK');
+  }catch(error){failed??=error;}
+  finally{try{await verifier.close({requireGraceful:true});}catch(error){failed??=error;}}
+ }
+ if(failed)throw failed;
 }

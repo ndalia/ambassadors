@@ -4,6 +4,7 @@ import { makePlan,executionGate,CASES } from '../tests/server/helpers/trusted-qu
 import { createProcessPort } from '../tests/server/helpers/trusted-queue-process.mjs';
 import { runHarness } from '../tests/server/helpers/trusted-queue-harness.mjs';
 export async function main(args=process.argv.slice(2),env=process.env,output=value=>process.stdout.write(JSON.stringify(value)+'\n')){
+ if(args.includes('--plan')&&args.includes('--execute'))throw new Error('CONFLICTING_MODES');
  const plan=makePlan();
  if(!args.includes('--execute')){output(plan);return plan;}
  const target=executionGate(env,args);

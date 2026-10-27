@@ -127,7 +127,10 @@ four candidate hashes and statically checks the four prepared SQL fixtures, then
 prints `NOT_EXECUTED` with the 13 selected scenario groups and file hashes. It
 starts no child process or database connection. Importing the runner and helpers has no side effect.
 No package script, route, scheduler, production import or worker registration was
-added. The runner does not create the database, apply migrations or load seed.
+added. The runner does not create the database, apply migrations or load seed. It
+requires an already prepared approved target. Empty-table preflight cannot prove
+creation provenance: at the separately approved creation step, any database
+already bearing this name must cause a stop, never reuse/reset/drop/truncate.
 
 Only after separate approval and preparation of the exact fresh database, the
 manual SQL invocation would be:
@@ -183,14 +186,19 @@ Safety review and injected-port coverage:
   then disconnects gracefully. A stuck/forced final close fails. Client process
   count must reach zero. SIGINT/SIGTERM request cleanup; SIGKILL cannot guarantee
   fixture cleanup and a later nonempty preflight refuses reuse.
+- The final local review also checks late backend-gone replies, broken stdin,
+  verifier closure after observer-close failure, actor backend checks after a
+  child-close error, and rejection of conflicting `--plan --execute` modes. An
+  AST assertion requires exactly the 13 CASES keys, each an async method with an
+  awaited scenario and assertions; contention code has no sleep/pg_sleep call.
 - Unit tests exercise a complete `original_due` success with stock initialization
   and targeted cleanup, a `concurrent_claim` barrier-timeout failure through the
   real orchestrator, wrong connected identity, malformed output, query timeout,
   observer success/failure cleanup and zero active fake sessions. These are
   injected-port tests, not PostgreSQL concurrency evidence.
 
-Current evidence: **38 harness unit/static tests pass**. With Ambassadors, Supabase, Postgres
-and DATABASE_URL settings removed, the full suite passes **287 tests with 89 skipped**
+Current evidence: **46 harness unit/static tests pass**. With Ambassadors, Supabase, Postgres
+and DATABASE_URL settings removed, the full suite passes **295 tests with 89 skipped**
 (**32 passed / 8 skipped files**); typecheck and diffcheck pass. The safe plan path
 was run. **All 13 real SQL groups remain NOT_EXECUTED** and all four candidates
 remain unapplied/uncompiled/unverified for this gate. No database connection,
@@ -283,9 +291,9 @@ RPCs must be reviewed/applied together; the old schema-only draft is superseded.
 | test | `tests/server/fixtures/a2a-trusted-queue-stop-reasons.sql` | `e9f9a18839e83864feaa9d08e5fb6242cd7d8d3a428ee082127cad135c01f4d6` |
 | test | `tests/server/fixtures/a2a-trusted-queue-lock-waits.sql` | `9f02e69cba58fb62ea0eae9ade5d20aaf7f9c37bdd904b72139b591468a95631` |
 | test | `tests/server/fixtures/a2a-trusted-queue-concurrency.md` | `75a951d9ccdcd52a31fd11066db9475ac0a996941648e9790f4bfd1103470d4d` |
-| runner | `scripts/verify-trusted-queue.mjs` | `50127aa71df894ded743dd3c02ea90b3930176b55786e6125a4b311dafaf5e32` |
+| runner | `scripts/verify-trusted-queue.mjs` | `e1b4fa0464fca2069fb95d999eab09a45b8c2909d2f3c7d5e90ffb0019e92d7a` |
 | runner | `tests/server/helpers/trusted-queue-commands.mjs` | `24d1129ab73a2e19dc3ff8fbb581d287a4f4292142b7669696930ffaffcfce32` |
-| runner | `tests/server/helpers/trusted-queue-plan.mjs` | `6a26ce3b20a5ff7e05a03b7a2d77c67a3f3890b10092b5010fa2e99dd326ca8d` |
-| runner | `tests/server/helpers/trusted-queue-process.mjs` | `647b75664c4d614f931e480092d1525c2c0f4c9b74f10f6458ddaa492acc98ec` |
+| runner | `tests/server/helpers/trusted-queue-plan.mjs` | `1275907a0959362440496c4844aa294887adcd4c312115f5dc75e8a2f9d2e167` |
+| runner | `tests/server/helpers/trusted-queue-process.mjs` | `662f978774f65fa4b06bb9716af922fc55cac525b549a7e5715747705156f618` |
 | runner | `tests/server/helpers/trusted-queue-harness.mjs` | `3af5fc3716a177933c416958edda518ef01547b5c0c28463aa86603bf9856ce2` |
-| runner | `tests/server/a2a-trusted-queue-harness.test.ts` | `9bbebf69a6666b0499341dd8a6d87906e47e92a1632b89bf925624c6528e8c3a` |
+| runner | `tests/server/a2a-trusted-queue-harness.test.ts` | `686c6e92255447a6391976a56b939605efa5718218e888adf2238cbb56d1cea9` |

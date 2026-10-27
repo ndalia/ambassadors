@@ -1,4 +1,6 @@
 import { describe,expect,it,vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
 import { TARGET,command } from './helpers/trusted-queue-commands.mjs';
 import { guardTarget,identityMatches,createProcessPort } from './helpers/trusted-queue-process.mjs';
 import { CASES,makePlan,validateFixture,executionGate,observedUntil,closeTracked,finishObserver } from './helpers/trusted-queue-plan.mjs';
@@ -148,5 +150,52 @@ describe('race failure lifecycle through injected database ports; no SQL',()=>{
   await expect(runHarness({target:TARGET,port,cases:['concurrent_claim']})).rejects.toThrow('BARRIER_TIMEOUT');
   expect(calls.some(c=>c.op==='commit')).toBe(false);expect(calls.filter(c=>c.op==='cancel')).toHaveLength(1);expect(calls.findIndex(c=>c.op==='cancel')).toBeLessThan(calls.findIndex(c=>c.op==='rollback'&&c.id===11));
   expect(calls.filter(c=>c.op==='cleanup')).toHaveLength(1);expect(active).toBe(false);expect(opened.every(s=>s.closed)).toBe(true);
+ });
+});
+
+
+describe('final lifecycle review regressions; injected ports only',()=>{
+ it('closes the cleanup verifier even when the main observer close fails',async()=>{
+  const close=vi.fn();const waitClosed=vi.fn();const observer={pending:false,close:vi.fn(async()=>{throw new Error('PROCESS_CLOSE_TIMEOUT');})};
+  const verifier={exec:async()=>({ok:true,value:0}),close};
+  await expect(finishObserver({observer,port:{open:async()=>verifier,waitClosed}})).rejects.toThrow('PROCESS_CLOSE_TIMEOUT');
+  expect(waitClosed).toHaveBeenCalledTimes(1);expect(close).toHaveBeenCalledWith({requireGraceful:true});
+ });
+ it('verifies backend closure after a tracked actor close failure and still reports failure',async()=>{
+  const waitClosed=vi.fn();const session={pending:false,closed:false,exec:async()=>({ok:true}),close:async()=>{throw new Error('PROCESS_CLOSE_TIMEOUT');}};
+  await expect(closeTracked({port:{waitClosed},observer:{},sessions:[session]})).rejects.toThrow('SESSION_CLEANUP_FAILED');expect(waitClosed).toHaveBeenCalledTimes(1);
+ });
+ it('rejects a late backend-gone observation',async()=>{
+  let at=0;const port=createProcessPort({target:TARGET,spawnProcess:vi.fn(),now:()=>at});
+  await expect(port.waitClosed({exec:async()=>{at=9000;return{ok:true,value:true};}},{pid:10,label:'queue-harness-own'})).rejects.toThrow('BACKEND_SESSION_LEAK');
+ });
+ it('refuses conflicting plan/execute modes before opening any port',async()=>{
+  const output=vi.fn();await expect(main(['--plan','--execute'],{NODE_ENV:'test'},output)).rejects.toThrow('CONFLICTING_MODES');expect(output).not.toHaveBeenCalled();
+ });
+ it('treats broken process stdin as uncertain and closes the child',async()=>{
+  const child=new FakeChild({database:'ambassadors_a2a_worker_queue_test',host:'127.0.0.1',port:54329,user:'neha',pid:10});const port=createProcessPort({target:TARGET,spawnProcess:()=>child});const session=await port.open();
+  child.stdin.emit('error',new Error('synthetic broken pipe'));expect(session.pending).toBe(true);expect(session.closed).toBe(true);expect(port.activeCount).toBe(0);
+ });
+});
+
+
+describe('complete routine implementation manifest; static only',()=>{
+ it('defines exactly the 13 async routine keys with awaited scenarios and real assertions',()=>{
+  const source=readFileSync('tests/server/helpers/trusted-queue-harness.mjs','utf8');
+  const ast=ts.createSourceFile('trusted-queue-harness.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);let routines:ts.ObjectLiteralExpression|undefined;
+  const find=(node:ts.Node)=>{if(ts.isVariableDeclaration(node)&&node.name.getText(ast)==='routines'&&node.initializer&&ts.isObjectLiteralExpression(node.initializer))routines=node.initializer;ts.forEachChild(node,find);};find(ast);
+  expect(routines).toBeDefined();const methods=routines!.properties;expect(methods.map(m=>m.name!.getText(ast)).sort()).toEqual([...CASES].sort());
+  for(const member of methods){
+   expect(ts.isMethodDeclaration(member)).toBe(true);const method=member as ts.MethodDeclaration;expect(method.modifiers?.some(m=>m.kind===ts.SyntaxKind.AsyncKeyword)).toBe(true);expect(method.body).toBeDefined();
+   let awaitedScenario=false,assertion=false;const inspect=(node:ts.Node)=>{if(ts.isAwaitExpression(node)&&ts.isCallExpression(node.expression)&&node.expression.expression.getText(ast)==='scenario')awaitedScenario=true;if(ts.isCallExpression(node)&&['test','denial','check'].includes(node.expression.getText(ast)))assertion=true;ts.forEachChild(node,inspect);};inspect(method.body!);
+   expect(awaitedScenario).toBe(true);expect(assertion).toBe(true);
+  }
+ });
+ it('uses no sleep or pg_sleep in contention routines or compiled commands',()=>{
+  for(const file of ['harness','commands'])expect(readFileSync(`tests/server/helpers/trusted-queue-${file}.mjs`,'utf8')).not.toMatch(/pg_sleep|\bsleep\s*\(/);
+ });
+ it('refuses an existing populated target before setup or mutation',async()=>{
+  const exec=vi.fn(async()=>({ok:true,value:{users:1}}));const close=vi.fn();const open=vi.fn(async()=>({exec,close}));
+  await expect(runHarness({target:TARGET,port:{now:()=>0,open},cases:['original_due']})).rejects.toThrow('MUTABLE_TARGET_NOT_EMPTY');expect(exec.mock.calls).toHaveLength(1);expect(close).toHaveBeenCalledTimes(1);
  });
 });

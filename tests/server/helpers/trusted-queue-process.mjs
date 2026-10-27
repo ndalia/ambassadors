@@ -23,9 +23,9 @@ export function createProcessPort({target,executable='psql',spawnProcess=spawn,n
    const finish=reply=>{if(!pending)return;const p=pending;pending=undefined;clearTimeout(p.timer);p.resolve(reply);};
    child.stdout.setEncoding('utf8').on('data',chunk=>{if(output.length+chunk.length>1000000){finish({ok:false,code:'OUTPUT_LIMIT'});child.kill('SIGKILL');return;}output+=chunk;if(pending){const end=output.indexOf(pending.marker);if(end>=0){let value;try{value=parse(output.slice(0,end));}catch{uncertain=true;finish({ok:false,code:'UNEXPECTED_OUTPUT'});child.kill('SIGKILL');return;}output=output.slice(end+pending.marker.length).replace(/^\r?\n/,'');finish({ok:true,value});}}});
    child.stderr.setEncoding('utf8').on('data',chunk=>{stderr=(stderr+chunk).slice(-16000);});
-   child.on('error',()=>{finish({ok:false,code:'PROCESS_ERROR'});});
+   child.on('error',()=>{uncertain=true;finish({ok:false,code:'PROCESS_ERROR'});child.kill('SIGKILL');});
    child.on('close',code=>{closeCode=code;closed=true;finish({ok:false,code:errorCode(stderr)});stderr='';output='';children.delete(session);closeResolve();});
-   child.stdin.on('error',()=>finish({ok:false,code:'PROCESS_ERROR'}));
+   child.stdin.on('error',()=>{uncertain=true;finish({ok:false,code:'PROCESS_ERROR'});child.kill('SIGKILL');});
    const query=sql=>{
     if(closed||pending)return Promise.resolve({ok:false,code:'SESSION_UNAVAILABLE'});
     return new Promise(resolve=>{const marker=`QUEUE_DONE_${randomUUID().replaceAll('-','')}`;pending={marker,resolve,timer:setTimeout(()=>{uncertain=true;finish({ok:false,code:'QUERY_TIMEOUT'});child.kill('SIGKILL');},timeoutMs)};stderr='';child.stdin.write(`${sql}\n\\echo ${marker}\n`);});
@@ -50,7 +50,7 @@ export function createProcessPort({target,executable='psql',spawnProcess=spawn,n
    if(!reply.ok)throw new Error('CANCEL_OWN_SESSION_FAILED');
    if(reply.value!==true){const gone=await observer.exec('session_gone',{pid:session.pid,label:session.label});if(!gone.ok||gone.value!==true)throw new Error('CANCEL_OWN_SESSION_FAILED');}
   },
-  async waitClosed(observer,session){let forced=false;const start=now();for(let polls=0;polls<250000&&now()-start<8000;polls++){const r=await observer.exec('session_gone',{pid:session.pid,label:session.label});if(r.ok&&r.value===true)return;if(!forced&&now()-start>=3000){const stop=await observer.exec('terminate_backend',{pid:session.pid,label:session.label});if(!stop.ok)throw new Error('OWN_BACKEND_TERMINATION_FAILED');forced=true;}}throw new Error('BACKEND_SESSION_LEAK');},
+  async waitClosed(observer,session){let forced=false;const start=now();for(let polls=0;polls<250000&&now()-start<8000;polls++){const r=await observer.exec('session_gone',{pid:session.pid,label:session.label});if(r.ok&&r.value===true){if(now()-start>=8000)throw new Error('BACKEND_SESSION_LEAK');return;}if(!forced&&now()-start>=3000){const stop=await observer.exec('terminate_backend',{pid:session.pid,label:session.label});if(!stop.ok)throw new Error('OWN_BACKEND_TERMINATION_FAILED');forced=true;}}throw new Error('BACKEND_SESSION_LEAK');},
   get activeCount(){return children.size;},
  };
 }
