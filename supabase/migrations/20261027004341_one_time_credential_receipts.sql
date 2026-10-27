@@ -1,6 +1,6 @@
 -- Mutation receipts must never retain raw customer credentials. Strip these
 -- keys from every legacy response before enforcing the recursive table guard.
-create temp table _credential_scrub_bootstrap(id integer) on commit drop;
+create temp table _credential_scrub_bootstrap(id integer);
 
 create function pg_temp.strip_raw_credential_fields(p_value jsonb)
 returns jsonb

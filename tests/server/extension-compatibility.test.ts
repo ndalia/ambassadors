@@ -64,9 +64,9 @@ describe.skipIf(!database)('pgcrypto extension schema compatibility', () => {
     sql(readFileSync(new URL('../../scripts/seed.sql', import.meta.url), 'utf8'));
   });
 
-  it('supports service-role consent replay and server-priced one-use order RPCs', () => {
+  it('supports one-time credential delivery and server-priced one-use order RPCs', () => {
     const approval = consent('extension-consent-001');
-    expect(consent('extension-consent-001')).toEqual(approval);
+    expect(() => consent('extension-consent-001')).toThrow('CONFLICT');
 
     const first = order(approval.authorizationToken, 'extension-order-001');
     expect(order(approval.authorizationToken, 'extension-order-001')).toEqual(first);
