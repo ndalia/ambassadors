@@ -22,6 +22,9 @@ const ids = {
   capabilityReceipt: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
   task: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
   export: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+  unboundTask: '55555555-5555-4555-8555-555555555555',
+  unboundExport: '66666666-6666-4666-8666-666666666666',
+  unboundExportReceipt: '77777777-7777-4777-8777-777777777777',
   consent: '11111111-1111-4111-8111-111111111111',
   exportReceipt: '22222222-2222-4222-8222-222222222222',
   memory: '33333333-3333-4333-8333-333333333333',
@@ -271,6 +274,91 @@ describe('customer-agent MCP read projection fixture', () => {
     expect(source).toEqual(before);
   });
 
+  it('allows only exact bound task and export IDs while keeping each read scope independent', async () => {
+    const source = fixtureEvidence();
+    source.tasks.push({ ...source.tasks[0], id: ids.unboundTask, version: 3 });
+    source.memoryExportApprovals.push({
+      ...source.memoryExportApprovals[0],
+      id: ids.unboundExport,
+      approvalReceiptId: ids.unboundExportReceipt,
+    });
+    source.memoryExportApprovalReceipts.push({
+      ...source.memoryExportApprovalReceipts[0],
+      id: ids.unboundExportReceipt,
+      exportId: ids.unboundExport,
+    });
+    const resolver = createCustomerAgentReadFixtureResolver({ enabled: true, readEvidence: () => source });
+    const { client, transport } = clientFor(resolver);
+    await client.connect(transport);
+    expect((await resolver.discover())).toEqual({ taskStatus: true, memoryExports: true });
+    const templates = await client.listResourceTemplates();
+    expect(templates.resourceTemplates.map((template) => template.uriTemplate)).toEqual([
+      CUSTOMER_AGENT_TASK_STATUS_TEMPLATE,
+      CUSTOMER_AGENT_MEMORY_EXPORT_TEMPLATE,
+    ]);
+    await expectUniformUnavailable(client, `ambassadors://customer/tasks/${ids.unboundTask}`);
+    await expectUniformUnavailable(client, `ambassadors://customer/memory-exports/${ids.unboundExport}`);
+
+    const noTaskRead: CustomerAgentReadFixtureEvidence = {
+      ...source,
+      capability: {
+        ...source.capability,
+        scopes: ['customer_agent.memory_exports.read'],
+        taskBindings: {
+          'customer_agent.tasks.read': [ids.task],
+          'customer_agent.tasks.resume': [],
+          'customer_agent.tasks.cancel': [],
+        },
+      },
+    };
+    const taskReadResolver = createCustomerAgentReadFixtureResolver({ enabled: true, readEvidence: () => noTaskRead });
+    expect(await taskReadResolver.discover()).toEqual({ taskStatus: false, memoryExports: true });
+    expect(await taskReadResolver.readTask(ids.task)).toBeUndefined();
+
+    const noExportRead: CustomerAgentReadFixtureEvidence = {
+      ...source,
+      capability: {
+        ...source.capability,
+        scopes: ['customer_agent.tasks.read'],
+        exportIds: [ids.export],
+      },
+    };
+    const exportReadResolver = createCustomerAgentReadFixtureResolver({ enabled: true, readEvidence: () => noExportRead });
+    expect(await exportReadResolver.discover()).toEqual({ taskStatus: true, memoryExports: false });
+    expect(await exportReadResolver.readMemoryExport(ids.export)).toBeUndefined();
+  });
+
+  it('denies both projections when capability or its approval receipt crosses tenant, customer, or delegation bindings', async () => {
+    const valid = fixtureEvidence();
+    const cases: Array<[string, (source: CustomerAgentReadFixtureEvidence) => CustomerAgentReadFixtureEvidence]> = [
+      ['capability organization mismatch', (source) => ({ ...source, capability: { ...source.capability, orgId: 'other-org' } })],
+      ['capability customer mismatch', (source) => ({ ...source, capability: { ...source.capability, customerId: 'jordan' } })],
+      ['capability delegation mismatch', (source) => ({ ...source, capability: { ...source.capability, delegationId: ids.agent } })],
+      ['approval receipt organization mismatch', (source) => ({
+        ...source,
+        capabilityApprovalReceipt: { ...source.capabilityApprovalReceipt, orgId: 'other-org' },
+      })],
+      ['approval receipt customer mismatch', (source) => ({
+        ...source,
+        capabilityApprovalReceipt: { ...source.capabilityApprovalReceipt, customerId: 'jordan' },
+      })],
+      ['approval receipt delegation mismatch', (source) => ({
+        ...source,
+        capabilityApprovalReceipt: { ...source.capabilityApprovalReceipt, delegationId: ids.agent },
+      })],
+      ['approval receipt capability mismatch', (source) => ({
+        ...source,
+        capabilityApprovalReceipt: { ...source.capabilityApprovalReceipt, capabilityId: ids.agent },
+      })],
+    ];
+    for (const [label, alter] of cases) {
+      const resolver = createCustomerAgentReadFixtureResolver({ enabled: true, readEvidence: () => alter(structuredClone(valid)) });
+      expect(await resolver.discover(), label).toEqual({ taskStatus: false, memoryExports: false });
+      expect(await resolver.readTask(ids.task), label).toBeUndefined();
+      expect(await resolver.readMemoryExport(ids.export), label).toBeUndefined();
+    }
+  });
+
   it('re-reads injected evidence on every request and denies uniformly when the agent is disabled', async () => {
     let current = fixtureEvidence();
     const readEvidence = vi.fn(() => current);
@@ -331,7 +419,7 @@ describe('customer-agent MCP read projection fixture', () => {
       ['revoked capability', (source) => ({ ...source, capability: { ...source.capability, revokedAt: new Date().toISOString() } }), taskUri],
       ['disabled customer agent', (source) => ({ ...source, customerAgent: { ...source.customerAgent, status: 'disabled' } }), taskUri],
       ['agent customer mismatch', (source) => ({ ...source, customerAgent: { ...source.customerAgent, customerId: 'jordan' } }), taskUri],
-      ['task agent mismatch', (source) => ({ ...source, tasks: [{ ...source.tasks[0], customerAgentId: '55555555-5555-4555-8555-555555555555' }] }), taskUri],
+      ['task agent mismatch', (source) => ({ ...source, tasks: [{ ...source.tasks[0], customerAgentId: ids.unboundTask }] }), taskUri],
       ['corrected pinned revision', (source) => ({ ...source, memories: [{ ...source.memories[0], revision: 4 }] }), exportUri],
       ['missing confirmation receipt', (source) => ({ ...source, memoryConfirmationReceipts: [] }), exportUri],
       ['memory confirmation after export approval', (source) => ({
@@ -339,8 +427,24 @@ describe('customer-agent MCP read projection fixture', () => {
         memoryConfirmationReceipts: [{ ...source.memoryConfirmationReceipts[0], createdAt: new Date(Date.parse(source.memoryExportApprovals[0].approvedAt) + 1000).toISOString() }],
       }), exportUri],
       ['foreign export owner', (source) => ({ ...source, memoryExportApprovals: [{ ...source.memoryExportApprovals[0], customerId: 'jordan' }] }), exportUri],
+      ['export customer-agent mismatch', (source) => ({
+        ...source,
+        memoryExportApprovals: [{ ...source.memoryExportApprovals[0], customerAgentId: ids.unboundTask }],
+      }), exportUri],
+      ['selected memory customer-agent mismatch', (source) => ({
+        ...source,
+        memories: [{ ...source.memories[0], customerAgentId: ids.unboundTask }],
+      }), exportUri],
       ['expired retention consent', (source) => ({ ...source, activeMemoryConsent: { ...source.activeMemoryConsent, expiresAt: new Date(Date.now() - 1000).toISOString() } }), exportUri],
+      ['revoked retention consent', (source) => ({
+        ...source,
+        activeMemoryConsent: { ...source.activeMemoryConsent, revokedAt: new Date().toISOString() },
+      }), exportUri],
       ['revoked export approval', (source) => ({ ...source, memoryExportApprovals: [{ ...source.memoryExportApprovals[0], revokedAt: new Date().toISOString() }] }), exportUri],
+      ['expired capability', (source) => ({
+        ...source,
+        capability: { ...source.capability, expiresAt: new Date(Date.now() - 1000).toISOString() },
+      }), taskUri],
       ['capability outlives export approval', (source) => ({
         ...source,
         capability: { ...source.capability, expiresAt: new Date(Date.now() + 15 * 60_000).toISOString() },
