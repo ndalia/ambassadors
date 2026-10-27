@@ -89,7 +89,7 @@ background enrollment policy, route registration, scheduler activation or deploy
   fixed horizon, live-lease non-steal, immutable limits, no business effects and ACL.
 - `a2a-trusted-queue-concurrency.md`: exact 13-case DB matrix, NOT EXECUTED.
 - `a2a-trusted-queue-lock-waits.sql`: two-session interactive SQL branches;
-  the future runner must supply validated derived locators, one operation per
+  the manual runner must supply validated derived locators, one operation per
   actor, all other flags false, and explicit blocker/real-clock assertions.
 - `a2a-trusted-queue-stop-reasons.sql`: on an actually claimed live first-attempt
   job, mismatched reasons must fail and leave queue/task/journal/event digests
@@ -98,7 +98,7 @@ background enrollment policy, route registration, scheduler activation or deploy
   not permission to run old-target files. Use the fresh target and queue-aware
   renewal. Do not bypass the old fixtures' exact-database guards.
 
-Future concurrent fixtures must be committed so both actors see them; generate
+During a future approved run, fixtures commit so both actors see them; generate
 only synthetic SQL users/bindings and unusable grant hash metadata, no passwords,
 auth sessions or bearer issuance. Wait for actual canonical lease expiry by
 bounded observation queries without sleep/clock override, then claim via the
@@ -119,6 +119,83 @@ pair. Canonical revoke may append its expected event. Those new fictional audit
 rows remain; cleanup removes only recorded mutable fixture IDs, never audit rows.
 Verify closed sessions, no negative stock, no orders/purchase receipts, stable
 original fixture hashes and exact remaining audit counts. Do not train anything.
+
+## Manual runner checkpoint — source and injected ports only
+
+`node scripts/verify-trusted-queue.mjs --plan` is the safe default. It validates
+four candidate hashes and statically checks the four prepared SQL fixtures, then
+prints `NOT_EXECUTED` with the 13 selected scenario groups and file hashes. It
+starts no child process or database connection. Importing the runner and helpers has no side effect.
+No package script, route, scheduler, production import or worker registration was
+added. The runner does not create the database, apply migrations or load seed.
+
+Only after separate approval and preparation of the exact fresh database, the
+manual SQL invocation would be:
+
+```sh
+NODE_ENV=test \
+AMBASSADORS_QUEUE_HARNESS_ENABLED=true \
+AMBASSADORS_QUEUE_TEST_DATABASE_URL=postgresql://neha@127.0.0.1:54329/ambassadors_a2a_worker_queue_test \
+node scripts/verify-trusted-queue.mjs --execute \
+  --confirm-db ambassadors_a2a_worker_queue_test
+```
+
+Optional `--case concurrent_claim,skip_locked` selects only those named groups;
+its receipt lists that subset, not all 13. Duplicate/unknown names fail. The
+runner directly compiles fixed test commands and does not execute the raw fixture
+files. Static checks reject DROP/TRUNCATE/RESET, sleeps, dynamic SQL, role creation,
+event deletion and direct canonical lease rewrites; they are not an SQL parser.
+
+The runnable groups are concurrent claim/order/batch, queue SKIP LOCKED, original
+HTTP lease and enrollment replay, defer/stop CAS, ten renewal order/expiry races,
+post-wait deadline/grant/lease advance refusal, two lost-response reconciliations,
+transaction rollback and session restart/reclaim/stale owner, retirement/deadline/
+three actual attempts, authority/locator/browser ACL refusal, immutable limits
+and separate grant horizon, revoke/enroll in both orders, and false/established
+stop reasons. Restart here closes a psql actor and reclaims through SQL; it does
+not prove a deployed worker or application restart. It does not run protocol
+clients, provider Auth, a scheduler, commerce mutations or production transport.
+
+Safety review and injected-port coverage:
+
+- The raw URI must exactly equal the password-free loopback target. Alternate
+  host/port/database/user, query/hash overrides and aliases fail before opening a
+  process. Each connection reads its database/host/port/session user/PID before
+  configuration or writes. psql uses `-X -w`, no shell, a scrubbed environment and
+  null password/service files. No inherited provider or database secret is used.
+- Server statement/lock limits are 50/45 seconds and client query timeout is 55
+  seconds. Blocker/clock observations use monotonic 5/40-second budgets, bounded
+  polls, and fail even if a successful observation returns after its budget.
+  Case/run elapsed limits are checked at completion/between groups; active
+  queries remain bounded by their own limits. No sleeps or forced expiry edits.
+- Holders release only after actual `pg_blocking_pids` evidence. Barrier failure
+  reaches fixture cleanup: pending waiters are canceled before holder rollback,
+  and all tracked actor processes close. Scoped backend cancellation/termination
+  requires the exact database, user, random application label and owned PID.
+- Cleanup records synthetic user/grant/agent IDs before any uncertain reply,
+  plus message digests and revoke keys. It checks the initial stock digest,
+  zero orders/action receipts/negative stock, exact task event pairs and revoke
+  events, exchange/mutation counts and prior audit hashes before deleting only
+  those mutable IDs. Events are retained. Unexpected business effects preserve
+  evidence and fail; cleanup never resets, drops or truncates anything.
+- The persistent observer closes on success and error. A short-lived cleanup
+  observer verifies that backend is gone and no other harness session remains,
+  then disconnects gracefully. A stuck/forced final close fails. Client process
+  count must reach zero. SIGINT/SIGTERM request cleanup; SIGKILL cannot guarantee
+  fixture cleanup and a later nonempty preflight refuses reuse.
+- Unit tests exercise a complete `original_due` success with stock initialization
+  and targeted cleanup, a `concurrent_claim` barrier-timeout failure through the
+  real orchestrator, wrong connected identity, malformed output, query timeout,
+  observer success/failure cleanup and zero active fake sessions. These are
+  injected-port tests, not PostgreSQL concurrency evidence.
+
+Current evidence: **38 harness unit/static tests pass**. With Ambassadors, Supabase, Postgres
+and DATABASE_URL settings removed, the full suite passes **287 tests with 89 skipped**
+(**32 passed / 8 skipped files**); typecheck and diffcheck pass. The safe plan path
+was run. **All 13 real SQL groups remain NOT_EXECUTED** and all four candidates
+remain unapplied/uncompiled/unverified for this gate. No database connection,
+SQL execution, hosted mutation, credential change, push, PR, merge or scheduler
+activation occurred during this runner checkpoint.
 
 ## Checks and missing approvals
 
@@ -155,8 +232,10 @@ Then run the rollback-only regression with `psql -X -w -v ON_ERROR_STOP=1 -d`
 and this same URI plus `-f tests/server/fixtures/a2a-trusted-queue-regression.sql`.
 The stop-reason and interactive lock fixtures require the separately approved
 future runner's derived in-memory locators; do not invoke them with fabricated
-claims or print the variables. The concurrency runner is not implemented or
-executed; the SQL branches and matrix are prepared specifications.
+claims or print the variables. The concurrency runner is implemented under
+`scripts/verify-trusted-queue.mjs`
+and `tests/server/helpers/trusted-queue-*.mjs`; none of its real SQL cases has
+executed. The interactive SQL branches remain separate prepared fixtures.
 
 Credential-free source checks (already run with all Ambassadors/Supabase/PG/DB
 configuration removed from the child environment) are:
@@ -168,7 +247,7 @@ npm run test
 git diff --check
 ```
 
-Final source results: **81 focused tests passed** in four files; aggregate
+Prior adapter checkpoint results (before the manual runner): **81 focused tests passed** in four files; aggregate
 **249 passed, 89 skipped**, **31 passed / 8 skipped files**. All DB suites were
 unconfigured. Typecheck, diffcheck and an isolated `npm run build -- --webpack` passed. No SQL parser, DB test or fixture
 was run; SQL remains uncompiled/unverified.
@@ -201,6 +280,12 @@ RPCs must be reviewed/applied together; the old schema-only draft is superseded.
 | 7a | `supabase/proposed_migrations/a2a_trusted_worker_queue.sql` | `fae6ae3cbca6ca3d555806cd0f2b82d519a8b003209600f16d129fc59df8c44e` |
 | 7b | `supabase/proposed_migrations/a2a_trusted_worker_queue_rpcs.sql` | `be9680e666a3536b936e4ed52ce34d1c6f77e4eec7e5e43c81a4bd9fbdc7841d` |
 | test | `tests/server/fixtures/a2a-trusted-queue-regression.sql` | `70aae6895fa801f2ad49fcef5abefe6413fdf1606b23c33fbfb67f41942b350c` |
-| test | `tests/server/fixtures/a2a-trusted-queue-stop-reasons.sql` | `e5a542be502f32c22572eccc989a64077f733374fc82bed62ed34b7d95b80cb2` |
-| test | `tests/server/fixtures/a2a-trusted-queue-lock-waits.sql` | `f646258ac12c750d8ac602d46bbe8fa6cf181caedafcf99a2844196169ef07a8` |
-| test | `tests/server/fixtures/a2a-trusted-queue-concurrency.md` | `77161de4e81f075b3cd92e78dde308b8531760dd00661ceb8fd1799d8b481a53` |
+| test | `tests/server/fixtures/a2a-trusted-queue-stop-reasons.sql` | `e9f9a18839e83864feaa9d08e5fb6242cd7d8d3a428ee082127cad135c01f4d6` |
+| test | `tests/server/fixtures/a2a-trusted-queue-lock-waits.sql` | `9f02e69cba58fb62ea0eae9ade5d20aaf7f9c37bdd904b72139b591468a95631` |
+| test | `tests/server/fixtures/a2a-trusted-queue-concurrency.md` | `75a951d9ccdcd52a31fd11066db9475ac0a996941648e9790f4bfd1103470d4d` |
+| runner | `scripts/verify-trusted-queue.mjs` | `50127aa71df894ded743dd3c02ea90b3930176b55786e6125a4b311dafaf5e32` |
+| runner | `tests/server/helpers/trusted-queue-commands.mjs` | `24d1129ab73a2e19dc3ff8fbb581d287a4f4292142b7669696930ffaffcfce32` |
+| runner | `tests/server/helpers/trusted-queue-plan.mjs` | `6a26ce3b20a5ff7e05a03b7a2d77c67a3f3890b10092b5010fa2e99dd326ca8d` |
+| runner | `tests/server/helpers/trusted-queue-process.mjs` | `647b75664c4d614f931e480092d1525c2c0f4c9b74f10f6458ddaa492acc98ec` |
+| runner | `tests/server/helpers/trusted-queue-harness.mjs` | `3af5fc3716a177933c416958edda518ef01547b5c0c28463aa86603bf9856ce2` |
+| runner | `tests/server/a2a-trusted-queue-harness.test.ts` | `9bbebf69a6666b0499341dd8a6d87906e47e92a1632b89bf925624c6528e8c3a` |

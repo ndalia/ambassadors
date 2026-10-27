@@ -2,7 +2,9 @@
 
 All future cases target only the separately approved fresh
 `ambassadors_a2a_worker_queue_test` at 127.0.0.1:54329. No runner is registered,
-no DB was connected, and none of the SQL here was executed. See the consolidated
+no DB was connected, and none of the SQL here was executed. A manual runner
+now implements these 13 scenario groups through test-only SQL session ports;
+see `scripts/verify-trusted-queue.mjs --plan` for its unexecuted manifest. See the consolidated
 plan in `src/server/protocols/a2a/TRUSTED_WORKER_QUEUE_VERIFICATION.md` for order
 and approval boundaries. Do not reset an existing DB or touch the 30-event DB.
 
@@ -103,7 +105,7 @@ and operation-scoped event IDs. Compare exact state deltas, not merely success.
     fabricates a canonical Task failure. Stale/new-owner generations still deny.
 
 `a2a-trusted-queue-lock-waits.sql` is the separate NOT-EXECUTED interactive
-fixture. The future runner supplies exactly one operation flag per actor, all
+fixture. The interactive-fixture caller supplies exactly one operation flag per actor, all
 other flags false, and binds locators derived from canonical fixture replies.
 It keeps A's transaction open and suppresses raw RPC results with psql gset.
 The runner must capture B's PID, prove blockers, release A and assert exact
@@ -117,3 +119,12 @@ The transaction fixture `a2a-trusted-queue-regression.sql` is also NOT EXECUTED 
 rolls back its assertions. These concurrency cases require future committed
 fixtures and separately approved isolated test writes. Passing mocked JS tests
 cannot establish SQL compilation, lock order, SKIP LOCKED or crash durability.
+
+The manual runner compiles its own fixed commands; it statically checks these SQL
+fixtures but does not execute them as files. Its current verification is limited
+to injected process/database ports and static checks. In particular, its restart
+case closes a psql session and reclaims through canonical SQL; deployed worker
+restart, adapter recreation, provider authentication and all actual SQL/lock
+behavior still require their own execution evidence. Default `--plan` opens no
+process or database. The exact gated execution command and lifecycle safeguards
+are in the consolidated verification document.

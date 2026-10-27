@@ -10,7 +10,7 @@ end $$;
 set local role service_role;
 -- This empty temporary metadata relation initializes the session temp namespace.
 -- No token, payload or private memory is stored in it.
-create temporary table queue_reason_test_marker(id integer) on commit drop;
+create temporary table queue_reason_test_marker(id integer);
 create function pg_temp.assert_bad_stop(p_id uuid,p_revision bigint,p_version integer,p_fence bigint,p_token text,p_code text)
 returns void language plpgsql security invoker set search_path='' as $$
 declare before_hash text; after_hash text; before_events bigint; before_orders bigint;

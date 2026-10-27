@@ -44,7 +44,7 @@ select public.ambassadors_worker_take_due('maya',:batch_size) as internal_result
 \if :hold_advance
 select public.ambassadors_worker_advance(:'job_id'::uuid,:revision,:version,:fence,:'lease_token',:'step',:'response'::jsonb) as internal_result \gset
 \endif
-reset role;
+set local role neha;
 select pg_backend_pid() as holder_pid \gset
 \echo HOLDER_BARRIER_READY
 -- A can now observe B without releasing any transaction locks:
