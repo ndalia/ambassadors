@@ -27,7 +27,7 @@ was applied or created for it; none of its new behavior is hosted-verified.
 | A2A | Official skill; in-memory task history | Locally tested official SDK plus PostgreSQL terminal snapshot storage, scoped get/list and data minimization. Running cancellation explicitly returns TaskNotCancelable | In-flight recovery/resumption, message-ID retry deduplication and attachment of the new checkpoint jobs to A2A; this is not the full durable lifecycle |
 | MCP | Identity-bound catalog, inventory and simulated-order tools | Locally tested official SDK fixed-URI profile resource with fresh profile consent and customer checks; canonical purchase guards retained | New checkpoint/memory tools/resources need reviewed exposure scope; the MCP Tasks extension is not implemented |
 | Credential receipts | Raw issue token retained under the old private receipt/replay contract | Locally fixed and tested: one-time delivery, non-secret replay metadata, recursive legacy scrubbing and receipt guard; initial tokens remain usable, orders still replay | Hosted rollout/verification blocked by this milestone's no-hosted-write scope; no encrypted replay or new key |
-| Harness | 135-test baseline and historical hosted demo/protocol passes | 174 tests in 28 files, seven isolated PostgreSQL DBs, no skips; two local HTTP prepare/restart/resume cycles passed | Hosted verification of this slice, renderer end-to-end checks, autonomous evaluations and production load/recovery tests |
+| Harness | 135-test baseline and historical hosted demo/protocol passes | 181 tests in 29 files, seven isolated PostgreSQL DBs, no skips; local HTTP prepare/restart/resume cycles passed, including canceled-task receipt scrubbing | Hosted verification of this slice, renderer end-to-end checks, autonomous evaluations and production load/recovery tests |
 
 ## Authority and data boundaries
 
@@ -45,6 +45,11 @@ new key against an old version conflicts. Revoked/expired memory is scrubbed
 from memory rows and receipt copies; replay of a scrubbed memory write returns
 CONSENT_REQUIRED. Derived task proposals are invalidated and their receipt
 copies are reset to the queued state, so replay cannot restore revoked content.
+Canceled tasks retain their state and version; their older proposal receipts
+are rewritten to the current empty canceled outcome. New memory consent expires
+and scrubs prior active consent values instead of hiding them. The authenticated
+owner can revoke an existing memory consent after withdrawing profile consent;
+brain reads, new memory and task execution remain denied.
 
 No raw credential may be retained in receipts, logs, events, customer memory,
 task checkpoints or persisted protocol snapshots. Initial credential delivery
@@ -90,19 +95,26 @@ The state file is mode 600, outside the repository, and contains non-secret IDs
 and checkpoint metadata only. Prepare refuses an existing file. The verifier
 rejects hosted/non-loopback URLs and guards every mutation path before fetch.
 
-Final local cycle retained the same Maya agent
-`1effe4f0-ee16-4542-8056-725e20967ca3` across a real process restart. Task
-`acb19dfe-0d02-4efd-b988-9fa4feee4bda` resumed from running/version 1, prepared
-10 approval-required proposals, then was invalidated by memory revocation and
-canceled at version 4. Its persisted final receipt is
-`879e4b8e-5570-4e77-aa99-64de696f5c96`.
+Final local cycle at source commit `2c9c607` retained the same Maya agent
+`d5b5480f-d007-4450-9143-697c7dca2a1e` across a real process restart. Task
+`69246121-2a59-4f70-9793-f9f604f04992` resumed from running/version 1, prepared
+10 approval-required proposals, then was canceled at version 3 before memory
+revocation. Replaying its older advance after revocation returned the empty
+canceled outcome. Its persisted final receipt is
+`56ff544e-3d26-4992-b7c4-a6bd3e6a9004`. Prepare and resume passed 79 and 90
+assertions respectively.
 
 The original and corrected preference confirmation receipts remain as
-`f1a33269-75ba-42b8-a368-fb965d592610` and
-`1e568f02-fe5d-4291-a004-29ad1cd0786d`, containing provenance metadata only.
+`98722e64-5815-4bad-be22-eeef0db6c88f` and
+`ca680f70-1775-470a-96b0-867d0280d09d`, containing provenance metadata only.
 The final independent SQL snapshot found zero retained preference-value rows,
 zero memory receipt values, zero credential fields in mutation receipts, zero
-retained proposals on the canceled task, and zero orders.
+retained proposals on the canceled task or its advance receipts, and zero orders.
+
+The consent regression suite also verifies cancel-before-expiry replay,
+replacement consent with a fresh correction, and owner revocation after profile
+withdrawal with stored task/receipt scrubbing. Cross-customer revocation returns
+not found without changing the other customer's values.
 
 ## Credential-boundary review findings
 
