@@ -84,11 +84,11 @@ function parseCheckpointMode(params: SendMessageRequest, context: ServerCallCont
   const messageMetadata = message.metadata;
   const extensionListed = messageExtensions.includes(CHECKPOINT_EXTENSION_URI);
   const hasExtensionMetadata = Boolean(messageMetadata && Object.hasOwn(messageMetadata, CHECKPOINT_EXTENSION_URI));
+  const hasAnyMarker = extensionListed || hasExtensionMetadata;
+  if (!hasAnyMarker) return { mode: 'sync', expectedVersion: null };
   if (messageExtensions.some((uri) => uri !== CHECKPOINT_EXTENSION_URI)) {
     throw malformed('The message contains an unsupported extension.', 'INVALID_CHECKPOINT_CONTROL');
   }
-  const hasAnyMarker = extensionListed || hasExtensionMetadata;
-  if (!hasAnyMarker) return { mode: 'sync', expectedVersion: null };
   if (!requested || !extensionListed || !hasExtensionMetadata || messageExtensions.length !== 1) {
     throw malformed('Checkpoint control requires the negotiated A2A extension on both the header and message.', 'EXTENSION_NOT_NEGOTIATED');
   }
@@ -328,6 +328,9 @@ export class CheckpointAwareRequestHandler implements A2ARequestHandler {
 
     const request = this.prepareForSdk(params, context, claim);
     let syntheticFailure = false;
+    let initialSubmittedSnapshotPending = claim.mode === 'sync'
+      && claim.checkpointStep === 'queued'
+      && claim.leaseFence === 1;
     try {
       for await (const event of this.inner.sendMessageStream(request, context)) {
         if (this.isSyntheticFailure(event)) {
@@ -342,6 +345,24 @@ export class CheckpointAwareRequestHandler implements A2ARequestHandler {
         }
         if (syntheticFailure && event.payload?.$case === 'statusUpdate'
           && event.payload.value.status?.state === TaskState.TASK_STATE_FAILED) continue;
+        if (initialSubmittedSnapshotPending && event.payload?.$case === 'task') {
+          initialSubmittedSnapshotPending = false;
+          yield {
+            ...event,
+            payload: {
+              $case: 'task',
+              value: taskForCaller({
+                ...claim.task,
+                status: {
+                  state: TaskState.TASK_STATE_SUBMITTED,
+                  timestamp: new Date().toISOString(),
+                  message: undefined,
+                },
+              }, context),
+            },
+          };
+          continue;
+        }
         yield this.streamForCaller(event, context);
       }
     } catch (error) {

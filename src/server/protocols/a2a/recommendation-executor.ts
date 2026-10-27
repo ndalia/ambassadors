@@ -63,7 +63,7 @@ function getRequest(requestContext: RequestContext): PersonalAgentRequest {
   return parseRecommendationRequest(parts[0].content.value);
 }
 
-function taskForExecution(task: Task): Task {
+function taskForExecution(task: Task, state: TaskState): Task {
   const snapshot = taskFromSnapshot(task);
   if (!snapshot) throw new AppError('INTERNAL_ERROR', 'The A2A task snapshot is invalid.');
   const checkpointMetadata = snapshot.metadata?.[CHECKPOINT_EXTENSION_URI];
@@ -75,7 +75,7 @@ function taskForExecution(task: Task): Task {
   }
   return {
     ...snapshot,
-    status: { state: TaskState.TASK_STATE_WORKING, timestamp: new Date().toISOString(), message: undefined },
+    status: { state, timestamp: new Date().toISOString(), message: undefined },
     metadata,
   };
 }
@@ -118,7 +118,10 @@ export class RecommendationExecutor implements AgentExecutor {
     if (!claim) throw new AppError('INTERNAL_ERROR', 'The A2A execution lease is missing.');
 
     let activeClaim = claim;
-    publishTask(eventBus, taskForExecution(activeClaim.task));
+    const initialState = activeClaim.mode === 'sync' && activeClaim.checkpointStep === 'queued' && activeClaim.leaseFence === 1
+      ? TaskState.TASK_STATE_SUBMITTED
+      : TaskState.TASK_STATE_WORKING;
+    publishTask(eventBus, taskForExecution(activeClaim.task, initialState));
 
     try {
       const input = getRequest(requestContext);
@@ -131,6 +134,7 @@ export class RecommendationExecutor implements AgentExecutor {
           publishStatus(eventBus, activeClaim.task);
           return;
         }
+        publishStatus(eventBus, activeClaim.task);
       }
 
       const freshCustomer = await getCustomer(principal.customerId);

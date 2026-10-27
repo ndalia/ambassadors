@@ -432,6 +432,23 @@ describe('A2A JSON-RPC adapter', () => {
     expect(claim?.[1].p_mode).toBe('sync');
   });
 
+  it('keeps unrelated message extensions on the sync path and omits raw message history', async () => {
+    const client = await makeClient(bearerToken);
+    const task = await client.sendMessage(sendRequest({
+      messageId: 'unknown-message-extension',
+      extensions: ['urn:vendor:example'],
+      metadata: { privatePrompt: 'do not retain arbitrary message metadata' },
+    }, recommendationRequest()));
+
+    expect('status' in task && task.status?.state).toBe(TaskState.TASK_STATE_COMPLETED);
+    expect('status' in task && task.metadata?.[CHECKPOINT_EXTENSION_URI]).toBeUndefined();
+    expect('status' in task && task.history).toEqual([]);
+    expect(JSON.stringify(task)).not.toContain('privatePrompt');
+    expect(JSON.stringify(task)).not.toContain('do not retain arbitrary message metadata');
+    const claim = mocks.rpc.mock.calls.find(([name]) => name === 'ambassadors_a2a_checkpoint_claim');
+    expect(claim?.[1].p_mode).toBe('sync');
+  });
+
   it('runs checkpointed recommendation steps only after negotiated, versioned SDK calls', async () => {
     const extensionHeaders: string[] = [];
     const client = await makeClient(bearerToken, undefined, extensionHeaders);
@@ -635,6 +652,11 @@ describe('A2A JSON-RPC adapter', () => {
     const request = sendRequest({ messageId: 'sync-stream-replay' }, recommendationRequest());
     for await (const event of client.sendMessageStream(request)) events.push(event);
     expect(events.length).toBeGreaterThan(0);
+    expect(events.map((event) => event.payload?.$case)).toEqual(['task', 'statusUpdate', 'artifactUpdate', 'statusUpdate']);
+    expect(events[0].payload?.$case === 'task' && events[0].payload.value.status?.state).toBe(TaskState.TASK_STATE_SUBMITTED);
+    expect(events[1].payload?.$case === 'statusUpdate' && events[1].payload.value.status?.state).toBe(TaskState.TASK_STATE_WORKING);
+    expect(events[2].payload?.$case).toBe('artifactUpdate');
+    expect(events[3].payload?.$case === 'statusUpdate' && events[3].payload.value.status?.state).toBe(TaskState.TASK_STATE_COMPLETED);
     expect(observedContentTypes).toContain('text/event-stream');
     const replayEvents = [];
     for await (const event of client.sendMessageStream(request)) replayEvents.push(event);
