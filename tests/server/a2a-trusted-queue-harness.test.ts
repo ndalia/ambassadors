@@ -100,7 +100,7 @@ describe('injected process and target ports',()=>{
   const query=vi.fn();await expect(observedUntil({now:()=>0,query,predicate:()=>true,signal:{aborted:true}})).rejects.toThrow('ABORTED');expect(query).not.toHaveBeenCalled();
  });
  it('rejects numeric injection before creating SQL and scopes cancellation to tracked DB/label/PID',()=>{
-  expect(()=>command('blocked',{holder:'1;drop database x',waiter:10})).toThrow('INVALID_COMMAND');
+  expect(()=>command('lock_state',{holder:'1;drop database x',waiter:10})).toThrow('INVALID_COMMAND');
   const sql=command('cancel_backend',{pid:10,label:'queue-harness-own'});expect(sql).toContain("datname='ambassadors_a2a_worker_queue_test'");expect(sql).toContain("application_name='queue-harness-own'");expect(sql).toContain('pid=10');
  });
  it('reports rollback failure and still closes every tracked session',async()=>{
@@ -141,7 +141,7 @@ describe('race failure lifecycle through injected database ports; no SQL',()=>{
     if(op==='preflight')value=preflight();else if(op==='audit')value=[];else if(op==='session_count')value=0;else if(op==='acl')value={schema:true,safe:true,count:8};
     else if(op==='setup'){active=true;fixture=args.fixture;}else if(op==='trace')value={valid:true,exchanges:0,expectedExchanges:0,receipts:0,expectedReceipts:0};else if(op==='cleanup')active=false;
     else if(op==='original')value={task:{id:'task',contextId:'context'},version:0,leaseFence:1,leaseToken:'synthetic',leaseExpiresAt:new Date(11000).toISOString()};
-    else if(op==='agent')value=fixture.agents[0];else if(op==='clock')value=1000;else if(op==='clock_reached')value=true;else if(op==='blocked')value=false;
+    else if(op==='agent')value=fixture.agents[0];else if(op==='clock')value=1000;else if(op==='clock_reached')value=true;else if(op==='lock_state')value={holderPresent:true,holderPid:args.holder,waiterPid:args.waiter,waitType:null,blockers:[]};
     else if(op==='enroll')value={jobId:'job',revision:1,state:'ready'};
     else if(op==='take'){if(++takeCount===1)value=[{jobId:'job'}];else{s.pending=true;return new Promise(resolve=>{resolveWaiter=resolve;});}}
     return{ok:true,value};
@@ -209,5 +209,12 @@ describe('parenthesized session-gone transport regression; no DB',()=>{
    return '';
   });}});
   const main=await port.open(),verifier=await port.open();await main.close();await port.waitClosed(verifier,main);await verifier.close({requireGraceful:true});expect(probes).toBe(1);expect(port.activeCount).toBe(0);
+ });
+});
+
+
+describe('bounded observation cadence; injected clock only',()=>{
+ it('yields between negative observations while requiring the actual predicate',async()=>{
+  let polls=0;const yieldPoll=vi.fn(async()=>{});await observedUntil({now:()=>0,query:async()=>++polls===3,predicate:v=>v===true,yieldPoll});expect(polls).toBe(3);expect(yieldPoll).toHaveBeenCalledTimes(2);
  });
 });

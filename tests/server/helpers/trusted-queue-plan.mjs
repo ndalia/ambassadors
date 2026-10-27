@@ -31,12 +31,12 @@ export function executionGate(env,args){
   ||args[args.indexOf('--confirm-db')+1]!==DB_NAME||!args.includes('--confirm-db'))throw new Error('EXECUTION_DISABLED');
  return TARGET;
 }
-/** @param {{now:()=>number,query:()=>Promise<unknown>,predicate:(value:boolean)=>boolean,budgetMs?:number,maxPolls?:number,signal?:{aborted:boolean}}} options */
-export async function observedUntil({now,query,predicate,budgetMs=5000,maxPolls=250000,signal=undefined}){
+/** @param {{now:()=>number,query:()=>Promise<unknown>,predicate:(value:boolean)=>boolean,budgetMs?:number,maxPolls?:number,signal?:{aborted:boolean},yieldPoll?:()=>Promise<void>}} options */
+export async function observedUntil({now,query,predicate,budgetMs=5000,maxPolls=250000,signal=undefined,yieldPoll=()=>new Promise(resolve=>setTimeout(resolve,10))}){
  const start=now();for(let polls=0;polls<maxPolls;polls++){
   if(signal?.aborted)throw new Error('ABORTED');
   if(now()-start>=budgetMs)throw new Error('BARRIER_TIMEOUT');
-  const value=await query();if(signal?.aborted)throw new Error('ABORTED');if(now()-start>=budgetMs)throw new Error('BARRIER_TIMEOUT');if(typeof value!=='boolean')throw new Error('UNEXPECTED_OBSERVATION');if(predicate(value)===true)return;
+  const value=await query();if(signal?.aborted)throw new Error('ABORTED');if(now()-start>=budgetMs)throw new Error('BARRIER_TIMEOUT');if(typeof value!=='boolean')throw new Error('UNEXPECTED_OBSERVATION');if(predicate(value)===true)return;await yieldPoll();
  }throw new Error('BARRIER_TIMEOUT');
 }
 export async function closeTracked({port,observer,sessions}){

@@ -25,7 +25,7 @@ export async function runHarness({target=TARGET,port,cases=CASES,progress=()=>{}
  const test=(v,code)=>{checks++;check(v,code);};
  const clock=()=>ok(observer,'clock');
  const waitClock=async at=>{check((typeof at==='string'&&Number.isFinite(Date.parse(at)))||Number.isFinite(at),'INVALID_CLOCK_BOUNDARY');
-  return observedUntil({now:port.now,query:()=>ok(observer,'clock_reached',{at}),predicate:v=>v===true,budgetMs:40000,signal});};
+  let polls=0;const started=port.now();progress({stage:'clock_barrier',status:'WAITING'});try{await observedUntil({now:port.now,query:()=>{polls++;return ok(observer,'clock_reached',{at});},predicate:v=>v===true,budgetMs:40000,signal});progress({stage:'clock_barrier',status:'OBSERVED',polls,elapsedMs:Math.round(port.now()-started)});}catch(error){progress({stage:'clock_barrier',status:'FAILED',polls,elapsedMs:Math.round(port.now()-started)});throw error;}};
  let fixture;
  async function scenario(fn,{ttl=900}={}){
   check(!fixture,'NESTED_FIXTURE');const clean=await ok(observer,'preflight');assertPreflight(clean);check(clean.stock===stock,'STOCK_BASELINE_CHANGED');
@@ -57,7 +57,10 @@ export async function runHarness({target=TARGET,port,cases=CASES,progress=()=>{}
   const race=async({hold,wait,releaseAt,expected=['CONFLICT'],assert})=>{
    const a=await open(),b=await open();await ok(a,'begin');const held=await hold(a);let settled=false;
    const pending=wait(b).then(v=>{settled=true;return v;},()=>{settled=true;return{ok:false,code:'PROCESS_ERROR'};});
-   await observedUntil({now:port.now,query:()=>ok(observer,'blocked',{holder:a.pid,waiter:b.pid}),predicate:v=>v===true,budgetMs:5000,signal});
+   let observed;progress({stage:'lock_barrier',status:'WAITING',holderPid:a.pid,waiterPid:b.pid});
+   try{await observedUntil({now:port.now,query:async()=>{observed=await ok(observer,'lock_state',{holder:a.pid,waiter:b.pid,holderLabel:a.label,waiterLabel:b.label});check(!settled,'WAITER_FINISHED_WITHOUT_BARRIER');return observed?.holderPresent===true&&observed.waiterPid===b.pid&&observed.waitType==='Lock'&&Array.isArray(observed.blockers)&&observed.blockers.includes(a.pid);},predicate:v=>v===true,budgetMs:5000,signal});}
+   catch(error){progress({stage:'lock_barrier',status:'FAILED',holderPid:a.pid,waiterPid:b.pid,observation:observed??null});throw error;}
+   progress({stage:'lock_barrier',status:'OBSERVED',holderPid:a.pid,waiterPid:b.pid,observation:observed});
    test(!settled,'WAITER_SETTLED_BEFORE_BARRIER');if(releaseAt)await waitClock(releaseAt);
    await ok(a,'commit');const reply=await pending;
    if(expected)denial(reply,expected);else success(reply);
@@ -88,7 +91,7 @@ export async function runHarness({target=TARGET,port,cases=CASES,progress=()=>{}
    const jobs=[];for(let i=0;i<count;i++)jobs.push(await h.original());for(const job of jobs)await waitClock(job.original.leaseExpiresAt);
    const due=await clock();for(const j of jobs)await h.enroll(j,{due,deadline:due+120000});
    const ordered=jobs.map(j=>j.enrollment.jobId).sort();
-   await h.race({hold:a=>h.ok(a,'take',{limit:count}),wait:b=>b.exec('take',{limit:count}),expected:null,assert:async(items,reply)=>{
+   await h.race({hold:async a=>{const items=await h.ok(a,'take',{limit:count});test(items.length===count&&same(items.map(w=>w.jobId),ordered),'DUE_ORDER_OR_BATCH');return items;},wait:b=>b.exec('take',{limit:count}),expected:null,assert:async(items,reply)=>{
     test(items.length===count&&same(items.map(w=>w.jobId),ordered),'DUE_ORDER_OR_BATCH');test(reply.value.length===0,'DUPLICATE_CLAIM');
     for(const job of jobs){const s=await h.cap(job);test(s.queue.attempt===1&&s.queue.version===s.task.version&&s.queue.fence===s.task.fence,'CLAIM_GENERATION');test(noEffects(s),'CLAIM_EMITTED_OUTPUT');}
    }});

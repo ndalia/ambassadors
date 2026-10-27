@@ -45,14 +45,27 @@ audit events, business effects or sessions. The cleanup probe itself failed
 because `NOT EXISTS(...)::text` casts before NOT. The harness-only correction is
 `(NOT EXISTS(...))::text`; the runner also reports the original case failure
 before final cleanup can mask it. An injected transport regression checks this
-probe and closure of both sessions. The affected case must pass before the full
-matrix resumes; no group is counted as passed yet.
+probe and closure of both sessions. The affected-case retry then failed with `BARRIER_TIMEOUT` after 10.09 seconds;
+read-only inspection again found no mutable rows, events, business effects or
+sessions. A separate read-only 30-second expiry observation reproduced the
+underlying poll-limit defect: 250,000 polls exhausted after 10.28 seconds while
+19.73 seconds remained to actual expiry. This was a clock-wait failure before
+any lock barrier could be established, not evidence of missing SQL locks.
+
+The harness now yields 10 ms between negative observations, retaining the real
+DB clock / Lock predicate as the only success condition and existing wall-time
+bounds. It records clock poll counts and elapsed time, and actual A/B PIDs,
+owned-session identity, wait_event_type and pg_blocking_pids for lock barriers.
+Client cadence never establishes a barrier or fakes expiry. The corrected
+read-only 30-second probe passed after 30.016 seconds and 2,603 observations,
+with actual expiry reached and no fixture/event changes. The affected case
+must pass before the full matrix resumes; no group is counted as passed yet.
 A read-only check confirmed no queue schema/RPCs at the original rollback checkpoint, 3 customers, 30 products,
 60 inventory rows, no negative stock and zero auth users/sessions, grants, tasks,
 orders, receipts, audit events or other target sessions. All seven applied
 `*_with_delegation` functions are INVOKER and deny anon/authenticated while
 allowing service_role. The existing grant-binding database was never connected.
-Non-DB checks still pass: typecheck, 295 tests (89 skipped), and static plan.
+Non-DB checks still pass: typecheck, 297 tests (89 skipped), and static plan.
 No usable credential, provider Auth user, hosted change, scheduler, push, merge
 or deployment was created. Detailed setup receipt, error, original approved
 manifest and proposed diff are retained under
@@ -231,7 +244,7 @@ Safety review and injected-port coverage:
   null password/service files. No inherited provider or database secret is used.
 - Server statement/lock limits are 50/45 seconds and client query timeout is 55
   seconds. Blocker/clock observations use monotonic 5/40-second budgets, bounded
-  polls, and fail even if a successful observation returns after its budget.
+  polls with a 10 ms client yield, and fail even if a successful observation returns after its budget.
   Case/run elapsed limits are checked at completion/between groups; active
   queries remain bounded by their own limits. No sleeps or forced expiry edits.
 - Holders release only after actual `pg_blocking_pids` evidence. Barrier failure
@@ -260,8 +273,8 @@ Safety review and injected-port coverage:
   observer success/failure cleanup and zero active fake sessions. These are
   injected-port tests, not PostgreSQL concurrency evidence.
 
-Current evidence: **47 harness unit/static tests pass**. With Ambassadors, Supabase, Postgres
-and DATABASE_URL settings removed, the full suite passes **296 tests with 89 skipped**
+Current evidence: **48 harness unit/static tests pass**. With Ambassadors, Supabase, Postgres
+and DATABASE_URL settings removed, the full suite passes **297 tests with 89 skipped**
 (**32 passed / 8 skipped files**); typecheck and diffcheck pass. The safe plan path
 was run. **All 13 real SQL groups remain NOT_EXECUTED** and all four candidates
 remain unapplied/uncompiled/unverified for this gate. No database connection,
@@ -355,8 +368,8 @@ RPCs must be reviewed/applied together; the old schema-only draft is superseded.
 | test | `tests/server/fixtures/a2a-trusted-queue-lock-waits.sql` | `9f02e69cba58fb62ea0eae9ade5d20aaf7f9c37bdd904b72139b591468a95631` |
 | test | `tests/server/fixtures/a2a-trusted-queue-concurrency.md` | `75a951d9ccdcd52a31fd11066db9475ac0a996941648e9790f4bfd1103470d4d` |
 | runner | `scripts/verify-trusted-queue.mjs` | `e1b4fa0464fca2069fb95d999eab09a45b8c2909d2f3c7d5e90ffb0019e92d7a` |
-| runner | `tests/server/helpers/trusted-queue-commands.mjs` | `7da95553c3ffc2ea4d3a4cd726cc569ce79b265e3fcfed621a41ca62baea3136` |
-| runner | `tests/server/helpers/trusted-queue-plan.mjs` | `f401a521e580330d09a8b9a309c4fbe278258ae5cd16c337283573ffc62a9733` |
+| runner | `tests/server/helpers/trusted-queue-commands.mjs` | `05e6cbda9d78717018ddc8fc90d71e16ac294dcc4eb1b894b16c60974a227431` |
+| runner | `tests/server/helpers/trusted-queue-plan.mjs` | `12de9b570fdd4d7ae63ea0d81233eafa1d3e4fa3f656675b30910600d45d6daf` |
 | runner | `tests/server/helpers/trusted-queue-process.mjs` | `662f978774f65fa4b06bb9716af922fc55cac525b549a7e5715747705156f618` |
-| runner | `tests/server/helpers/trusted-queue-harness.mjs` | `606dcdb4ed3c3075eb696325be4e6bfb66f8cfefb6a45e4f6987ef388210c047` |
-| runner | `tests/server/a2a-trusted-queue-harness.test.ts` | `bb60898c3ff55db87ff0de6792c53bf7918bdc1ff5acc25717ddc23c789192cc` |
+| runner | `tests/server/helpers/trusted-queue-harness.mjs` | `96addf76a0761b90f4848679012118465eb3f0ad31542f0604f0645164c7415b` |
+| runner | `tests/server/a2a-trusted-queue-harness.test.ts` | `09f14c8b792754da695ade18464bd594ff9ce9c8837335bea5d07290c83771d6` |
