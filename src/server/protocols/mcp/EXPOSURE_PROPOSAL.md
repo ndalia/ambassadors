@@ -195,10 +195,13 @@ resume/cancel implementation.
 - Task changes: reads/replays use current state. Stale expectedVersion conflicts;
   consent/revision changes invalidate derived proposals before any operation.
 
-Authenticate before looking up a resource. Unknown/foreign/unapproved task and
-export URIs use the same SDK ResourceNotFoundError (`-32602` in pinned server
-2.3.1), with a constant unavailable message and no private
-fields. Malformed requests use SDK invalid-params errors. Unavailable tools are
+Authenticate before looking up a resource. For a registered task/export template,
+unknown, foreign or unapproved IDs use the same SDK ResourceNotFoundError
+(`-32602` in pinned server 2.3.1), with a constant unavailable message and no
+private fields. When the template is unregistered (including the default-off
+gate), the SDK returns that error code with `Resource not found: <requested URI>`
+and `data.uri`; both echo only the caller-supplied URI. Malformed requests use
+SDK invalid-params errors. Unavailable tools are
 not registered; guessing them follows the SDK's unknown-tool behavior. For a
 registered, authorized tool, execution failures use `isError: true` and a bounded
 structured `{ ok: false, error: { code, message } }` with canonical typed codes.

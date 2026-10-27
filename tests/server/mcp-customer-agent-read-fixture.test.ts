@@ -179,6 +179,8 @@ async function expectUnknownResource(client: Client, uri: string): Promise<void>
   const error = await client.readResource({ uri }).then(() => undefined, (reason: unknown) => reason);
   expect(error).toBeInstanceOf(ResourceNotFoundError);
   expect(error).toHaveProperty('code', -32602);
+  expect((error as Error).message).toBe(`Resource not found: ${uri}`);
+  expect(error).toHaveProperty('data.uri', uri);
 }
 
 afterEach(async () => {
@@ -199,6 +201,7 @@ describe('customer-agent MCP read projection fixture', () => {
     expect(templates.resourceTemplates).toEqual([]);
     expect(tools.tools.map((tool) => tool.name).sort()).toEqual(['catalog_search', 'create_simulated_order', 'inventory_check']);
     await expectUnknownResource(client, `ambassadors://customer/tasks/${ids.task}`);
+    await expectUnknownResource(client, `ambassadors://customer/memory-exports/${ids.export}`);
     expect(readEvidence).not.toHaveBeenCalled();
 
     vi.stubEnv('NODE_ENV', 'production');
