@@ -257,6 +257,63 @@ describe.skipIf(!database)('hosted customer delegation persistence', () => {
       and redacted_data::text like '%'||${literal(grant.token)}||'%';`)).toBe(0);
   });
 
+  it('serializes an in-flight delegated order before revocation and denies a later order', async () => {
+    const grant = issue('maya', 'delegation-revoke-race-issue-001', true);
+    const approval = consent('delegation-revoke-race-consent-001');
+    const inventoryApp = `inv-race-${randomUUID()}`;
+    const orderApp = `order-race-${randomUUID()}`;
+    const revokeApp = `revoke-race-${randomUUID()}`;
+    const lock = holdOnlineInventoryLock(inventoryApp);
+    let orderQuery: Promise<{ code: number | null; stdout: string; stderr: string }> | undefined;
+    let revokeQuery: Promise<{ code: number | null; stdout: string; stderr: string }> | undefined;
+    let fixtureError: unknown;
+
+    try {
+      await lock.waitUntilHolding();
+      orderQuery = runSql(`set role service_role;
+        select public.ambassadors_delegated_agent_order('northline','maya',${literal(grant.id)}::uuid,
+          ${json(orderPayload(approval.authorizationToken, 'delegation-revoke-race-order-001'))},false);`, orderApp);
+      await waitForSql(`select exists(select 1 from pg_stat_activity where datname=current_database()
+        and application_name=${literal(orderApp)} and wait_event_type='Lock')`,
+      'The delegated order did not wait on inventory.', 7000);
+
+      revokeQuery = runSql(`set role service_role;
+        select public.ambassadors_revoke_agent_delegation('northline','maya',${literal(grant.id)}::uuid,
+          'delegation-revoke-race-key-001');`, revokeApp);
+      await waitForSql(`select exists(select 1 from pg_stat_activity where datname=current_database()
+        and application_name=${literal(revokeApp)} and wait_event_type='Lock')`,
+      'Revocation did not wait on the in-flight grant lock.', 7000);
+    } catch (error) {
+      fixtureError = error;
+    } finally {
+      await lock.release();
+    }
+
+    const orderResult = orderQuery ? await orderQuery : undefined;
+    const revokeResult = revokeQuery ? await revokeQuery : undefined;
+    if (fixtureError) throw fixtureError;
+
+    expect(orderResult?.code).toBe(0);
+    expect(revokeResult?.code).toBe(0);
+    expect(sql<boolean>(`select to_json(revoked_at is not null) from public.agent_delegations
+      where org_id='northline' and id=${literal(grant.id)}::uuid;`)).toBe(true);
+    expect(resolve(grant.token)).toEqual([]);
+    expect(count('orders', "and idempotency_key='delegation-revoke-race-order-001' and status='simulated_completed'")).toBe(1);
+    expect(count('action_receipts')).toBe(1);
+    expect(count('agent_runs')).toBe(1);
+    expect(sql<number>(`select qty from public.inventory where org_id='northline'
+      and product_id='tee-black-01' and location_id='ONLINE';`)).toBe(10);
+
+    const laterConsent = consent('delegation-revoke-race-later-consent-001');
+    expect(() => delegatedOrder(grant.id, orderPayload(laterConsent.authorizationToken, 'delegation-revoke-race-later-order-001')))
+      .toThrow('UNAUTHORIZED');
+    expect(count('orders')).toBe(1);
+    expect(count('agent_runs')).toBe(1);
+    expect(count('action_receipts')).toBe(1);
+    expect(sql<number>(`select qty from public.inventory where org_id='northline'
+      and product_id='tee-black-01' and location_id='ONLINE';`)).toBe(10);
+  }, 20000);
+
   it('rolls back the full order when the delegation expires waiting for inventory', async () => {
     const grant = issue('maya', 'delegation-lock-expiry-001', true);
     const approval = consent('delegation-lock-expiry-consent-001');
