@@ -18,16 +18,26 @@ const liveSessions = new Map();
 const issuedGrants = [];
 
 class VerificationError extends Error {
-  constructor(step, status) {
+  constructor(step, status, diagnostic) {
     super('Hosted agent verification failed.');
     this.step = step;
     this.status = status;
+    this.diagnostic = diagnostic;
   }
 }
 
 function verify(condition, step, status) {
   if (!condition) throw new VerificationError(step, status);
   checks.push(step);
+}
+
+function classifyThrownError(error) {
+  const knownTypes = new Set(['AbortError', 'Error', 'InvalidParamsError', 'InvalidRequestError', 'McpError', 'ProtocolError', 'SdkError', 'TimeoutError', 'TypeError']);
+  const type = error instanceof Error && knownTypes.has(error.name) ? error.name : 'UnknownError';
+  const rawCode = error && typeof error === 'object' ? error.code : undefined;
+  const knownCodes = new Set(['ABORT_ERR', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'INTERNAL_ERROR', 'INVALID_PARAMS', 'UNAUTHORIZED']);
+  const code = Number.isSafeInteger(rawCode) || (typeof rawCode === 'string' && knownCodes.has(rawCode)) ? rawCode : undefined;
+  return { type, ...(code === undefined ? {} : { code }) };
 }
 
 function isInside(parent, candidate) {
@@ -339,13 +349,17 @@ async function run(settings) {
   try {
     await readonlyMcp.client.connect(readonlyMcp.transport);
     verify(readonlyMcp.client.getNegotiatedProtocolVersion() === '2026-07-28', 'protocol.mcp.readonly_version');
+    const readonlyDiscovery = await readonlyMcp.client.listTools();
+    const readonlyToolNames = readonlyDiscovery.tools.map(tool => tool.name).sort();
+    verify(isDeepStrictEqual(readonlyToolNames, ['catalog_search', 'create_simulated_order', 'inventory_check']),
+      'protocol.mcp.readonly_tool_discovery');
     const deniedPurchase = await readonlyMcp.client.callTool({ name: 'create_simulated_order', arguments: {
       productId: 'tee-black-01', qty: 1, authorizationToken: 'x'.repeat(32), idempotencyKey: idempotencyKey('readonly-purchase-denied'),
     } });
     verifyToolError(deniedPurchase, 'UNAUTHORIZED', 'protocol.mcp.readonly_purchase_denied');
   } catch (error) {
     if (error instanceof VerificationError) throw error;
-    throw new VerificationError('protocol.mcp.readonly_purchase_request');
+    throw new VerificationError('protocol.mcp.readonly_purchase_request', undefined, classifyThrownError(error));
   } finally {
     await closeMcp(readonlyMcp);
   }
@@ -451,6 +465,7 @@ try {
     status: 'FAILED',
     step: error instanceof VerificationError ? error.step : 'unexpected',
     ...(error instanceof VerificationError && typeof error.status === 'number' ? { statusCode: error.status } : {}),
+    ...(error instanceof VerificationError && error.diagnostic ? { diagnostic: error.diagnostic } : {}),
   };
 }
 if (settings) {
