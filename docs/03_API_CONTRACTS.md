@@ -279,10 +279,13 @@ deterministic advances resume after a server restart. Existing A2A and MCP route
 remain official protocol adapters around shared domain and policy services; the
 customer-agent task and checkpoint routes in this ADR are first-party JSON API
 routes. The bounded local A2A implementation persists terminal task snapshots.
-Live event-bus updates, in-flight execution and resumption, and A2A `messageId`
-retry deduplication remain deferred. The local harness uses the existing local
-demo authentication and agent token; this contract adds no external credential
-and does not authorize hosted execution, grants, or billing.
+Live event-bus updates remain deferred. The first-call behavior of the existing
+synchronous A2A skill remains unchanged. `SendMessage` replay handling below
+applies in both synchronous and checkpointed modes; only the optional
+checkpoint-control extension adds explicit checkpoint continuation and resume.
+The local harness uses the existing local demo authentication and agent token;
+this contract adds no external credential and does not authorize hosted
+execution, grants, or billing.
 
 ### Read endpoints
 
@@ -331,6 +334,244 @@ All prices are read server-side from the catalog. Never accept client-supplied p
 - Sample skill: `recommend_and_prepare_cart` with customer-delegated preferences and budget; returns options and proposed mock purchase requiring approval.
 - Agent identity is derived from authenticated transport; unauthorized requests cannot access customer history or place orders.
 - In hosted mode, every A2A/MCP request must present an active persisted customer delegation; local mode retains the environment-configured demo agent token. Delegation purchase scope never replaces separate, fresh customer consent.
+
+### A2A checkpoint-control extension (approved local-only ADR)
+
+This approved, local-only extension adds explicit checkpoint continuation to
+`recommend_and_prepare_cart`. Implement the wire behavior after this ADR merges.
+The first-call behavior and request body of the existing synchronous skill,
+commerce DTOs, and delegation scopes remain unchanged. It adds no hosted
+database work, credentials, or authorization scope.
+
+Use `urn:northline:a2a:checkpoint-control:v1`. Declare it in
+`AgentCard.capabilities.extensions` with `required: false`, so clients that do
+not opt in can continue using the synchronous skill:
+
+```json
+{
+  "uri": "urn:northline:a2a:checkpoint-control:v1",
+  "description": "Optional checkpointed execution of recommend_and_prepare_cart; clients explicitly resume each persisted checkpoint.",
+  "required": false
+}
+```
+
+#### Negotiation and metadata
+
+For checkpointed `SendMessage`, the client sends the URI in the HTTP
+`A2A-Extensions` header; the pinned SDK client helper is
+`withA2AExtensions('urn:northline:a2a:checkpoint-control:v1')`. The server gates
+on `ServerCallContext.requestedExtensions`. The Next.js route parses the header
+with the SDK's `Extensions.parseServiceParameter()` and passes it into the
+context. The message must also list the URI in `Message.extensions` and put its
+control object under `Message.metadata[URI]`. Metadata alone never activates
+the extension. After accepting checkpoint control, call
+`ServerCallContext.addActivatedExtension()` and return
+`context.activatedExtensions` in the HTTP `A2A-Extensions` response header.
+
+If neither the URI in `Message.extensions` nor URI-keyed control metadata is
+present, use the existing synchronous path, even if the client advertised
+support in the header. If either per-message marker is present, require the
+Agent Card declaration, the request header, the matching message extension, and
+valid URI-keyed metadata. Reject partial or invalid opt-in; never silently fall
+back to synchronous execution.
+
+Use only namespaced metadata; do not add fields to core A2A objects:
+
+```ts
+type CheckpointControl = {
+  executionMode: 'checkpointed';
+  expectedVersion?: number; // positive safe integer; omitted only on initial SendMessage
+};
+
+type CheckpointTaskMetadata = {
+  checkpoint?: 'profile_validation' | 'proposals';
+  checkpointVersion: number; // non-negative safe integer; 0 means no checkpoint committed
+};
+
+Message.extensions = ['urn:northline:a2a:checkpoint-control:v1'];
+Message.metadata['urn:northline:a2a:checkpoint-control:v1'] = CheckpointControl;
+Task.metadata['urn:northline:a2a:checkpoint-control:v1'] = CheckpointTaskMetadata;
+```
+
+The URI is also advertised in the Agent Card. `GetTask` remains the standard
+read of the current durable A2A task; checkpointed tasks carry the metadata
+above. The first-party handler must not expose profile values or private-memory
+contents in that metadata.
+
+#### Checkpoint lifecycle
+
+1. The initial checkpointed `SendMessage` has no caller-supplied `taskId` or
+   `contextId`, uses the existing validated skill intent, and omits
+   `expectedVersion`. The server creates both IDs and acquires a short
+   server-side execution lease. Before the first checkpoint commits, the task
+   is `TASK_STATE_WORKING` with `checkpointVersion: 0`. On commit, the server
+   validates against the authenticated delegation's consented profile (and
+   requires any body `customerId` to match the principal), persists
+   `profile_validation` at version 1, and returns `TASK_STATE_INPUT_REQUIRED`.
+2. A continuation uses the returned `taskId` and `contextId`, the same
+   normalized skill intent, a new `messageId`, the URI in `Message.extensions`,
+   and `expectedVersion` equal to the current `checkpointVersion`. A successful
+   compare-and-swap advances one checkpoint: `proposals` at version 2 and
+   `TASK_STATE_COMPLETED`.
+
+`TASK_STATE_INPUT_REQUIRED` pauses execution until the client explicitly sends
+the continuation. Each valid new checkpointed `SendMessage` advances at most
+one checkpoint. The continuation produces proposals only; it does not create
+an order, mint purchase consent, or replace separate customer approval.
+Committed checkpoint work never resumes automatically.
+
+`CancelTask` uses the standard A2A request and does not require an extension
+field or `expectedVersion`. For a checkpointed task, lock the task row,
+increment its internal lease-fencing generation, and persist
+`TASK_STATE_CANCELED`. This prevents an in-flight worker holding an older fence
+from committing. Cancellation does not advance `checkpointVersion`. A repeated
+cancel returns the current canceled task without another fencing-generation or
+checkpoint-version change.
+Completed, failed, or rejected task cancellation returns `TaskNotCancelableError`
+(`-32002`); canceled tasks cannot restart. After replay lookup, a new
+`messageId` sent to a terminal task returns `UnsupportedOperationError`
+(`-32004`); a new attempt needs a new task ID.
+
+Checkpointed mode supports non-streaming `SendMessage` only. A valid,
+negotiated checkpoint request sent through SDK `sendMessageStream` / JSON-RPC
+`SendStreamingMessage` returns `UnsupportedOperationError` (`-32004`) before
+creating a replay record or acquiring a lease. Existing synchronous SSE
+streaming remains supported and keeps its current first-call event sequence.
+Apply the same `messageId` deduplication to synchronous SSE sends; a replay hit
+emits one current `Task` snapshot event and closes the stream. Keep the Agent
+Card's existing `streaming: true`. Push notifications remain out of scope.
+
+#### Replay, leases, and errors
+
+Apply `SendMessage` deduplication in both the default synchronous and
+checkpointed modes. The first synchronous call returns exactly as before. Scope
+replay records to organization, authenticated customer, and the digest of
+`messageId`. Fingerprint canonical safe JSON of this validated caller request:
+
+```ts
+type JsonValue =
+  | null
+  | boolean
+  | number
+  | string
+  | JsonValue[]
+  | { [key: string]: JsonValue };
+
+type SendMessageFingerprint = {
+  mode: 'synchronous' | 'checkpointed';
+  skill: 'recommend_and_prepare_cart';
+  input: JsonValue; // validated, normalized skill input; finite numbers only
+  taskId: string | null; // caller-supplied value, null when omitted
+  contextId: string | null; // caller-supplied value, null when omitted
+  expectedVersion: number | null; // null for synchronous and initial requests
+};
+```
+
+Use deterministic JSON encoding with sorted object keys after skill validation;
+reject non-JSON values. Discard the canonical JSON after computing a digest;
+persist only that digest and a digest of `messageId`, not the raw fingerprint
+input. Exclude `messageId` from
+the fingerprint because it is the replay key. Do not fingerprint server-
+generated task or context IDs. A same-ID, same-fingerprint retry after commit
+returns the current durable task without advancing or returning an old proposal
+snapshot. While its lease is active, a same-ID retry returns the current task
+snapshot. If an operation is still uncommitted and its lease expires, only an
+explicit retry with that same ID and fingerprint may resume it; there is no
+scheduler. Lease duration is server-private and bounded. Re-acquiring a lease
+increments the internal fencing generation so an expired worker cannot commit.
+
+Check authorization and task ownership before replay lookup. Compare the
+fingerprint and lease under a lock on the replay key; when a task exists, lock
+its row in the same transaction before comparing checkpoint version or
+committing a transition. A committed same-ID, same-fingerprint replay returns
+the current Task before terminal-state checks. Reusing an ID with changed mode,
+input, caller-supplied task or context ID, or `expectedVersion`, or sending a
+valid but stale `expectedVersion`, returns the conflict below without changing
+task state.
+
+Malformed metadata, missing or partial negotiation, or an invalid version uses
+the SDK's `RequestMalformedError`, which maps to JSON-RPC `-32602` (the SDK does
+not export an `InvalidParamsError` class). Its `error.data` is the standard
+SDK-generated `google.rpc.ErrorInfo` with `reason: 'INVALID_PARAMS'`; include
+this string-valued metadata:
+
+```ts
+type CheckpointErrorMetadata = {
+  extensionUri: 'urn:northline:a2a:checkpoint-control:v1';
+  extensionReason:
+    | 'EXTENSION_NOT_NEGOTIATED'
+    | 'INVALID_CHECKPOINT_CONTROL'
+    | 'CHECKPOINT_CONFLICT';
+  expectedVersion?: string;
+  currentVersion?: string;
+};
+```
+
+Reserve JSON-RPC `-32010` for this local SendMessage replay/checkpoint contract's
+`CHECKPOINT_CONFLICT`, including synchronous-mode message-ID conflicts. It
+covers stale versions, an active lease claimed by a different message ID, and
+same-ID/different-fingerprint requests. With the pinned SDK, emit it using
+`JsonRpcRequestMalformedError` with `envelopeCode: -32010` and
+`metadata: { extensionUri: URI, extensionReason: 'CHECKPOINT_CONFLICT' }`.
+The SDK serializes the custom envelope code and an `ErrorInfo` whose base reason
+is `INVALID_PARAMS`; clients identify the extension conflict through
+`error.data[].metadata.extensionReason`. For a stale version, include
+`expectedVersion` and `currentVersion` as strings. Do not expose task details in
+the error. Its wire shape is:
+
+```json
+{
+  "code": -32010,
+  "message": "Checkpoint conflict",
+  "data": [{
+    "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+    "reason": "INVALID_PARAMS",
+    "domain": "a2a-protocol.org",
+    "metadata": {
+      "extensionUri": "urn:northline:a2a:checkpoint-control:v1",
+      "extensionReason": "CHECKPOINT_CONFLICT",
+      "expectedVersion": "1",
+      "currentVersion": "2"
+    }
+  }]
+}
+```
+
+Unknown and foreign task IDs both use `TaskNotFoundError` (`-32001`). Malformed
+versions use `-32602`; only valid but stale versions use
+`CHECKPOINT_CONFLICT`.
+
+Implement this as a decorator of the SDK's `A2ARequestHandler`. It wraps all
+`SendMessage` and default synchronous `sendMessageStream` calls for replay/lease
+handling, validates checkpoint opt-in before default-handler task history
+mutation, and applies fenced row locking when canceling a checkpointed task.
+Delegate unrelated methods to the existing handler. Keep JSON-RPC parsing and
+serialization in the official SDK transport. Derive customer identity from the
+verified existing local delegation, use only its allowlisted profile, and do
+not read customer-agent private memory. This recommendation flow creates no
+order and mints no purchase consent.
+
+For restart recovery, persist only the minimal validated profile-dependent
+execution input in the owner-scoped job record:
+
+```ts
+type PersistedRecommendationInput = {
+  budgetCents: number;
+  preferredStyles: string[];
+};
+```
+
+Each value must already pass the existing delegation checks (`budgetCents` is
+within the delegated budget and every style is in the delegated profile).
+Derive organization and customer from the authenticated delegation and keep
+them in the existing owner scope, not in this payload. The intent and
+`customerApprovalRequired: true` are constants, not persisted input. Persisted
+A2A `Task.history` must redact the original JSON parts and metadata; do not put
+the canonical fingerprint or raw skill input in the message journal. On base
+profile-consent withdrawal, invalidate active leases, cancel every nonterminal
+task, and scrub execution input, history content, and proposal artifacts for
+all task states, including terminal snapshots. Retain only non-content task
+IDs, status, checkpoint version, owner scope, timestamps, and replay digests.
 
 ### MCP tool interface
 
