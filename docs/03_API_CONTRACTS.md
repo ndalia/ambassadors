@@ -210,8 +210,29 @@ it must identify the current value for the same customer, agent, and key. The
 `receiptId` identifies a persisted, non-commerce customer-confirmation receipt,
 not an order `ActionReceipt`. Memory updates append a revision instead of
 overwriting provenance; only the current, unrevoked revision is exposed in the
-active brain. Revoking a memory consent deletes its stored preference values,
-preserves only non-content revocation metadata, and increments the brain revision.
+active brain.
+
+Granting a new recommendation-memory consent replaces any earlier unrevoked,
+unexpired recommendation-memory consent for the same customer and agent. Under
+the agent lock, retire each prior consent by setting its `expiresAt` to the
+retirement time, scrubbing its preference values and removing those values from
+memory-write replay receipts. Preserve only content-free consent and memory
+provenance, and emit an `agent_memory_consent_superseded` event with non-content
+identifiers. A new consent carries no prior values; the customer must enter and
+confirm preferences again. Increment the brain revision and invalidate
+proposals/checkpoints tied to the retired consent. Replaying the prior grant's
+idempotency key returns the same consent ID with `expiresAt` updated to its
+retirement time; replay never restores prior memory.
+
+Explicit revocation also scrubs stored preference values and memory-write
+receipt values, preserves only non-content consent/provenance metadata, and
+increments the brain revision. An authenticated customer may revoke an existing
+customer-owned memory consent after base profile consent is withdrawn, provided
+the customer's agent identity already exists. This cleanup action returns the
+existing `MemoryConsent` shape with `revokedAt`; it does not restore profile or
+brain/task reads, permit new consent or memory writes, create or advance tasks,
+execute recommendations, or authorize purchases. Those operations remain
+subject to active base profile consent and their existing authorization rules.
 
 `advance` performs at most one deterministic checkpoint per request and requires
 an exact `expectedVersion`; stale task versions return `CONFLICT`. Memory or
