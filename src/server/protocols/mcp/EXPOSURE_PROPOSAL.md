@@ -21,6 +21,10 @@ issuer accept none of these proposed permissions.
 | `customer_agent.tasks.cancel` | Exact first-party task IDs, maximum 20 | Cancel recommendation preparation, never a purchase or business action |
 | `customer_agent.memory_exports.read` | Exact approved export IDs, maximum 20 | Read only the selected confirmed keys and revisions in that export |
 
+Across the three task scopes, permit at most 20 distinct task IDs per capability
+(the union, not 20 new IDs per scope). Export bindings have a separate limit of
+20 distinct export IDs. All resource IDs are canonical UUIDs, never credentials.
+
 Each binding is independent: read permission does not permit resume/cancel;
 resume/cancel does not permit private memory or proposal reads. A capability
 record must contain server-owned ID, delegation ID, tenant, customer, approved
@@ -107,6 +111,10 @@ catalog-supported strings of 1–32 characters, matching the canonical memory ru
 The server rechecks the current source row, owner, consent, revision and
 content-free confirmation receipt before serializing this projection. Do not
 copy values into capability records, export approvals, logs or replay receipts.
+`confirmedAt` is the selected confirmation receipt's immutable `createdAt`,
+not the memory row time or read time. Its receipt ID must be the memory's
+`sourceReceiptId`, joined to the same tenant, customer, agent and retention
+consent with kind customer_confirmation, action memory_saved and status persisted.
 Query only the selected source rows; do not load a raw brain/profile DTO into
 the transport callback and rely on later filtering. No operation may fabricate
 a first-party customer principal to bypass the canonical customer-only boundary.
@@ -118,6 +126,13 @@ a first-party customer principal to bypass the canonical customer-only boundary.
 | `customer_agent_task_replay` | `{ taskId, operation: 'resume' | 'cancel', idempotencyKey }` | Requires tasks.read; returns current TaskStatusView plus non-content operation receipt metadata only; never executes work |
 | `customer_agent_task_resume` | `{ taskId, expectedVersion, idempotencyKey }` | Requires tasks.resume; advances at most one checkpoint using canonical policy; returns TaskStatusView and non-content operation receipt |
 | `customer_agent_task_cancel` | `{ taskId, expectedVersion, idempotencyKey }` | Requires tasks.cancel; cancels preparation using canonical policy; returns TaskStatusView and non-content operation receipt |
+
+Replay lookup rechecks current required consent even for a committed operation.
+No matching receipt in the exact capability/task/operation/key namespace returns
+`isError: true` with code `NOT_FOUND` and a constant unavailable message; it
+never searches private first-party receipt keys. The replay *lookup* is a read;
+a repeated resume/cancel mutation must additionally match the original action
+and expectedVersion fingerprint before it can return the current status.
 
 An operation receipt projection is exactly
 `{ id, action: 'resume' | 'cancel', status: 'persisted', createdAt }`.
@@ -132,8 +147,8 @@ An input_required or canceled task cannot be resumed: return `CONFLICT`. A new
 cancel key on an already canceled task also returns `CONFLICT` without another
 transition. The same-key replay of a committed cancel remains safe afterward.
 
-Use positive/non-negative bounded integer rules matching the canonical task
-version and the existing 8–160-character idempotency key. Under one transaction:
+Use expectedVersion as an integer from 0 through 2,147,483,647 and a trimmed
+8–160-character idempotency key, matching canonical first-party tasks. Under one transaction:
 validate current delegation/capability and task ownership, then compare a
 receipt scoped to `(tenant, customer, delegation, capability, task, operation,
 idempotencyKey)` and its canonical input fingerprint. A committed same-request
@@ -173,7 +188,8 @@ resume/cancel implementation.
   consent/revision changes invalidate derived proposals before any operation.
 
 Authenticate before looking up a resource. Unknown/foreign/unapproved task and
-export URIs use the same SDK ResourceNotFoundError (`-32002`), with no private
+export URIs use the same SDK ResourceNotFoundError (`-32602` in pinned server
+2.3.1), with a constant unavailable message and no private
 fields. Malformed requests use SDK invalid-params errors. Unavailable tools are
 not registered; guessing them follows the SDK's unknown-tool behavior. For a
 registered, authorized tool, execution failures use `isError: true` and a bounded
