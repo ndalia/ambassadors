@@ -1,6 +1,10 @@
 # SMS persistence candidate and isolated verification proposal
 
-Status: **SOURCE PREPARED; SQL NOT COMPILED, APPLIED OR EXECUTED**.
+Status update: **APPROVED EXACT CANDIDATE VERIFIED IN AN ISOLATED LOCAL DATABASE**.
+See `SMS_LOCAL_VERIFICATION.md` for the immutable inputs, 54 actual SQL assertions
+and independent rollback/permission audits. The original proposal below records
+the pre-execution plan; its unexecuted statements describe that earlier phase.
+Hosted/provider/runtime and controlled concurrency gates remain open.
 
 `repository.ts` implements the existing SMS outbox/webhook ports with real RPC
 calls and strict response validation. It performs no constructor I/O and selects
