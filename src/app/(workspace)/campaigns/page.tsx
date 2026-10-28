@@ -101,12 +101,19 @@ export default function Campaigns() {
 
   async function handlePreview(customerId: string) {
     if (launchSeenInBrowser || campaignAlreadySent || launchReceipt) return;
-    setPreviews((current) => ({ ...current, [customerId]: { busy: true } }));
+    const previous = previews[customerId];
+    setPreviews((current) => ({ ...current, [customerId]: { ...previous, busy: true } }));
     try {
       const response = await previewCampaign({ campaignId: 'fall-edit', customerId });
       setPreviews((current) => ({ ...current, [customerId]: { result: response.data } }));
       if (response.dataMode !== 'unknown') setDataMode(response.dataMode);
     } catch (reason) {
+      // The preview endpoint only conflicts once the campaign has launched; keep the saved snapshot and lock the controls.
+      if (reason instanceof ApiError && reason.code === 'CONFLICT') {
+        setCampaignAlreadySent(true);
+        setPreviews((current) => ({ ...current, [customerId]: { result: previous?.result } }));
+        return;
+      }
       setPreviews((current) => ({ ...current, [customerId]: { error: errorMessage(reason) } }));
     }
   }
@@ -158,15 +165,30 @@ export default function Campaigns() {
             </span>
           </div>
           {readbackWarning && <div className="notice" role="status">{readbackWarning}</div>}
-          {campaignAlreadySent && <div className="notice" role="status">The Fall Edit has already been sent. No new launch was recorded, and the API did not return the original launch receipt.</div>}
+          {campaignAlreadySent && <div className="notice" role="status">The Fall Edit has already been sent, so previews are frozen and it cannot be launched again. No new launch was recorded; the saved recommendations below are the ones customers received.</div>}
           {launchSeenInBrowser && !launchReceipt && <div className="notice" role="status">This browser already received a simulated launch response. This view does not include campaign launch readback, so previews and launch stay disabled after refresh.</div>}
           {launchSeenInBrowser && <div className="muted-small campaign-readback-note">If another browser launched The Fall Edit, reset only the isolated UI demo seed before starting this campaign again.</div>}
           {loading ? <div className="panel loading-state" role="status">Loading campaign customers and catalog…</div> : (
-            <section className="panel wide">
-              <div className="eyebrow">PRESET SIMULATED CAMPAIGN</div>
-              <h2>The Fall Edit</h2>
-              <p>Fresh picks, personalized for each customer. Launching records a simulated campaign event; it does not send email.</p>
-              <div className="chip-row"><span className="chip">New arrivals</span><span className="chip">Personalized by history</span><span className="chip">Inventory-aware</span></div>
+            <section className="panel">
+              <div className="campaign-brief">
+                <div>
+                  <div className="eyebrow">Preset simulated campaign</div>
+                  <h2>The Fall Edit</h2>
+                  <p>Fresh picks, personalized for each customer. Launching records a simulated campaign event; it does not send email.</p>
+                  <div className="chip-row"><span className="chip">New arrivals</span><span className="chip">Personalized by history</span><span className="chip">Inventory-aware</span></div>
+                </div>
+                <ol className="step-list" aria-label="Campaign progress">
+                  <li className={previewsComplete || launchBlocked ? 'done' : 'current'}>
+                    <span>1</span><div><strong>Preview each customer</strong><small>{customers.filter((customer) => previews[customer.id]?.result).length} of {customers.length || 3} previewed</small></div>
+                  </li>
+                  <li className={launchBlocked ? 'done' : previewsComplete ? 'current' : ''}>
+                    <span>2</span><div><strong>Record simulated launch</strong><small>{launchReceipt ? 'Receipt returned' : launchBlocked ? 'Already launched' : 'Idempotent, one-time'}</small></div>
+                  </li>
+                  <li className={launchBlocked ? 'current' : ''}>
+                    <span>3</span><div><strong>Customers see offers</strong><small>Open a customer experience</small></div>
+                  </li>
+                </ol>
+              </div>
               {!customers.length && <p className="empty-state">No campaign customers are available.</p>}
               <div className="campaign-previews">
                 {customers.map((customer) => {
@@ -186,6 +208,7 @@ export default function Campaigns() {
                         </button>
                       </div>
                       {preview?.error && <p className="error-text" role="alert">{preview.error}</p>}
+                      {!preview?.result && !preview?.error && <p className="muted-small campaign-placeholder">{canWrite ? 'Not previewed yet. Previews are ranked and saved by the server.' : 'Preview unavailable until the isolated demo database is connected.'}</p>}
                       {preview?.result && (
                         <>
                           <p className="muted-small">Generated {new Date(preview.result.generatedAt).toLocaleString()} · showing the top three of {preview.result.recommendations.length} API-ranked items.</p>
@@ -214,8 +237,8 @@ export default function Campaigns() {
               </div>
               {launchReceipt && <div className="success-panel" role="status">
                 <strong>Simulated campaign launch recorded.</strong>
-                <p>{launchReceipt.customersTargeted} customers · {launchReceipt.eventIds.length} persisted event IDs · no messages were sent.</p>
-                <code>{launchReceipt.eventIds.join(' · ')}</code>
+                <p>Campaign <code>{launchReceipt.campaignId}</code> · {launchReceipt.customersTargeted} customers targeted · {launchReceipt.eventIds.length} persisted event IDs · no messages were sent.</p>
+                <ul className="receipt-ids">{launchReceipt.eventIds.map((id) => <li key={id}><code>{id}</code></li>)}</ul>
               </div>}
             </section>
           )}

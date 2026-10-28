@@ -2,9 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
+import { ArrowRight, ClipboardCheck, Pencil } from 'lucide-react';
 import { PageTitle } from '@/components/PageTitle';
 import { useDemoSession } from '@/components/DemoSessionProvider';
 import { createIdempotencyKey, errorMessage, getCatalog, getCases, getCustomer, getCustomers, getPlaybooks, getRun, isStaffPersona, notifyWorkflowChanged, resolveCase, type DataMode } from '@/lib/api-client';
+import { eventTone, filterCases, type CaseFilter } from '@/lib/client/operator-view';
+import { formatCode } from '@/lib/client/dashboard-format';
 import type { AgentRun, Customer, HumanCase, Playbook, Product } from '@/contracts';
 
 export default function Operator() {
@@ -22,6 +25,8 @@ export default function Operator() {
   const [resolution, setResolution] = useState('');
   const [evidence, setEvidence] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<CaseFilter>('open');
+  const [reviewing, setReviewing] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const resolutionKeys = useRef(new Map<string, { signature: string; key: string }>());
 
@@ -73,6 +78,7 @@ export default function Operator() {
   useEffect(() => {
     setResolution('');
     setEvidence('');
+    setReviewing(false);
     setDetailError(null);
     setRun(null);
     if (!selectedCase || dataMode !== 'live_demo') return;
@@ -88,6 +94,10 @@ export default function Operator() {
   async function submitResolution(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedCase || !resolution.trim() || !evidence.trim() || dataMode !== 'live_demo') return;
+    if (!reviewing) {
+      setReviewing(true);
+      return;
+    }
     const signature = resolution.trim() + '\n' + evidence.trim();
     const previous = resolutionKeys.current.get(selectedCase.id);
     const idempotencyKey = previous?.signature === signature ? previous.key : createIdempotencyKey('case-resolve');
@@ -109,6 +119,8 @@ export default function Operator() {
       ]);
       setRun(runResult.data);
       setPlaybooks(playbookResult.data);
+      setReviewing(false);
+      setFilter('all');
       notifyWorkflowChanged();
     } catch (reason) {
       setError(errorMessage(reason));
@@ -116,6 +128,11 @@ export default function Operator() {
       setSubmitting(false);
     }
   }
+
+  const visibleCases = filterCases(cases, filter);
+  const openCount = cases.filter((item) => item.state !== 'resolved').length;
+  const attempted = run?.events.filter((event) => event.type === 'tool_called' || event.type === 'tool_failed') ?? [];
+  const canResolve = dataMode === 'live_demo';
 
   return (
     <>
@@ -130,51 +147,74 @@ export default function Operator() {
       {persona === 'operator_demo' && (
         <>
           <div className="data-toolbar">
-            <span className={dataMode === 'live_demo' ? 'source-badge live' : 'source-badge'}>
-              {dataMode === 'live_demo' ? 'Persisted operator queue' : dataMode === 'seeded' ? 'Seeded sample queue · resolution disabled' : 'Data source not reported'}
+            <span className={canResolve ? 'source-badge live' : 'source-badge'}>
+              {canResolve ? 'Persisted operator queue' : dataMode === 'seeded' ? 'Seeded sample queue · resolution disabled' : 'Data source not reported'}
             </span>
           </div>
-          {loading ? <div className="panel loading-state" role="status">Loading cases and customer context…</div> : !cases.length ? (
+          {loading && !cases.length ? <div className="panel loading-state" role="status">Loading cases and customer context…</div> : !cases.length ? (
             <div className="panel empty-state">No human cases are recorded. Complete a customer request that needs operator help to create one.</div>
           ) : (
             <div className="operator-layout">
-              <section className="panel case-list-panel">
-                <div className="eyebrow">CASES</div>
-                <h2>Operator inbox</h2>
-                <div className="case-list">
-                  {cases.map((item) => (
-                    <button
-                      className="case-select"
-                      type="button"
-                      key={item.id}
-                      aria-pressed={selectedCaseId === item.id}
-                      onClick={() => setSelectedCaseId(item.id)}
-                    >
-                      <span className="case-dot" aria-hidden="true" />
-                      <span><strong>{item.summary}</strong><small>{item.failureCode} · {item.state} · {item.customerId}</small></span>
-                    </button>
+              <section className="panel case-list-panel" aria-labelledby="inbox-title">
+                <div className="eyebrow">Cases</div>
+                <h2 id="inbox-title">Operator inbox</h2>
+                <div className="segmented" role="group" aria-label="Filter cases">
+                  {([['open', `Open · ${openCount}`], ['resolved', `Resolved · ${cases.length - openCount}`], ['all', `All · ${cases.length}`]] as const).map(([value, label]) => (
+                    <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>
                   ))}
                 </div>
+                {visibleCases.length ? (
+                  <div className="case-list">
+                    {visibleCases.map((item) => (
+                      <button
+                        className="case-select"
+                        type="button"
+                        key={item.id}
+                        aria-pressed={selectedCaseId === item.id}
+                        onClick={() => setSelectedCaseId(item.id)}
+                      >
+                        <span className={`case-dot case-dot-${item.state}`} aria-hidden="true" />
+                        <span>
+                          <strong>{formatCode(item.failureCode)}</strong>
+                          <small>{customers.find((entry) => entry.id === item.customerId)?.name ?? item.customerId} · {products.find((entry) => entry.id === item.productId)?.name ?? item.productId}</small>
+                          <span className={`status-tag status-${item.state}`}>{item.state.replace('_', ' ')}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : <p className="empty-state">{filter === 'open' ? 'No open cases. Everything in the queue is resolved.' : 'No cases match this filter.'}</p>}
               </section>
               {selectedCase && (
-                <section className="panel case-detail">
-                  <div className="eyebrow">CASE CONTEXT</div>
-                  <h2>{selectedCase.summary}</h2>
-                  <div className="workflow-ids"><span>Case <code>{selectedCase.id}</code></span><span>Run <code>{selectedCase.runId}</code></span></div>
-                  <div className="case-context-grid">
-                    <div><small>Customer</small><strong>{customer?.name ?? selectedCase.customerId}</strong></div>
-                    <div><small>Product</small><strong>{product?.name ?? selectedCase.productId}</strong></div>
-                    <div><small>Failure</small><strong>{selectedCase.failureCode}</strong></div>
-                    <div><small>Suggested location</small><strong>{selectedCase.locationSuggestion ?? 'Not provided'}</strong></div>
+                <section className="panel case-detail" aria-labelledby="case-title">
+                  <div className="case-detail-head">
+                    <div className="eyebrow">Case context</div>
+                    <span className={`status-tag status-${selectedCase.state}`}>{selectedCase.state.replace('_', ' ')}</span>
+                  </div>
+                  <h2 id="case-title">{selectedCase.summary}</h2>
+                  <div className="workflow-ids"><span>Case <code>{selectedCase.id}</code></span><span>Run <code>{selectedCase.runId}</code></span><span>Failure <code>{selectedCase.failureCode}</code></span></div>
+                  <div className="case-context-grid case-context-grid-4">
+                    <div><small>Customer</small><strong>{customer?.name ?? selectedCase.customerId}</strong>{customer && <em>{customer.segment.replace('_', ' ')} · size {customer.size}</em>}</div>
+                    <div><small>Product</small><strong>{product?.name ?? selectedCase.productId}</strong>{product && <em>{'$' + (product.priceCents / 100).toFixed(2)} · {product.color}</em>}</div>
+                    <div><small>Budget check</small><strong>{customer && product ? (product.priceCents <= customer.budgetCents ? 'Within budget' : 'Over budget') : 'Unknown'}</strong>{customer && <em>Budget {'$' + (customer.budgetCents / 100).toFixed(0)}</em>}</div>
+                    <div><small>Suggested location</small><strong>{selectedCase.locationSuggestion ?? 'Not provided'}</strong><em>Suggested by the server</em></div>
                   </div>
                   {detailLoading && <p className="muted-small" role="status">Loading persisted run trace…</p>}
                   {detailError && <p className="error-text" role="alert">{detailError}</p>}
                   {dataMode === 'seeded' && <div className="notice">This case is sample data. It has no persisted run or resolution, and write actions are disabled.</div>}
                   {run && (
                     <div className="trace-panel">
-                      <h3>Persisted action trace</h3>
-                      <ol className="event-list">
-                        {run.events.map((event) => <li key={event.id}><span>{event.type.replaceAll('_', ' ')}</span><strong>{event.summary}</strong><small>{new Date(event.timestamp).toLocaleString()}</small></li>)}
+                      <div className="trace-head">
+                        <h3>Persisted action trace</h3>
+                        <small>{run.events.length} events · {attempted.length} tool attempts · run {run.state.replace('_', ' ')}</small>
+                      </div>
+                      <ol className="event-list event-timeline">
+                        {run.events.map((event) => (
+                          <li key={event.id} className={'tone-' + eventTone(event.type)}>
+                            <span>{event.type.replaceAll('_', ' ')} · {event.actor.replace('_', ' ')}</span>
+                            <strong>{event.summary}</strong>
+                            <small>{new Date(event.timestamp).toLocaleString()}</small>
+                          </li>
+                        ))}
                       </ol>
                     </div>
                   )}
@@ -188,32 +228,63 @@ export default function Operator() {
                     </div>
                   ) : (
                     <form className="resolution-form" onSubmit={submitResolution}>
-                      <div className="eyebrow">COMPLETE SIMULATED FULFILLMENT</div>
-                      <label>Store location
-                        <select value="SF-STORE" disabled aria-label="Store location">
-                          <option value="SF-STORE">SF-STORE · only location accepted by this API</option>
-                        </select>
-                      </label>
-                      <label>Resolution
-                        <textarea value={resolution} onChange={(event) => setResolution(event.target.value)} minLength={10} maxLength={2000} required placeholder="Describe how the consented order was completed under existing policy." />
-                      </label>
-                      <label>Evidence from operator
-                        <textarea value={evidence} onChange={(event) => setEvidence(event.target.value)} minLength={10} maxLength={2000} required placeholder="Record what you confirmed about stock, the linked customer consent, and policy limits." />
-                      </label>
-                      <button className="button button-primary" type="submit" disabled={dataMode !== 'live_demo' || submitting || resolution.trim().length < 10 || evidence.trim().length < 10}>
-                        {submitting ? 'Saving resolution…' : 'Complete resolution and propose playbook'}
-                      </button>
-                      {dataMode !== 'live_demo' && <small className="muted-small">Resolution requires the isolated persisted demo database.</small>}
+                      <div className="eyebrow">Complete simulated fulfillment</div>
+                      {!reviewing ? (
+                        <>
+                          <label>Store location
+                            <select value="SF-STORE" disabled>
+                              <option value="SF-STORE">SF-STORE · only location accepted by this API</option>
+                            </select>
+                          </label>
+                          <label>Resolution
+                            <textarea value={resolution} onChange={(event) => setResolution(event.target.value)} minLength={10} maxLength={2000} required placeholder="Describe how the consented order was completed under existing policy." aria-describedby="resolution-count" />
+                            <small className="field-hint" id="resolution-count">{resolution.trim().length}/2000 · at least 10 characters</small>
+                          </label>
+                          <label>Evidence from operator
+                            <textarea value={evidence} onChange={(event) => setEvidence(event.target.value)} minLength={10} maxLength={2000} required placeholder="Record what you confirmed about stock, the linked customer consent, and policy limits." aria-describedby="evidence-count" />
+                            <small className="field-hint" id="evidence-count">{evidence.trim().length}/2000 · at least 10 characters</small>
+                          </label>
+                          <button className="button button-secondary" type="submit" disabled={!canResolve || resolution.trim().length < 10 || evidence.trim().length < 10}>
+                            <ClipboardCheck size={15} aria-hidden="true" /> Review resolution
+                          </button>
+                          {!canResolve && <small className="muted-small">Resolution requires the isolated persisted demo database.</small>}
+                        </>
+                      ) : (
+                        <div className="review-panel" aria-live="polite">
+                          <strong>Review before submitting</strong>
+                          <p>Submitting persists this resolution and its evidence to the case, completes the simulated store fulfillment, and proposes a playbook. The playbook stays inactive until a manager approves it separately.</p>
+                          <dl className="scope-list">
+                            <div><dt>Case</dt><dd>{selectedCase.id}</dd></div>
+                            <div><dt>Operator</dt><dd>operator_demo</dd></div>
+                            <div><dt>Store</dt><dd>SF-STORE</dd></div>
+                          </dl>
+                          <div className="review-text"><small>Resolution</small><p>{resolution.trim()}</p></div>
+                          <div className="review-text"><small>Evidence</small><p>{evidence.trim()}</p></div>
+                          <div className="modal-actions review-actions">
+                            <button className="button button-secondary" type="button" onClick={() => setReviewing(false)} disabled={submitting}><Pencil size={14} aria-hidden="true" /> Edit</button>
+                            <button className="button button-primary" type="submit" disabled={!canResolve || submitting}>
+                              {submitting ? 'Saving resolution…' : 'Complete resolution and propose playbook'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </form>
                   )}
                   {casePlaybooks.map((item) => (
                     <div className="playbook-summary" key={item.id}>
-                      <div className="eyebrow">PROPOSED LEARNING</div>
-                      <strong>{item.code.replaceAll('_', ' ')}</strong>
+                      <div className="case-detail-head">
+                        <div className="eyebrow">Proposed learning</div>
+                        <span className={`status-tag status-${item.status}`}>{item.status}{item.status === 'approved' ? (item.enabled ? ' · enabled' : ' · disabled') : ' · not active'}</span>
+                      </div>
+                      <strong>{formatCode(item.code)}</strong>
                       <p>{item.description}</p>
-                      <span className="tag">{item.status} · {item.enabled ? 'enabled' : 'not active'}</span>
-                      <p>Scope: max {'$' + (item.constraints.maxOrderValueCents / 100).toFixed(2)} · store stock at least {item.constraints.storeStockGte} · customer consent required: {item.constraints.customerConsentRequired ? 'yes' : 'no'}.</p>
-                      <Link className="inline-link" href="/intelligence">Manager review in Intelligence <span aria-hidden="true">→</span></Link>
+                      <dl className="scope-list">
+                        <div><dt>Max order value</dt><dd>{'$' + (item.constraints.maxOrderValueCents / 100).toFixed(2)}</dd></div>
+                        <div><dt>Store stock at least</dt><dd>{item.constraints.storeStockGte}</dd></div>
+                        <div><dt>Customer consent</dt><dd>{item.constraints.customerConsentRequired ? 'Required' : 'Not required'}</dd></div>
+                      </dl>
+                      {item.status === 'proposed' && <p className="muted-small">Operators cannot approve playbooks. A manager reviews this scope in Intelligence.</p>}
+                      <Link className="inline-link" href="/intelligence">Manager review in Intelligence <ArrowRight size={14} aria-hidden="true" /></Link>
                     </div>
                   ))}
                 </section>
