@@ -111,6 +111,7 @@ export default function Intelligence() {
       });
       approvalKeys.current.delete(playbook.id);
       setLastDecision({ playbook: response.data, decision });
+      setPlaybooks((current) => current.map((item) => item.id === response.data.id ? response.data : item));
       await refresh();
       notifyWorkflowChanged();
     } catch (reason) {
