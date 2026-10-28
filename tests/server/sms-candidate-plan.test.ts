@@ -46,6 +46,25 @@ describe('SMS candidate source review and execution gates (no SQL execution)', (
     expect(sql).not.toMatch(/net\.http|http_post|dblink|cron\./i);
     expect(sql).toContain("state not in ('ready','retry','claimed')"); expect(sql).toContain("kind='unknown'");
   });
+  it('quarantines signed callbacks contradicting either definitive HTTP rejection without reopening unsent work', () => {
+    const status = sql.split('create function ambassadors_sms_private.record_status')[1].split('create function public.ambassadors_sms_settle')[0];
+    expect(status).toContain("p.result_kind in ('retry_safe','rejected')");
+    expect(status).toMatch(/decision:='conflict'[\s\S]*if decision='conflict' then[\s\S]*set state='delivery_conflict'/);
+    const callback = sql.split('create function public.ambassadors_sms_apply_status')[1].split('create function public.ambassadors_sms_opt_out')[0];
+    expect(callback).toContain("r.state in ('retry','suppressed') and coalesce(r.result_kind,'') not in ('retry_safe','rejected')");
+    expect(fixture).toContain('for scenario in 1..4 loop');
+    for (const marker of ['HTTP_CALLBACK_REJECTION_ORDER_CONFLICT_LOST', 'REJECTION_CONFLICT_CALLBACK_REPLAY_EVENT', 'REJECTION_CONFLICT_REGRESSED', 'REJECTION_CONFLICT_RECLAIMED', 'REJECTION_SETTLEMENT_REPLAY_REGRESSED']) expect(fixture).toContain(marker);
+  });
+  it('takes every customer lock in fixed order before retention replay or UUID/limit batch selection', () => {
+    const retention = sql.split('create function public.ambassadors_sms_scrub_expired')[1];
+    const lockLoop = retention.indexOf("pg_catalog.unnest(array['maya','jordan','priya'])");
+    const replay = retention.indexOf('public.ambassadors_mutation_replay');
+    const batch = retention.indexOf('from ambassadors_sms_private.contacts');
+    expect(lockLoop).toBeGreaterThan(0); expect(lockLoop).toBeLessThan(replay); expect(replay).toBeLessThan(batch);
+    expect(retention.slice(lockLoop, replay)).toContain('order by customer_id collate "C"');
+    expect(retention.slice(lockLoop, replay)).not.toMatch(/limit p_limit|order by id/);
+    expect(retention.match(/perform ambassadors_sms_private.guard/g)).toHaveLength(1);
+  });
   it('prepares rollback-only identity, baseline, ACL, ambiguity, STOP, retry and retention checks', () => {
     expect(fixture).not.toMatch(/^\s*(create|alter|grant|drop|truncate|commit)\s/im);
     expect(fixture).toContain("current_database()<>'ambassadors_sms_outbox_test'"); expect(fixture).toContain('FRESH_EMPTY_FIXTURE_BASELINE_REQUIRED_NO_RESET');

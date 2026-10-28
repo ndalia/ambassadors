@@ -22,7 +22,7 @@ set local statement_timeout='25s';set local lock_timeout='3s';set local role ser
 do $$
 declare contact jsonb;consent jsonb;task jsonb;intent jsonb;receipt jsonb;again jsonb;work jsonb;row_state text;events_before bigint;
  account text:='ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';service text:='MGbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';sid text:='SMcccccccccccccccccccccccccccccccc';
- phone text:='+12025550123';contact_id uuid;task_id uuid;notification uuid;consent_id uuid;assertions integer:=0;
+ phone text:='+12025550123';contact_id uuid;task_id uuid;notification uuid;consent_id uuid;assertions integer:=0;scenario integer;failure jsonb;scenario_sid text;
 begin
  -- Fixed fictional numbers and attestation IDs; no Auth account, credential or provider is created.
  contact:=public.ambassadors_sms_register_contact('northline','manager_demo','maya',phone,account,service,'60000000-0000-4000-8000-000000000001',clock_timestamp()+interval '2 hours','sms-fixture-register');contact_id:=(contact->>'id')::uuid;
@@ -60,6 +60,27 @@ begin
  perform public.ambassadors_sms_apply_status('northline',notification,(work->>'attemptId')::uuid,account,service,sid,'failed','30003');
  if public.ambassadors_sms_get_receipt('northline','maya',notification)->>'state'<>'delivery_conflict' then raise exception 'TERMINAL_CONFLICT_LOST';end if;assertions:=assertions+1;
  begin perform public.ambassadors_sms_apply_status('northline',notification,(work->>'attemptId')::uuid,'ACdddddddddddddddddddddddddddddddd',service,sid,'delivered',null);raise exception 'EXPECTED_FOREIGN_ACCOUNT_DENIAL';exception when raise_exception then if sqlerrm<>'UNAUTHORIZED' then raise;end if;end;assertions:=assertions+1;
+ -- Both arrival orders for definitive retry-safe/permanent HTTP rejection versus signed delivery.
+ for scenario in 1..4 loop
+  failure:=case when scenario<=2 then '{"kind":"retry_safe","code":"TWILIO_20429"}'::jsonb else '{"kind":"rejected","code":"TWILIO_30003","optedOut":false}'::jsonb end;
+  scenario_sid:='SM'||lpad(scenario::text,32,'0');
+  consent:=public.ambassadors_sms_grant_consent('northline','maya',contact_id,600,'sms-conflict-consent-'||scenario);
+  intent:=intent||jsonb_build_object('consentId',consent->>'id','idempotencyKey','sms-conflict-enqueue-'||scenario);
+  receipt:=public.ambassadors_sms_enqueue('northline','maya',intent);notification:=(receipt->>'id')::uuid;
+  work:=public.ambassadors_sms_claim('northline','maya',notification,'sms-conflict-claim-'||scenario);
+  if not public.ambassadors_sms_begin_send('northline','maya',notification,(work->>'revision')::bigint,(work->>'attemptId')::uuid) then raise exception 'CONFLICT_FIXTURE_BEGIN_FAILED';end if;
+  if scenario%2=0 then perform public.ambassadors_sms_apply_status('northline',notification,(work->>'attemptId')::uuid,account,service,scenario_sid,'delivered',null);end if;
+  receipt:=public.ambassadors_sms_settle('northline','maya',notification,(work->>'revision')::bigint,(work->>'attemptId')::uuid,failure,clock_timestamp());
+  if scenario%2=1 then perform public.ambassadors_sms_apply_status('northline',notification,(work->>'attemptId')::uuid,account,service,scenario_sid,'delivered',null);end if;
+  if public.ambassadors_sms_get_receipt('northline','maya',notification)->>'state'<>'delivery_conflict' then raise exception 'HTTP_CALLBACK_REJECTION_ORDER_CONFLICT_LOST';end if;assertions:=assertions+1;
+  select count(*) into events_before from public.agent_events;
+  perform public.ambassadors_sms_apply_status('northline',notification,(work->>'attemptId')::uuid,account,service,scenario_sid,'delivered',null);
+  if (select count(*) from public.agent_events)<>events_before then raise exception 'REJECTION_CONFLICT_CALLBACK_REPLAY_EVENT';end if;assertions:=assertions+1;
+  perform public.ambassadors_sms_apply_status('northline',notification,(work->>'attemptId')::uuid,account,service,scenario_sid,'queued',null);
+  if public.ambassadors_sms_get_receipt('northline','maya',notification)->>'state'<>'delivery_conflict' then raise exception 'REJECTION_CONFLICT_REGRESSED';end if;assertions:=assertions+1;
+  if public.ambassadors_sms_claim('northline','maya',notification,'sms-conflict-no-resend-'||scenario) is not null then raise exception 'REJECTION_CONFLICT_RECLAIMED';end if;assertions:=assertions+1;
+  if public.ambassadors_sms_settle('northline','maya',notification,(work->>'revision')::bigint,(work->>'attemptId')::uuid,failure,clock_timestamp())->>'state'<>'delivery_conflict' then raise exception 'REJECTION_SETTLEMENT_REPLAY_REGRESSED';end if;assertions:=assertions+1;
+ end loop;
  -- Fresh consent cancels only unsent intents, and cannot reuse the previous notification.
  consent:=public.ambassadors_sms_grant_consent('northline','maya',contact_id,600,'sms-fixture-consent-two');
  intent:=intent||jsonb_build_object('consentId',consent->>'id','idempotencyKey','sms-fixture-enqueue-two');

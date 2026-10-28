@@ -291,7 +291,8 @@ returns ambassadors_sms_private.outbox language plpgsql security invoker set sea
 declare decision text;
 begin
  decision:=ambassadors_sms_private.reduce_status(p.provider_status,p_status);
- if p.provider_sid is not null and p.provider_sid<>p_sid then decision:='conflict';end if;
+ -- A signed status contradicts a definitive HTTP rejection in either arrival order.
+ if p.result_kind in ('retry_safe','rejected') or (p.provider_sid is not null and p.provider_sid<>p_sid) then decision:='conflict';end if;
  if decision='conflict' then
   update ambassadors_sms_private.outbox set state='delivery_conflict' where id=p.id returning * into p;
  elsif decision='apply' then
@@ -363,7 +364,8 @@ begin
  perform ambassadors_sms_private.guard(p_org,customer);
  select * into r from ambassadors_sms_private.outbox where id=p_id and org_id=p_org and customer_id=customer for update;
  select * into s from ambassadors_sms_private.contacts where id=r.contact_id and org_id=p_org and customer_id=customer;
- if p_account is distinct from s.account_sid or p_service is distinct from s.service_sid or r.attempt_id is distinct from p_attempt or r.state not in ('sending','unknown','accepted','delivered','failed','delivery_conflict') then
+ if p_account is distinct from s.account_sid or p_service is distinct from s.service_sid or r.attempt_id is distinct from p_attempt or r.state not in ('sending','unknown','accepted','delivered','failed','delivery_conflict','retry','suppressed')
+  or (r.state in ('retry','suppressed') and coalesce(r.result_kind,'') not in ('retry_safe','rejected')) then
   raise exception using message='UNAUTHORIZED',detail='The callback attempt is unavailable.';end if;
  if r.retain_until<=clock_timestamp() then return;end if;
  d:=encode(sha256(convert_to(jsonb_build_object('kind','status','id',p_id,'attempt',p_attempt,'account',p_account,'sid',p_sid,'status',p_status,'error',p_error)::text,'UTF8')),'hex');
@@ -404,9 +406,13 @@ declare r record;n integer:=0;k integer:=0;j integer:=0;v jsonb;req jsonb;
 begin
  if p_org is distinct from 'northline' or p_actor is distinct from 'manager_demo' or p_limit is null or p_limit not between 1 and 100 or length(coalesce(p_key,'')) not between 8 and 160 then
   raise exception using message='UNAUTHORIZED',detail='A bounded backend retention operation is required.';end if;
+ -- Lock the complete fixed demo customer set before choosing any bounded batch.
+ -- UUID ordering, p_limit and expiry changes cannot invert lock acquisition.
+ for r in select customer_id from pg_catalog.unnest(array['maya','jordan','priya']) as customers(customer_id) order by customer_id collate "C" loop
+  perform ambassadors_sms_private.guard(p_org,r.customer_id);
+ end loop;
  req:=jsonb_build_object('limit',p_limit);v:=public.ambassadors_mutation_replay(p_org,'sms_retention',p_key,req);if v is not null then return v;end if;
  for r in select id,customer_id from ambassadors_sms_private.contacts where org_id=p_org and phone_e164 is not null and verified_until<=clock_timestamp() order by id limit p_limit loop
-  perform ambassadors_sms_private.guard(p_org,r.customer_id);
   update ambassadors_sms_private.contacts set phone_e164=null,revision=revision+1 where id=r.id and phone_e164 is not null and verified_until<=clock_timestamp();
   if found then n:=n+1;end if;
   update ambassadors_sms_private.consents set revoked_at=coalesce(revoked_at,clock_timestamp()) where contact_id=r.id;
@@ -416,7 +422,6 @@ begin
  get diagnostics k=row_count;
  -- Provider IDs have a 30-day bound. Keep non-content tombstones and immutable idempotency keys.
  for r in select id,customer_id from ambassadors_sms_private.outbox where org_id=p_org and provider_sid is not null and retain_until<=clock_timestamp() order by id limit p_limit loop
-  perform ambassadors_sms_private.guard(p_org,r.customer_id);
   update ambassadors_sms_private.outbox set provider_sid=null where id=r.id and retain_until<=clock_timestamp();
   if found then j:=j+1;end if;
  end loop;

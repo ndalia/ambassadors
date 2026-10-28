@@ -140,6 +140,20 @@ states do not regress delivery. Conflicting terminal observations/SIDs retain
 is never inferred from message delivery. SMS SQL does not mutate `agent_tasks`,
 orders, inventory, action receipts or the A2A exchange journal.
 
+Retention acquires the complete fixed demo customer set (`jordan`, `maya`,
+`priya`, ordered with C collation) before mutation replay or any batch selection.
+Every batch size therefore takes the same lock order, independent of contact or
+outbox UUIDs and which records have expired. This deliberately serializes
+retention across the three demo customers; ordinary single-customer operations
+retain their existing scope. No new global role, table or scheduler is added.
+
+A definitive HTTP `retry_safe`/`rejected` result followed by a same-attempt signed
+status now records `delivery_conflict`, just as callback-before-rejection does.
+The callback remains auditable without replacing the stored provider status with
+a fabricated acceptance/delivery. Retry/suppressed rows accept such evidence only
+when they contain that definitive result; unsent suppressed work stays denied.
+Conflict cannot be reclaimed, and settlement/callback replays cannot reopen it.
+
 Events attribute manager attestations, customer consent and backend delivery work separately. They carry only customer/notification/task/attempt/reference IDs, revision,
 bounded delivery/result kind and error code. Settlements and callback dedupe
 write audit evidence in the same transaction. Actual audit consistency, lock
@@ -201,6 +215,21 @@ After a separate explicit approval of the exact candidate/hash/permissions:
 
 No step above was executed in this source turn. No local/hosted database was
 connected; prior local DB audit baselines and PR snapshots remain untouched.
+
+## Prepared contention verification (not executed)
+
+On the separately approved fresh local target only, create rollback-scoped
+expired records whose contact and outbox UUID orders disagree across customers.
+Use two owner-controlled sessions and distinct retention keys: A with limit 1,
+B with limit 100. A first acquires the three SMS customer advisory locks in C
+order and remains in its transaction. Start B's retention call with bounded
+statement/lock timeouts; inspect `pg_locks`/`pg_stat_activity` read-only to confirm
+B waits at the first customer lock before changing any row. Roll A back, require
+B to finish without deadlock, then roll B back. Repeat with the session limits
+swapped and fresh keys. Verify the same customer/stock/audit hashes and no leaked
+SMS/receipt rows or sessions. Do not commit fixture records or change production
+clocks. The source invariant checks the pre-lock order; it is not a substitute
+for this two-session test, SQL compilation or crash/restart verification.
 
 ## SDK and minimal demo setup still needed
 
