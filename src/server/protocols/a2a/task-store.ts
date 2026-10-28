@@ -2,28 +2,13 @@ import { Buffer } from 'node:buffer';
 import { TaskState, type ListTasksRequest, type ListTasksResponse, type Task } from '@a2a-js/sdk';
 import { RequestMalformedError } from '@a2a-js/sdk/errors';
 import type { ServerCallContext, TaskStore } from '@a2a-js/sdk/server';
-import { z } from 'zod';
 import { ORG_ID, rpc } from '../../db';
 import type { ExternalAgentPrincipal } from '../../policies/external-agent';
 import { EXTERNAL_AGENT_CONTEXT_KEY } from './recommendation-executor';
+import { A2A_CHECKPOINT_CONTEXT_KEY } from './checkpoint-context';
+import { durableSnapshot, taskFromSnapshot } from './task-snapshot';
 
 const allowedCustomers = new Set(['maya', 'jordan', 'priya']);
-const terminalStates = new Set<TaskState>([
-  TaskState.TASK_STATE_COMPLETED,
-  TaskState.TASK_STATE_FAILED,
-  TaskState.TASK_STATE_CANCELED,
-  TaskState.TASK_STATE_REJECTED,
-]);
-
-const proposalResponseSchema = z.object({
-  proposals: z.array(z.object({
-    productId: z.string().min(1).max(100),
-    priceCents: z.number().int().positive(),
-    rationale: z.string().min(1).max(300),
-  }).strict()).max(3),
-  requiresCustomerApproval: z.literal(true),
-  simulated: z.literal(true),
-}).strict();
 
 type CustomerScope = { orgId: string; customerId: string };
 
@@ -38,74 +23,6 @@ function scopeFromContext(context: ServerCallContext): CustomerScope | undefined
     return undefined;
   }
   return { orgId: principal.orgId, customerId: principal.customerId };
-}
-
-function taskKey(scope: CustomerScope, taskId: string): string {
-  return JSON.stringify([scope.orgId, scope.customerId, taskId]);
-}
-
-function safeArtifacts(artifacts: Task['artifacts']): Task['artifacts'] {
-  const artifact = artifacts?.find((candidate) => candidate.artifactId === 'recommendation-proposals');
-  if (!artifact) return [];
-
-  const part = artifact.parts?.find((candidate) => candidate.mediaType === 'application/json' && candidate.content?.$case === 'data');
-  if (!part || part.content?.$case !== 'data') return [];
-  const parsed = proposalResponseSchema.safeParse(part.content.value);
-  if (!parsed.success) return [];
-
-  return [{
-    artifactId: 'recommendation-proposals',
-    name: 'Personalized product proposals',
-    description: 'Simulated recommendations that require separate customer approval.',
-    parts: [{ content: { $case: 'data', value: parsed.data }, mediaType: 'application/json', filename: '', metadata: undefined }],
-    metadata: { simulated: true, requiresCustomerApproval: true },
-    extensions: [],
-  }];
-}
-
-function durableSnapshot(task: Task): Task | undefined {
-  const status = task.status;
-  if (!status || !terminalStates.has(status.state)) return undefined;
-  if (!task.id || task.id.length > 200 || !task.contextId || task.contextId.length > 200
-    || !status.timestamp || !Number.isFinite(Date.parse(status.timestamp))) {
-    throw new RequestMalformedError('A completed A2A task is missing a valid identifier or status timestamp.');
-  }
-
-  return {
-    id: task.id,
-    contextId: task.contextId,
-    status: { state: status.state, timestamp: status.timestamp, message: undefined },
-    artifacts: safeArtifacts(task.artifacts ?? []),
-    history: [],
-    metadata: { simulated: true, transportTaskDurability: 'durable_task_snapshot' },
-  };
-}
-
-function activeSnapshot(task: Task): Task {
-  const status = task.status;
-  if (!status || !task.id || task.id.length > 200 || !task.contextId || task.contextId.length > 200
-    || !status.timestamp || !Number.isFinite(Date.parse(status.timestamp))) {
-    throw new RequestMalformedError('An active A2A task is missing a valid identifier or status timestamp.');
-  }
-
-  return {
-    id: task.id,
-    contextId: task.contextId,
-    status: { state: status.state, timestamp: status.timestamp, message: undefined },
-    artifacts: safeArtifacts(task.artifacts ?? []),
-    history: [],
-    metadata: { simulated: true, transportTaskDurability: 'active_in_process' },
-  };
-}
-
-function taskFromSnapshot(value: unknown): Task | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const task = value as Task;
-  try {
-    return durableSnapshot(task);
-  } catch {
-    return undefined;
-  }
 }
 
 function encodePageToken(timestamp: string, id: string): string {
@@ -140,18 +57,14 @@ function statusTimestampAfter(value: string | undefined): string | null {
 type TaskListSnapshot = { tasks?: unknown; totalSize?: unknown };
 
 export class DurableA2ATaskStore implements TaskStore {
-  private readonly activeTasks = new Map<string, Task>();
-
   async save(task: Task, context: ServerCallContext): Promise<void> {
     const scope = scopeFromContext(context);
     if (!scope) throw new RequestMalformedError('A trusted customer scope is required for task storage.');
 
-    const key = taskKey(scope, task.id);
+    if (context.state.has(A2A_CHECKPOINT_CONTEXT_KEY)) return;
+
     const snapshot = durableSnapshot(task);
-    if (!snapshot) {
-      this.activeTasks.set(key, activeSnapshot(task));
-      return;
-    }
+    if (!snapshot) throw new RequestMalformedError('The A2A task snapshot is invalid or contains unsupported data.');
 
     await rpc<void>('ambassadors_a2a_task_save', {
       p_org: scope.orgId,
@@ -159,15 +72,11 @@ export class DurableA2ATaskStore implements TaskStore {
       p_task: snapshot,
     });
     task.metadata = snapshot.metadata;
-    this.activeTasks.delete(key);
   }
 
   async load(taskId: string, context: ServerCallContext): Promise<Task | undefined> {
     const scope = scopeFromContext(context);
     if (!scope) return undefined;
-
-    const active = this.activeTasks.get(taskKey(scope, taskId));
-    if (active) return structuredClone(active);
 
     const snapshot = await rpc<unknown>('ambassadors_a2a_task_load', {
       p_org: scope.orgId,
