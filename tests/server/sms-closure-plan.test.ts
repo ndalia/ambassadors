@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 const script = new URL('../../scripts/verify-sms-closure.py', import.meta.url).pathname;
 const source = readFileSync(script, 'utf8');
-const env = { PATH: '/opt/homebrew/bin:/usr/bin:/bin', HOME: '/Users/neha' };
+const env: NodeJS.ProcessEnv = { PATH: '/opt/homebrew/bin:/usr/bin:/bin', HOME: '/Users/neha', NODE_ENV: 'test' };
 describe('rollback-only SMS closure harness gates', () => {
   it('defaults to a source-only plan with the exact approved hashes', () => {
     const result = spawnSync('/opt/homebrew/bin/python3', [script], { env, encoding: 'utf8' });
