@@ -422,6 +422,133 @@ describe.skipIf(!database)('customer agent persistence', () => {
       where c.id=${quote(foreignConsent.id)}::uuid and m.id=${quote(foreignMemory.id)}::uuid;`)).toBe(true);
   });
 
+  it('rejects wrong-organization memory and task RPCs without changing customer rows, receipts, or events', () => {
+    bootstrapSql('maya');
+    const consent = grantConsent('maya') as { id: string };
+    saveMemory('maya', consent.id, 'preferred_styles', ['minimal']);
+    const task = createTask('maya');
+    const queuedPayload = {
+      expectedVersion: task.version, brainRevision: task.brainRevision, memoryConsentId: task.memoryConsentId,
+      state: 'running', checkpoint: {
+        step: 'profile_loaded', brainRevision: task.brainRevision, memoryConsentId: task.memoryConsentId,
+      }, idempotencyKey: idempotencyKey('wrong-org-advance'),
+    };
+    const before = sql<Record<string, number>>(`select jsonb_build_object(
+      'customers',(select count(*) from public.customers where org_id in ('northline','other-org')),
+      'agents',(select count(*) from public.customer_agents where org_id in ('northline','other-org')),
+      'consents',(select count(*) from public.agent_memory_consents where org_id in ('northline','other-org')),
+      'memories',(select count(*) from public.agent_memories where org_id in ('northline','other-org')),
+      'tasks',(select count(*) from public.agent_tasks where org_id in ('northline','other-org')),
+      'confirmationReceipts',(select count(*) from public.customer_agent_receipts where org_id in ('northline','other-org')),
+      'mutationReceipts',(select count(*) from public.mutation_receipts where org_id in ('northline','other-org')),
+      'events',(select count(*) from public.agent_events where org_id in ('northline','other-org'))
+    );`);
+
+    expect(() => rpc('ambassadors_get_customer_agent_brain', `${quote('other-org')},${quote('maya')}`))
+      .toThrow('UNAUTHORIZED');
+    expect(() => rpc('ambassadors_save_agent_memory', `${quote('other-org')},${quote('maya')},${json({
+      consentId: consent.id, key: 'preferred_styles', value: ['classic'], idempotencyKey: idempotencyKey('wrong-org-memory'),
+    })}`)).toThrow('INVALID_INPUT');
+    expect(() => rpc('ambassadors_get_agent_task', `${quote('other-org')},${quote('maya')},${quote(task.id)}::uuid`))
+      .toThrow('INVALID_INPUT');
+    expect(() => rpc('ambassadors_advance_agent_task', `${quote('other-org')},${quote('maya')},${quote(task.id)}::uuid,${json(queuedPayload)}`))
+      .toThrow('INVALID_INPUT');
+    expect(() => rpc('ambassadors_cancel_agent_task', `${quote('other-org')},${quote('maya')},${quote(task.id)}::uuid,${json({
+      expectedVersion: task.version, idempotencyKey: idempotencyKey('wrong-org-cancel'),
+    })}`)).toThrow('INVALID_INPUT');
+
+    const after = sql<Record<string, number>>(`select jsonb_build_object(
+      'customers',(select count(*) from public.customers where org_id in ('northline','other-org')),
+      'agents',(select count(*) from public.customer_agents where org_id in ('northline','other-org')),
+      'consents',(select count(*) from public.agent_memory_consents where org_id in ('northline','other-org')),
+      'memories',(select count(*) from public.agent_memories where org_id in ('northline','other-org')),
+      'tasks',(select count(*) from public.agent_tasks where org_id in ('northline','other-org')),
+      'confirmationReceipts',(select count(*) from public.customer_agent_receipts where org_id in ('northline','other-org')),
+      'mutationReceipts',(select count(*) from public.mutation_receipts where org_id in ('northline','other-org')),
+      'events',(select count(*) from public.agent_events where org_id in ('northline','other-org'))
+    );`);
+    expect(after).toEqual(before);
+    expect(sql<number>(`select (select count(*) from public.customers where org_id='other-org')
+      + (select count(*) from public.customer_agents where org_id='other-org')
+      + (select count(*) from public.agent_memory_consents where org_id='other-org')
+      + (select count(*) from public.agent_memories where org_id='other-org')
+      + (select count(*) from public.agent_tasks where org_id='other-org')
+      + (select count(*) from public.customer_agent_receipts where org_id='other-org')
+      + (select count(*) from public.mutation_receipts where org_id='other-org')
+      + (select count(*) from public.agent_events where org_id='other-org');`)).toBe(0);
+  });
+
+  it('does not let a foreign customer advance or cancel the owner’s queued task', () => {
+    bootstrapSql('maya');
+    bootstrapSql('jordan');
+    const task = createTask('maya');
+    const before = sql<Record<string, unknown>>(`select jsonb_build_object(
+      'state',state,'version',version,'brainRevision',brain_revision,'memoryConsentId',memory_consent_id,
+      'checkpoint',checkpoint_json,'receipt',receipt_json,'updatedAt',updated_at
+    ) from public.agent_tasks where org_id='northline' and customer_id='maya' and id=${quote(task.id)}::uuid;`);
+    const queuedPayload = {
+      expectedVersion: task.version, brainRevision: task.brainRevision, memoryConsentId: task.memoryConsentId,
+      state: 'running', checkpoint: {
+        step: 'profile_loaded', brainRevision: task.brainRevision, memoryConsentId: task.memoryConsentId,
+      }, idempotencyKey: idempotencyKey('foreign-task-advance'),
+    };
+
+    expect(() => advanceTask('jordan', task.id, queuedPayload)).toThrow('NOT_FOUND');
+    expect(() => cancelTask('jordan', task.id, task.version, idempotencyKey('foreign-task-cancel'))).toThrow('NOT_FOUND');
+
+    const after = sql<Record<string, unknown>>(`select jsonb_build_object(
+      'state',state,'version',version,'brainRevision',brain_revision,'memoryConsentId',memory_consent_id,
+      'checkpoint',checkpoint_json,'receipt',receipt_json,'updatedAt',updated_at
+    ) from public.agent_tasks where org_id='northline' and customer_id='maya' and id=${quote(task.id)}::uuid;`);
+    expect(after).toEqual(before);
+    expect(sql<number>(`select count(*) from public.mutation_receipts
+      where org_id='northline' and action in ('agent_task_advance:jordan','agent_task_cancel:jordan')
+        and response_json->>'id'=${quote(task.id)};`)).toBe(0);
+    expect(sql<number>(`select count(*) from public.agent_events
+      where org_id='northline' and redacted_data->>'taskId'=${quote(task.id)}
+        and event_type in ('customer_agent_task_checkpointed','customer_agent_task_canceled');`)).toBe(0);
+  });
+
+  it('scrubs expired memory and its replay value while preserving content-free provenance', () => {
+    bootstrapSql('maya');
+    const consent = grantConsent('maya', idempotencyKey('expired-memory-consent'), 60) as { id: string };
+    const saveKey = idempotencyKey('expired-memory-save');
+    const saved = saveMemory('maya', consent.id, 'preferred_colors', ['navy'], {}, saveKey) as {
+      id: string; value: string[]; revision: number; provenance: { receiptId: string };
+    };
+    sql(`update public.agent_memory_consents set expires_at=clock_timestamp()-interval '1 second'
+      where org_id='northline' and customer_id='maya' and id=${quote(consent.id)}::uuid;`);
+
+    const brain = readBrain('maya');
+    expect(brain.memoryConsentId).toBeNull();
+    expect(brain.memories).toEqual([]);
+    const persisted = sql<Record<string, unknown>>(`select jsonb_build_object(
+      'status',m.status,'value',m.value_json,'key',m.memory_key,'revision',m.revision,
+      'consentId',m.memory_consent_id,'sourceType',m.source_type,'sourceActorId',m.source_actor_id,
+      'sourceReceiptId',m.source_receipt_id,'receiptKind',r.kind,'receiptAction',r.action,'receiptStatus',r.status
+    ) from public.agent_memories m join public.customer_agent_receipts r on r.id=m.source_receipt_id
+      where m.org_id='northline' and m.customer_id='maya' and m.id=${quote(saved.id)}::uuid;`);
+    expect(persisted).toMatchObject({
+      status: 'expired', value: [], key: 'preferred_colors', revision: saved.revision,
+      consentId: consent.id, sourceType: 'customer_confirmation', sourceActorId: 'maya',
+      sourceReceiptId: saved.provenance.receiptId, receiptKind: 'customer_confirmation',
+      receiptAction: 'memory_saved', receiptStatus: 'persisted',
+    });
+    expect(sql<boolean>(`select not (response_json ? 'value') from public.mutation_receipts
+      where org_id='northline' and action='agent_memory_save:maya' and idempotency_key=${quote(saveKey)}
+        and response_json->>'id'=${quote(saved.id)};`)).toBe(true);
+    expect(sql<number>(`select count(*) from public.agent_events where org_id='northline'
+      and event_type='agent_memory_consent_expired' and redacted_data->>'expiredConsentCount'='1'
+        and redacted_data->>'scrubbedMemoryCount'='1';`)).toBe(1);
+    expect(sql<string>(`select to_json(coalesce(string_agg(redacted_data::text, ' '), ''))::text
+      from public.agent_events where org_id='northline' and event_type like 'agent_memory_%';`)).not.toContain('navy');
+
+    expect(() => saveMemory('maya', consent.id, 'preferred_colors', ['navy'], {}, saveKey)).toThrow('CONSENT_REQUIRED');
+    expect(sql<boolean>(`select not (response_json ? 'value') from public.mutation_receipts
+      where org_id='northline' and action='agent_memory_save:maya' and idempotency_key=${quote(saveKey)}
+        and response_json->>'id'=${quote(saved.id)};`)).toBe(true);
+  });
+
   it('keeps task ownership private, supports cancellation, and does not turn tasks into orders', () => {
     const task = createTask('maya');
     expect(() => readTask('jordan', task.id)).toThrow('NOT_FOUND');
