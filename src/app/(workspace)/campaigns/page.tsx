@@ -101,12 +101,19 @@ export default function Campaigns() {
 
   async function handlePreview(customerId: string) {
     if (launchSeenInBrowser || campaignAlreadySent || launchReceipt) return;
-    setPreviews((current) => ({ ...current, [customerId]: { busy: true } }));
+    const previous = previews[customerId];
+    setPreviews((current) => ({ ...current, [customerId]: { ...previous, busy: true } }));
     try {
       const response = await previewCampaign({ campaignId: 'fall-edit', customerId });
       setPreviews((current) => ({ ...current, [customerId]: { result: response.data } }));
       if (response.dataMode !== 'unknown') setDataMode(response.dataMode);
     } catch (reason) {
+      // The preview endpoint only conflicts once the campaign has launched; keep the saved snapshot and lock the controls.
+      if (reason instanceof ApiError && reason.code === 'CONFLICT') {
+        setCampaignAlreadySent(true);
+        setPreviews((current) => ({ ...current, [customerId]: { result: previous?.result } }));
+        return;
+      }
       setPreviews((current) => ({ ...current, [customerId]: { error: errorMessage(reason) } }));
     }
   }
@@ -158,7 +165,7 @@ export default function Campaigns() {
             </span>
           </div>
           {readbackWarning && <div className="notice" role="status">{readbackWarning}</div>}
-          {campaignAlreadySent && <div className="notice" role="status">The Fall Edit has already been sent. No new launch was recorded, and the API did not return the original launch receipt.</div>}
+          {campaignAlreadySent && <div className="notice" role="status">The Fall Edit has already been sent, so previews are frozen and it cannot be launched again. No new launch was recorded; the saved recommendations below are the ones customers received.</div>}
           {launchSeenInBrowser && !launchReceipt && <div className="notice" role="status">This browser already received a simulated launch response. This view does not include campaign launch readback, so previews and launch stay disabled after refresh.</div>}
           {launchSeenInBrowser && <div className="muted-small campaign-readback-note">If another browser launched The Fall Edit, reset only the isolated UI demo seed before starting this campaign again.</div>}
           {loading ? <div className="panel loading-state" role="status">Loading campaign customers and catalog…</div> : (
