@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowRight, Check, X } from 'lucide-react';
 import { PageTitle } from '@/components/PageTitle';
 import { MetricCard } from '@/components/MetricCard';
 import { useDemoSession } from '@/components/DemoSessionProvider';
@@ -17,9 +18,11 @@ import {
   notifyWorkflowChanged,
   type DataMode,
 } from '@/lib/api-client';
+import { failureShare, formatCode } from '@/lib/client/dashboard-format';
+import { learningStage, learningStages } from '@/lib/client/learning-stage';
 import type { AgentRun, DashboardMetrics, HumanCase, Playbook } from '@/contracts';
 
-const DEFAULT_NOTES = 'Reviewed scope and verified consent, stock, and price checks remain mandatory.';
+type Decision = 'approve' | 'reject';
 
 export default function Intelligence() {
   const { persona } = useDemoSession();
@@ -28,10 +31,12 @@ export default function Intelligence() {
   const [cases, setCases] = useState<HumanCase[]>([]);
   const [runs, setRuns] = useState<Record<string, AgentRun>>({});
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [reviewed, setReviewed] = useState<Record<string, boolean>>({});
   const [dataMode, setDataMode] = useState<DataMode>('unknown');
   const [loading, setLoading] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busy, setBusy] = useState<{ id: string; decision: Decision } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [lastDecision, setLastDecision] = useState<{ playbook: Playbook; decision: Decision } | null>(null);
   const approvalKeys = useRef(new Map<string, { signature: string; key: string }>());
 
   const refresh = useCallback(async () => {
@@ -88,34 +93,37 @@ export default function Intelligence() {
     return () => { active = false; };
   }, [persona, dataMode, playbooks, cases]);
 
-  async function submitApproval(event: FormEvent<HTMLFormElement>, playbook: Playbook) {
-    event.preventDefault();
-    const reviewNotes = (notes[playbook.id] ?? DEFAULT_NOTES).trim();
-    if (persona !== 'manager_demo' || dataMode !== 'live_demo' || reviewNotes.length < 10) return;
+  async function submitDecision(playbook: Playbook, decision: Decision) {
+    const reviewNotes = (notes[playbook.id] ?? '').trim();
+    if (persona !== 'manager_demo' || dataMode !== 'live_demo' || reviewNotes.length < 10 || !reviewed[playbook.id]) return;
+    const signature = decision + '\n' + reviewNotes;
     const previous = approvalKeys.current.get(playbook.id);
-    const idempotencyKey = previous?.signature === reviewNotes ? previous.key : createIdempotencyKey('playbook-approve');
-    approvalKeys.current.set(playbook.id, { signature: reviewNotes, key: idempotencyKey });
-    setBusyId(playbook.id);
+    const idempotencyKey = previous?.signature === signature ? previous.key : createIdempotencyKey('playbook-' + decision);
+    approvalKeys.current.set(playbook.id, { signature, key: idempotencyKey });
+    setBusy({ id: playbook.id, decision });
     setError(null);
     try {
-      await approvePlaybook(playbook.id, {
+      const response = await approvePlaybook(playbook.id, {
         approverId: 'manager_demo',
-        decision: 'approve',
+        decision,
         notes: reviewNotes,
         idempotencyKey,
       });
       approvalKeys.current.delete(playbook.id);
+      setLastDecision({ playbook: response.data, decision });
       await refresh();
       notifyWorkflowChanged();
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
-      setBusyId(null);
+      setBusy(null);
     }
   }
 
   const canRead = isStaffPersona(persona);
-  const canApprove = persona === 'manager_demo' && dataMode === 'live_demo';
+  const canDecide = persona === 'manager_demo' && dataMode === 'live_demo';
+  const live = dataMode === 'live_demo';
+  const reuseCount = metrics?.automatedPlaybookReuses ?? 0;
 
   return (
     <>
@@ -126,77 +134,160 @@ export default function Intelligence() {
       />
       {!persona && <div className="notice" role="status">Choose an operator or manager persona in the header to load workflow learning.</div>}
       {persona && !canRead && <div className="notice" role="status">Metrics and playbooks are available to staff. Switch to Demo operator or Demo manager.</div>}
+      {persona === 'operator_demo' && <div className="notice" role="status">Operators can view proposals but cannot approve them. Switch to Demo manager to review.</div>}
       {error && <div className="error-banner" role="alert">{error}</div>}
+      {lastDecision && (
+        <div className={lastDecision.decision === 'approve' ? 'success-panel' : 'notice'} role="status">
+          <strong>{lastDecision.decision === 'approve' ? 'Manager approval recorded.' : 'Playbook rejected.'}</strong>
+          <p>{formatCode(lastDecision.playbook.code)} is now <code>{lastDecision.playbook.status}</code>{lastDecision.playbook.status === 'approved' ? (lastDecision.playbook.enabled ? ' and enabled' : ' but not enabled') : ''}{lastDecision.playbook.approvedBy ? ' · recorded by ' + lastDecision.playbook.approvedBy : ''}.</p>
+        </div>
+      )}
       {canRead && (
         <>
           <div className="data-toolbar">
-            <span className={dataMode === 'live_demo' ? 'source-badge live' : 'source-badge'}>
-              {dataMode === 'live_demo' ? 'Event-derived persisted metrics' : dataMode === 'seeded' ? 'Seeded illustrative metrics · approvals disabled' : 'Data source not reported'}
+            <span className={live ? 'source-badge live' : 'source-badge'}>
+              {live ? 'Event-derived persisted metrics' : dataMode === 'seeded' ? 'Seeded illustrative metrics · approvals disabled' : 'Data source not reported'}
             </span>
           </div>
           {loading && !metrics ? <div className="panel loading-state" role="status">Loading workflow metrics and playbooks…</div> : metrics && (
             <>
-              <section className="metric-grid">
-                <MetricCard label="Requests" value={metrics.totalRequests} sub={dataMode === 'live_demo' ? 'Derived from persisted events' : 'Illustrative sample'} />
+              <section className="metric-grid" aria-label="Learning metrics">
+                <MetricCard label="Requests" value={metrics.totalRequests} sub={live ? 'Derived from persisted events' : 'Illustrative sample'} />
                 <MetricCard label="Completed outcomes" value={metrics.completedOutcomes} sub="Receipt-backed outcomes" />
                 <MetricCard label="Operator minutes" value={metrics.operatorMinutes} sub="Database RPC elapsed estimate" />
-                <MetricCard label="Approved reuses" value={metrics.automatedPlaybookReuses} sub="Recorded playbook reuse events" />
+                <MetricCard label="Approved reuses" value={reuseCount} sub="Recorded playbook reuse events" />
               </section>
-              <div className="two-up">
-                <section className="panel">
-                  <div className="eyebrow">ROOT-CAUSE INTELLIGENCE</div>
-                  <h2>Top failure modes</h2>
-                  {metrics.topFailureCodes.length ? metrics.topFailureCodes.map((item) => (
-                    <div className="data-row" key={item.code}><span>{item.code.replaceAll('_', ' ')}</span><strong>{item.count}</strong></div>
-                  )) : <p className="empty-state">No recorded failure codes.</p>}
-                </section>
-                <section className="panel">
-                  <div className="eyebrow">SAFE WORKFLOW LEARNING</div>
-                  <h2>Proposed playbooks</h2>
-                  {playbooks.length ? playbooks.map((playbook) => {
-                    const sourceCase = cases.find((item) => item.id === playbook.sourceCaseId);
-                    const sourceRun = runs[playbook.id];
-                    const reviewNotes = notes[playbook.id] ?? DEFAULT_NOTES;
-                    return (
-                      <article className="playbook" key={playbook.id}>
-                        <strong>{playbook.code.replaceAll('_', ' ')}</strong>
-                        <p>{playbook.description}</p>
-                        <span className="tag">{playbook.status} · {playbook.enabled ? 'enabled' : 'not active'}</span>
-                        <dl className="scope-list">
-                          <div><dt>Maximum order value</dt><dd>{'$' + (playbook.constraints.maxOrderValueCents / 100).toFixed(2)}</dd></div>
-                          <div><dt>Minimum store stock</dt><dd>{playbook.constraints.storeStockGte}</dd></div>
-                          <div><dt>Customer consent</dt><dd>{playbook.constraints.customerConsentRequired ? 'Required' : 'Not required'}</dd></div>
-                          <div><dt>Source case</dt><dd>{sourceCase ? sourceCase.id : playbook.sourceCaseId}</dd></div>
-                          {playbook.approvedBy && <div><dt>Approved by</dt><dd>{playbook.approvedBy}</dd></div>}
-                        </dl>
-                        {sourceRun && <div className="approval-event">
-                          <strong>Source run event trace</strong>
-                          {sourceRun.events.filter((item) => item.type === 'human_resolved' || item.type === 'playbook_proposed' || item.type === 'playbook_approved').map((item) => (
+
+              <section className="panel" aria-labelledby="playbooks-title">
+                <div className="panel-heading">
+                  <div><div className="eyebrow">Safe workflow learning</div><h2 id="playbooks-title">Proposed playbooks</h2></div>
+                  <span className="muted-small">{playbooks.length} total · {playbooks.filter((item) => item.status === 'proposed').length} awaiting review</span>
+                </div>
+                {playbooks.length ? playbooks.map((playbook) => {
+                  const sourceCase = cases.find((item) => item.id === playbook.sourceCaseId);
+                  const sourceRun = runs[playbook.id];
+                  const reviewNotes = notes[playbook.id] ?? '';
+                  const stage = learningStage(playbook, sourceRun, reuseCount);
+                  const isBusy = busy?.id === playbook.id;
+                  const decisionReady = canDecide && !isBusy && reviewed[playbook.id] && reviewNotes.trim().length >= 10;
+                  return (
+                    <article className="playbook-card" key={playbook.id} aria-labelledby={'pb-' + playbook.id}>
+                      <div className="playbook-card-head">
+                        <div>
+                          <strong id={'pb-' + playbook.id}>{formatCode(playbook.code)}</strong>
+                          <p>{playbook.description}</p>
+                        </div>
+                        <span className={`status-tag status-${playbook.status}`}>{playbook.status}{playbook.status === 'approved' ? (playbook.enabled ? ' · enabled' : ' · disabled') : playbook.status === 'proposed' ? ' · not active' : ''}</span>
+                      </div>
+
+                      <ol className="loop-stages" aria-label="Learning loop progress">
+                        {learningStages.map((label, index) => (
+                          <li key={label} className={index <= stage ? 'done' : index === stage + 1 && playbook.status !== 'rejected' ? 'next' : ''} aria-current={index === stage ? 'step' : undefined}>
+                            <span>{index + 1}</span>{label}
+                          </li>
+                        ))}
+                      </ol>
+
+                      <div className="playbook-columns">
+                        <div>
+                          <div className="eyebrow">Verified scope</div>
+                          <dl className="scope-list">
+                            <div><dt>Maximum order value</dt><dd>{'$' + (playbook.constraints.maxOrderValueCents / 100).toFixed(2)}</dd></div>
+                            <div><dt>Minimum store stock</dt><dd>{playbook.constraints.storeStockGte}</dd></div>
+                            <div><dt>Customer consent</dt><dd>{playbook.constraints.customerConsentRequired ? 'Required' : 'Not required'}</dd></div>
+                            {playbook.approvedBy && <div><dt>Approved by</dt><dd>{playbook.approvedBy}</dd></div>}
+                          </dl>
+                        </div>
+                        <div>
+                          <div className="eyebrow">Provenance</div>
+                          <dl className="scope-list">
+                            <div><dt>Source case</dt><dd>{playbook.sourceCaseId}</dd></div>
+                            {sourceCase && <div><dt>Failure</dt><dd>{sourceCase.failureCode}</dd></div>}
+                            {sourceCase && <div><dt>Customer</dt><dd>{sourceCase.customerId}</dd></div>}
+                            {sourceCase?.operatorMinutes !== undefined && <div><dt>Operator effort</dt><dd>{sourceCase.operatorMinutes} min</dd></div>}
+                          </dl>
+                          {sourceCase?.resolution && <p className="provenance-quote">“{sourceCase.resolution}”</p>}
+                        </div>
+                      </div>
+
+                      {sourceRun && (
+                        <div className="approval-event">
+                          <strong>Source run trace</strong>
+                          {sourceRun.events.filter((item) => ['tool_failed', 'human_resolved', 'playbook_proposed', 'playbook_approved'].includes(item.type)).map((item) => (
                             <p key={item.id}>{item.type.replaceAll('_', ' ')} · {item.summary}</p>
                           ))}
-                        </div>}
-                        {playbook.status === 'proposed' && (
-                          <form className="approval-form" onSubmit={(event) => void submitApproval(event, playbook)}>
-                            <label>Manager review notes
-                              <textarea value={reviewNotes} onChange={(event) => setNotes((current) => ({ ...current, [playbook.id]: event.target.value }))} minLength={10} maxLength={2000} required />
-                            </label>
-                            <button className="button button-primary" type="submit" disabled={!canApprove || busyId === playbook.id || reviewNotes.trim().length < 10}>
-                              {busyId === playbook.id ? 'Recording manager approval…' : 'Approve as manager'}
+                        </div>
+                      )}
+
+                      {playbook.status === 'proposed' && (
+                        <form className="approval-form" onSubmit={(event) => { event.preventDefault(); void submitDecision(playbook, 'approve'); }}>
+                          <div className="eyebrow">Manager review</div>
+                          <label>Review notes
+                            <textarea value={reviewNotes} onChange={(event) => setNotes((current) => ({ ...current, [playbook.id]: event.target.value }))} minLength={10} maxLength={2000} required placeholder="Record why this scope is safe: limits checked, consent and stock checks still enforced." aria-describedby={'notes-hint-' + playbook.id} />
+                            <small className="field-hint" id={'notes-hint-' + playbook.id}>{reviewNotes.trim().length}/2000 · at least 10 characters</small>
+                          </label>
+                          <label className="confirmation-check">
+                            <input type="checkbox" checked={Boolean(reviewed[playbook.id])} onChange={(event) => setReviewed((current) => ({ ...current, [playbook.id]: event.target.checked }))} disabled={!canDecide} />
+                            <span>I reviewed the scope above. Approval lets matching requests within these limits complete without an operator; consent, price and stock are still checked on every request.</span>
+                          </label>
+                          <div className="decision-row">
+                            <button className="button button-secondary" type="button" onClick={() => void submitDecision(playbook, 'reject')} disabled={!decisionReady}>
+                              <X size={15} aria-hidden="true" /> {isBusy && busy?.decision === 'reject' ? 'Recording rejection…' : 'Reject'}
                             </button>
-                            {!canApprove && <small className="muted-small">{dataMode !== 'live_demo' ? 'Approval requires the isolated persisted demo database.' : 'Switch to Demo manager. The server independently checks this role.'}</small>}
-                          </form>
-                        )}
-                      </article>
-                    );
-                  }) : <p className="empty-state">No playbook proposals are recorded.</p>}
+                            <button className="button button-primary" type="submit" disabled={!decisionReady}>
+                              <Check size={15} aria-hidden="true" /> {isBusy && busy?.decision === 'approve' ? 'Recording approval…' : 'Approve as manager'}
+                            </button>
+                          </div>
+                          {!canDecide && <small className="muted-small">{!live ? 'Decisions require the isolated persisted demo database.' : 'Switch to Demo manager. The server independently checks this role.'}</small>}
+                        </form>
+                      )}
+                    </article>
+                  );
+                }) : <p className="empty-state">No playbook proposals are recorded. One is proposed when an operator resolves a case.</p>}
+              </section>
+
+              <div className="two-up">
+                <section className="panel" aria-labelledby="compare-title">
+                  <div className="eyebrow">Before and after approval</div>
+                  <h2 id="compare-title">Needed a human → automatic</h2>
+                  <div className="compare-grid">
+                    <div className="compare-col compare-before">
+                      <small>First request</small>
+                      <strong>Escalated to an operator</strong>
+                      <ul>
+                        <li>{metrics.escalations} {metrics.escalations === 1 ? 'escalation' : 'escalations'} recorded</li>
+                        <li>{metrics.operatorMinutes} operator minutes</li>
+                        <li>Case + evidence + proposed rule</li>
+                      </ul>
+                    </div>
+                    <div className="compare-col compare-after">
+                      <small>Matching request after approval</small>
+                      <strong>{reuseCount > 0 ? 'Completed by the playbook' : 'Not yet observed'}</strong>
+                      <ul>
+                        <li>{reuseCount} recorded playbook {reuseCount === 1 ? 'reuse' : 'reuses'}</li>
+                        <li>Fresh customer consent each time</li>
+                        <li>Receipt required to count as completed</li>
+                      </ul>
+                    </div>
+                  </div>
+                  <p className="muted-small">After approval, select Maya Chen in the header and request the same product again. The customer flow issues new scoped consent before calling the automatic retry endpoint.</p>
+                  <Link className="inline-link" href="/customers/maya">Open Maya&apos;s customer experience <ArrowRight size={14} aria-hidden="true" /></Link>
+                </section>
+                <section className="panel" aria-labelledby="failures-title">
+                  <div className="eyebrow">Root-cause intelligence</div>
+                  <h2 id="failures-title">Top failure modes</h2>
+                  {metrics.topFailureCodes.length ? (
+                    <ul className="bar-list">
+                      {metrics.topFailureCodes.map((item) => (
+                        <li key={item.code}>
+                          <div className="bar-label"><code>{item.code}</code><strong>{item.count}</strong></div>
+                          <div className="bar-track" aria-hidden="true"><span style={{ width: `${failureShare(item.count, metrics.topFailureCodes)}%` }} /></div>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <p className="empty-state">No recorded failure codes.</p>}
                 </section>
               </div>
-              <section className="panel retry-guidance">
-                <div className="eyebrow">NEXT REQUEST</div>
-                <h2>Test reuse with fresh customer consent</h2>
-                <p>After a manager approves the playbook, select Maya Chen in the header and request the same product again. The customer flow will issue a new scoped consent before calling the automatic retry endpoint.</p>
-                <Link className="inline-link" href="/customers/maya">Open Maya's customer experience <span aria-hidden="true">→</span></Link>
-              </section>
             </>
           )}
         </>

@@ -365,8 +365,33 @@ dialog.confirmation-modal::backdrop{background:rgba(2,10,16,.85);backdrop-filter
 .review-actions{margin-top:4px}
 .playbook-summary .scope-list{margin:10px 0}
 
+/* Intelligence */
+.playbook-card{margin-top:16px;padding:20px;border:1px solid var(--border);border-radius:var(--radius);background:var(--panel-2)}
+.playbook-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
+.playbook-card-head strong{font-size:17px;font-weight:650}
+.playbook-card-head p{margin:6px 0 0;color:var(--sub);font-size:13px;line-height:1.6}
+.loop-stages{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:18px 0;padding:0;list-style:none;counter-reset:none}
+.loop-stages li{display:flex;align-items:center;gap:8px;padding:9px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);font-size:11px;color:var(--quiet);min-width:0}
+.loop-stages li span{width:20px;height:20px;flex-shrink:0;display:grid;place-items:center;border-radius:6px;border:1px solid var(--border-strong);font-family:var(--mono);font-size:10px}
+.loop-stages li.done{color:var(--fg);border-color:#2f6a55;background:rgba(33,110,90,.14)}
+.loop-stages li.done span{background:var(--mint);border-color:var(--mint);color:var(--mint-ink)}
+.loop-stages li.next{color:var(--warn-fg);border-color:var(--warn-border);border-style:dashed}
+.playbook-columns{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.playbook-columns .scope-list{margin:8px 0 0}
+.provenance-quote{margin:10px 0 0;padding:10px 12px;border-left:2px solid var(--border-strong);color:var(--sub);font-size:12px;line-height:1.55}
+.approval-form .confirmation-check{display:flex;margin:0;font-weight:400}
+.decision-row{display:flex;justify-content:flex-end;gap:9px;flex-wrap:wrap}
+.compare-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0}
+.compare-col{display:grid;gap:6px;align-content:start;padding:14px;border:1px solid var(--border);border-radius:10px}
+.compare-col small{font-family:var(--mono);font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:var(--quiet)}
+.compare-col strong{font-size:14px}
+.compare-col ul{margin:4px 0 0;padding-left:16px;color:var(--sub);font-size:12px;line-height:1.7}
+.compare-before{border-color:var(--warn-border);background:rgba(142,115,81,.1)}
+.compare-after{border-color:#2f6a55;background:rgba(33,110,90,.12)}
+
 /* Responsive */
 @media(max-width:1180px){
+  .loop-stages{grid-template-columns:repeat(3,minmax(0,1fr))}
   .case-context-grid-4{grid-template-columns:repeat(2,minmax(0,1fr))}
   .customer-context{flex-wrap:wrap}
   .profile-facts{width:100%;min-width:0;grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -428,6 +453,11 @@ dialog.confirmation-modal::backdrop{background:rgba(2,10,16,.85);backdrop-filter
   .recommendation-list li{flex-direction:column;gap:5px}
   .case-context-grid{grid-template-columns:1fr}
   .case-context-grid-4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .loop-stages{grid-template-columns:1fr}
+  .playbook-columns,.compare-grid{grid-template-columns:1fr}
+  .playbook-card{padding:14px}
+  .playbook-card-head{flex-direction:column}
+  .decision-row{display:grid;grid-template-columns:1fr 1fr}
   .profile-facts,.receipt-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .confirm-summary{gap:6px;margin:12px 0}
   .confirm-summary>div{padding:8px 10px}
