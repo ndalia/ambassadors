@@ -49,7 +49,9 @@ export function requireExternalAgent(request: Request): ExternalAgentPrincipal {
 
 // Server configuration only: request metadata and NODE_ENV never enable this cutover.
 export function assertA2AGrantBindingEnabled(): void {
-  if (isSupabaseAuthMode() && process.env.AMBASSADORS_A2A_GRANT_BINDING_ENABLED !== 'true') {
+  const hosted = isSupabaseAuthMode();
+  if ((process.env.NODE_ENV === 'production' && !hosted)
+    || (hosted && process.env.AMBASSADORS_A2A_GRANT_BINDING_ENABLED !== 'true')) {
     throw new AppError('NOT_CONFIGURED', 'Grant-bound A2A is disabled pending migration and cutover verification.');
   }
 }
@@ -71,8 +73,8 @@ export async function assertA2AGrantBindingReady(principal: ExternalAgentPrincip
 
 // The deployment mode, never request metadata or a missing ID, selects local compatibility.
 export function getA2ADelegationId(principal: ExternalAgentPrincipal): string | undefined {
-  if (!isSupabaseAuthMode()) return undefined;
   assertA2AGrantBindingEnabled();
+  if (!isSupabaseAuthMode()) return undefined;
   if (!principal.delegationId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(principal.delegationId)) {
     throw new AppError('UNAUTHORIZED', 'A valid customer delegation is required.');
   }

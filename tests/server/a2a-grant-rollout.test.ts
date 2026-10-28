@@ -38,6 +38,18 @@ describe('server-side grant-bound A2A rollout', () => {
     expect(mocks.getCustomer).not.toHaveBeenCalled();
     expect(mocks.getServer).not.toHaveBeenCalled();
   });
+  it.each(['local', undefined])('denies production %s auth mode before resolver, RPC, customer or SDK work', async authMode => {
+    vi.stubEnv('AMBASSADORS_AUTH_MODE', authMode);
+    vi.stubEnv('AMBASSADORS_A2A_GRANT_BINDING_ENABLED', 'true');
+    expect(() => getA2ADelegationId(principal)).toThrowError(expect.objectContaining({ code: 'NOT_CONFIGURED' }));
+    const response = await POST(request());
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: 'External agent service is not configured.' });
+    expect(mocks.resolvePrincipal).not.toHaveBeenCalled();
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.getCustomer).not.toHaveBeenCalled();
+    expect(mocks.getServer).not.toHaveBeenCalled();
+  });
   it('fails closed on an absent migration after explicit opt-in, before any task/event/telemetry writer', async () => {
     vi.stubEnv('AMBASSADORS_A2A_GRANT_BINDING_ENABLED', 'true');
     mocks.rpc.mockRejectedValueOnce(new AppError('INTERNAL_ERROR', 'Missing RPC details must stay private'));
@@ -48,6 +60,23 @@ describe('server-side grant-bound A2A rollout', () => {
     expect(mocks.rpc.mock.calls[0][1]).toEqual({ p_org: 'northline', p_customer: 'maya', p_principal: 'personal_agent_demo', p_delegation_id: grantId });
     expect(mocks.getCustomer).not.toHaveBeenCalled();
     expect(mocks.getServer).not.toHaveBeenCalled();
+  });
+  it('keeps nonproduction local A2A unchanged without a hosted readiness RPC', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('AMBASSADORS_AUTH_MODE', 'local');
+    vi.stubEnv('AMBASSADORS_A2A_GRANT_BINDING_ENABLED', undefined);
+    mocks.getCustomer.mockResolvedValue({ consented: true });
+    const handle = vi.fn().mockResolvedValue({ jsonrpc: '2.0', id: 1, error: { code: -32601, message: 'Mock transport boundary' } });
+    mocks.getServer.mockReturnValue({ transport: { handle } });
+
+    const response = await POST(request());
+
+    expect(response.status).toBe(200);
+    expect(mocks.resolvePrincipal).toHaveBeenCalledOnce();
+    expect(mocks.getCustomer).toHaveBeenCalledWith('maya');
+    expect(mocks.getServer).toHaveBeenCalledOnce();
+    expect(handle).toHaveBeenCalledOnce();
+    expect(mocks.rpc).not.toHaveBeenCalled();
   });
   it('keeps principal authentication failures at 401 without a migration lookup', async () => {
     vi.stubEnv('AMBASSADORS_A2A_GRANT_BINDING_ENABLED', 'true');
