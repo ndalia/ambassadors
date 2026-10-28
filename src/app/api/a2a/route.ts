@@ -4,7 +4,7 @@ import { A2AError, toJsonRpcError } from '@a2a-js/sdk/errors';
 import { AppError } from '../../../server/errors';
 import { isDbConfigured } from '../../../server/db';
 import { getCustomer } from '../../../server/repositories/reads';
-import { resolveExternalAgent } from '../../../server/policies/external-agent';
+import { assertA2AGrantBindingEnabled, assertA2AGrantBindingReady, resolveExternalAgent } from '../../../server/policies/external-agent';
 import { readBodyText } from '../../../server/http';
 import { EXTERNAL_AGENT_CONTEXT_KEY } from '../../../server/protocols/a2a/recommendation-executor';
 import { getA2AServer } from '../../../server/protocols/a2a/server';
@@ -105,7 +105,9 @@ function streamResponse(
 
 export async function POST(request: Request): Promise<Response> {
   try {
+    assertA2AGrantBindingEnabled();
     const principal = await resolveExternalAgent(request);
+    await assertA2AGrantBindingReady(principal);
     if (!isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'The isolated demo database is required.');
     const customer = await getCustomer(principal.customerId);
     if (!customer || !customer.consented) {

@@ -36,6 +36,7 @@ function handler() {
 }
 beforeEach(() => {
   vi.stubEnv('AMBASSADORS_AUTH_MODE', 'supabase');
+  vi.stubEnv('AMBASSADORS_A2A_GRANT_BINDING_ENABLED', 'true');
   mocks.rpc.mockReset().mockResolvedValue(claim);
   mocks.getCustomer.mockReset().mockResolvedValue(customer);
   mocks.getCatalogWithStock.mockReset().mockResolvedValue([]);
@@ -43,6 +44,21 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe('existing hosted grant context and RPC selection', () => {
+  it('blocks direct checkpoint operations and executor output while the rollout is disabled', async () => {
+    vi.stubEnv('AMBASSADORS_A2A_GRANT_BINDING_ENABLED', undefined);
+    for (const action of [() => claimA2ACheckpoint(claimInput()), () => advanceA2ACheckpoint(principal, claim, 'profile_loaded'),
+      () => cancelA2ACheckpoint(principal, task.id), () => assertA2ACheckpointAuthority(principal, claim),
+      () => new DurableA2ATaskStore().load(task.id, context()), () => renewA2ACheckpoint(principal, claim, 120000, 30)]) {
+      await expect(action()).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+    }
+    const publish = vi.fn();
+    await expect(new RecommendationExecutor().execute({ context: context(), userMessage: request().message } as RequestContext,
+      { publish } as unknown as ExecutionEventBus)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+    expect(publish).not.toHaveBeenCalled();
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.getCustomer).not.toHaveBeenCalled();
+    expect(mocks.getCatalogWithStock).not.toHaveBeenCalled();
+  });
   it('fails closed for a missing or malformed hosted ID without calling any RPC', async () => {
     for (const delegationId of [undefined, '', 'not-a-uuid']) {
       const owner = { ...principal, delegationId };
@@ -60,6 +76,15 @@ describe('existing hosted grant context and RPC selection', () => {
     expect(mocks.rpc.mock.calls.map(([name]) => name)).toEqual(['ambassadors_a2a_claim_with_delegation', 'ambassadors_a2a_advance_with_delegation', 'ambassadors_a2a_cancel_with_delegation', 'ambassadors_a2a_check_with_delegation']);
     for (const [, args] of mocks.rpc.mock.calls) expect(args).toMatchObject({ p_org: 'northline', p_customer: 'maya', p_principal: 'personal_agent_demo', p_delegation_id: grantId });
     expect(mocks.rpc.mock.calls[0][1].p_input).toEqual(safeInput);
+  });
+  it('never enters the SDK or any telemetry/task writer when the bound claim RPC is missing', async () => {
+    const { decorated, inner } = handler();
+    mocks.rpc.mockRejectedValueOnce(new AppError('INTERNAL_ERROR', 'Missing function'));
+    await expect(decorated.sendMessage(request(), context())).rejects.toBeInstanceOf(A2AError);
+    expect(mocks.rpc.mock.calls.map(([name]) => name)).toEqual(['ambassadors_a2a_claim_with_delegation']);
+    expect(inner.sendMessage).not.toHaveBeenCalled();
+    expect(inner.getTask).not.toHaveBeenCalled();
+    expect(mocks.getCatalogWithStock).not.toHaveBeenCalled();
   });
   it('retains explicit local mode and never retries a denied hosted RPC through the legacy RPC', async () => {
     mocks.rpc.mockRejectedValueOnce(denied());

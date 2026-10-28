@@ -1,5 +1,42 @@
 # Local existing-grant binding checkpoint
 
+## Default-off server rollout
+
+Grant-bound Supabase A2A is disabled unless the server explicitly sets
+`AMBASSADORS_A2A_GRANT_BINDING_ENABLED=true`. No request header, caller metadata
+or NODE_ENV value can opt in. The disabled POST path returns the existing 503
+shape before delegation lookup, customer reads or SDK/telemetry/task work. Direct
+checkpoint/store/executor paths also reject through the guarded authority accessor.
+Explicit local demo mode keeps its existing behavior; MCP delegation resolution
+is unchanged. No public DTO or wire error format changes.
+
+After explicit opt-in, A2A resolves the current principal and calls the existing
+candidate-only `ambassadors_assert_a2a_delegation` before entering the SDK. This
+helper only reads/locks live authority. An absent helper or unavailable database
+returns the existing 503 without a legacy/local/in-memory retry. Current authority
+denials remain 401. A missing claim RPC also cannot enter the SDK or write a
+fallback task/event. No readiness result is cached.
+
+This narrow admission check is not a complete schema attestation: the entire
+migration must be applied atomically and its RPC set/ACLs verified before opt-in.
+Do not enable against a partial migration or remove functions from a live schema.
+
+Hosted cutover still requires separate approval: promote the exact candidate
+through the integrator's migration workflow after all 14 prerequisites; stop old
+hosted API writers; apply the complete column/trigger/RPC/ACL transaction; verify
+service-only invoker access and both customer/grant boundaries, revocation,
+expiry, replay and unchanged error/audit behavior in an authorized isolated
+hosted target. Existing unbound journal rows stay unbound and are not backfilled.
+Only then enable the server flag for the verified deployment. No migration,
+hosted call, credential setup, scheduler or provider is activated by this patch.
+Twilio factories remain default-off and unchanged.
+
+The rollout regressions use a controlled resolved-principal mock, no bearer
+credential, and assert call order before SDK/task/telemetry boundaries. Existing
+local SDK-client and hosted MCP authorization tests still run separately. These
+are source/mock tests, not fresh SQL/provider authentication proof.
+
+
 This source checkpoint implements the local preparation requested from baseline
 `be30ed24b204bf55e7a95819393891077b04fb62`. It is not deployed, pushed or attached
 to a PR. Existing PR snapshots remain unchanged. The earlier ADR remains a
@@ -39,9 +76,9 @@ Verification at exact source head
 - Aggregate **210 passed, 76 skipped** with only this dedicated DB configured;
   other DB suites were unconfigured. This is not an all-databases test pass.
 - Exact-head typecheck passed. The coordinator also confirmed an isolated
-  Webpack production build passed. The earlier sandboxed Turbopack attempt was
-  blocked by an internal port bind; it is superseded by that Webpack check, not
-  reclassified as a successful Turbopack build.
+  Webpack production build passed as a supplemental historical check only. The
+  standard Turbopack build remains blocked by the prior internal port-bind
+  denial; no alternate build is accepted as clearing that gate.
 - The final audit retained **30 append-only test events** and found zero synthetic
   users, sessions, bindings, grants, tasks, journal rows, orders, exchanges,
   mutation receipts, negative inventory or running test sessions.
