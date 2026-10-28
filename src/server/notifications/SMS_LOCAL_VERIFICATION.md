@@ -43,10 +43,12 @@ count was zero before and after: rollback preserved that exact empty baseline.
 No auth accounts/sessions, SMS fixture rows, mutation receipts, tasks, orders or
 action receipts remain. No other target sessions were present at either audit.
 
-Two-session contention and crash/restart remain untested. Retention source locks
+Follow-up rollback-only contention, owned-session crash rollback, lease fencing
+and provider-ID cleanup are verified in `SMS_CLOSURE_VERIFICATION.md`. Shared
+committed-row races and durable crash recovery remain untested. Retention source locks
 all demo customers in deterministic C order; the controlled two-session plan
-remains in `SMS_PERSISTENCE_PROPOSAL.md`. The regression tests phone/callback
-cleanup, but does not directly assert the provider-ID cleanup branch. No timer
+remains in `SMS_PERSISTENCE_PROPOSAL.md`. The original regression tests phone/callback
+cleanup; the follow-up separately exercises provider-ID cleanup. No timer
 or always-on physical purge guarantee is established.
 
 Sanitized local evidence:
