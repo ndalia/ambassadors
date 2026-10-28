@@ -2,14 +2,18 @@
 
 ## Current status
 
-This is an inert, local source/test milestone. `twilio.ts` binds the official
-Twilio SDK interface; `outbox.ts` implements bounded enqueue/manual-dispatch
-policy against a mandatory durable-store contract; `webhooks.ts` implements
-unregistered status and opt-out handlers. Every factory returns null by default
-and in production. There is no runtime registration, SDK dependency installation, provider connection,
-contact provisioning, schema application or SMS send. The later source-only
-persistence candidate and repository are documented in `SMS_PERSISTENCE_PROPOSAL.md`;
-that proposal supersedes the earlier unimplemented-storage status below.
+The bounded first-party service/HTTP boundary and reproducible fixture command
+are now documented in `LOCAL_DEMO_HANDOFF.md`. The checked-in notification POST
+has no provider binding and returns 503 before I/O. Repository, outbox and
+provider factories remain default-off; production requires both explicit server
+opt-in and trusted bindings. Webhook handlers remain test-only/unregistered.
+No SDK is installed, no dispatcher/timer is registered and no provider connection
+or real SMS send occurred. The fixture command creates a first-party task through
+the existing service, produces its A2UI surface and replays a same-task mock
+notification via the real RPC repository mapping. It is not app-auth or SQL proof.
+The SMS proposal remains outside managed migration discovery; earlier local SQL
+verification is separately recorded in `SMS_LOCAL_VERIFICATION.md` and
+`SMS_CLOSURE_VERIFICATION.md`. No schema is applied by this composition.
 
 The process and repository env-file inspection found no configured Twilio
 account/auth token/API key/API secret/Messaging Service/sender/recipient values.

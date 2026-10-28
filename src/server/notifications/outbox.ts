@@ -18,12 +18,12 @@ const dispatchInput = z.object({ notificationId: z.uuid(), idempotencyKey }).str
 const names = { maya: 'Maya', jordan: 'Jordan', priya: 'Priya' };
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
-/** Manual source/test slice only. No durable store fallback, SDK, credential, timer or registration default. */
+/** Explicit server composition or test opt-in. No store fallback, SDK, credential, timer or registration default. */
 export function createSmsOutbox(options: { enabled?: boolean; now: () => number; appOrigin: string;
   ports: SmsServerPorts; store: SmsOutboxStore;
   provider: { assertCustomSmsCapability(): Promise<void>; send(input: { to: string; body: string; notificationId: string; attemptId: string; validitySeconds: number }): Promise<ProviderResult> };
 }) {
-  if (process.env.NODE_ENV !== 'test' || options.enabled !== true) return null;
+  if (options.enabled !== true || (process.env.NODE_ENV !== 'test' && process.env.AMBASSADORS_SMS_NOTIFICATIONS_ENABLED !== 'true')) return null;
   const origin = httpsOrigin(options.appOrigin); const { ports, store } = options;
   const now = () => { const value = options.now(); if (!Number.isSafeInteger(value) || value < 0) throw new AppError('INVALID_INPUT', 'Invalid notification clock.'); return value; };
   async function owner(request: Request): Promise<Principal & { customerId: keyof typeof names }> {

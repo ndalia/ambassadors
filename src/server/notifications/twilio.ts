@@ -31,7 +31,7 @@ export function httpsOrigin(value: string): string {
 
 /** Explicit test-only SDK binding. No environment reads or network call at construction. */
 export function createTwilioProvider(options: { enabled?: boolean; config: TwilioConfig; sdk: TwilioSdk }) {
-  if (process.env.NODE_ENV !== 'test' || options.enabled !== true) return null;
+  if (options.enabled !== true || (process.env.NODE_ENV !== 'test' && process.env.AMBASSADORS_SMS_NOTIFICATIONS_ENABLED !== 'true')) return null;
   const config = validateTwilioConfig(options.config); const origin = httpsOrigin(config.callbackOrigin);
   const client = options.sdk.createClient(config.accountSid, config.authToken, { autoRetry: false, maxRetries: 0, timeout: 10_000 });
   async function assertCustomSmsCapability(): Promise<void> {

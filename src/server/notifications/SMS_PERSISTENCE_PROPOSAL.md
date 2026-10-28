@@ -9,11 +9,11 @@ Hosted/provider/runtime and controlled concurrency gates remain open.
 `repository.ts` implements the existing SMS outbox/webhook ports with real RPC
 calls and strict response validation. It performs no constructor I/O and selects
 no transport, credentials or connection by default. It is explicit opt-in and
-test-process only. Each customer/manager repository operation resolves the
+test-process opt-in or explicitly server-enabled composition only. Each customer/manager repository operation resolves the
 existing server session again and checks current tenant, role, actor and expiry;
 mutations require the existing same-origin guard. The webhook repository is
 only for the official-SDK-verified processor, under fixed account/service scope.
-There are no routes or background registrations.
+The later `LOCAL_DEMO_HANDOFF.md` documents a default-off first-party notification request route with no provider binding; no background registration exists.
 
 ## Source artifacts
 

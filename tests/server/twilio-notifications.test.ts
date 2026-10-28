@@ -34,6 +34,12 @@ describe('Twilio SDK binding: mocked provider only', () => {
     vi.stubEnv('NODE_ENV', 'production'); expect(f.provider()).toBeNull(); expect(f.webhooks()).toBeNull();
     expect(f.sdk.createClient).not.toHaveBeenCalled();
   });
+  it('requires the explicit server notification opt-in for a production provider binding', () => {
+    const f = fixture(); vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('AMBASSADORS_SMS_NOTIFICATIONS_ENABLED', 'true');
+    expect(f.provider()).not.toBeNull(); expect(f.create).not.toHaveBeenCalled();
+    expect(f.fetchAccount).not.toHaveBeenCalled(); expect(f.webhooks()).toBeNull();
+  });
   it('maps one SDK send with retries disabled, fixed sender and bound callback', async () => {
     const f = fixture(); await expect(f.provider().send(f.input)).resolves.toEqual({ kind: 'accepted', sid, status: 'accepted' });
     expect(f.sdk.createClient).toHaveBeenCalledWith(config.accountSid, config.authToken, { autoRetry: false, maxRetries: 0, timeout: 10000 });

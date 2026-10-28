@@ -32,10 +32,10 @@ function transport(rpc: SmsRpc): SmsRpc {
   } };
 }
 
-/** Candidate real RPC repository. Explicit transport/session only; inert until separately composed in a test. */
+/** Real RPC mapping. Explicit transport/session; production additionally requires the server notification opt-in. */
 export function createSmsRepository(options: { enabled?: boolean; request: Request; now: () => number; rpc: SmsRpc;
   resolvePrincipal(request: Request): Promise<Principal>; assertSameOrigin(request: Request): void; deliveryScope: { accountSid: string; messagingServiceSid: string } }) {
-  if (process.env.NODE_ENV !== 'test' || options.enabled !== true) return null;
+  if (options.enabled !== true || (process.env.NODE_ENV !== 'test' && process.env.AMBASSADORS_SMS_NOTIFICATIONS_ENABLED !== 'true')) return null;
   const delivery = z.object({ accountSid: z.string().regex(/^AC[0-9a-fA-F]{32}$/), messagingServiceSid: z.string().regex(/^MG[0-9a-fA-F]{32}$/) }).strict().safeParse(options.deliveryScope);
   if (!delivery.success) invalid();
   const call = transport(options.rpc);
