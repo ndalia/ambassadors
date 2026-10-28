@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 const resetScript = fileURLToPath(new URL('../../scripts/reset-demo.mjs', import.meta.url));
 const canonicalRelations = [
   'action_receipts',
+  'a2a_task_messages',
   'a2a_task_snapshots',
   'agent_events',
   'agent_delegations',

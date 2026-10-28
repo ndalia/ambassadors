@@ -1,7 +1,7 @@
 -- Resettable, fictional data. Run after migration in isolated demo database.
 begin;
 create temporary table saved_auth_bindings on commit drop as table public.auth_bindings;
-truncate table agent_tasks, agent_memories, customer_agent_receipts, agent_memory_consents, a2a_task_snapshots, customer_agents,
+truncate table agent_tasks, agent_memories, customer_agent_receipts, agent_memory_consents, a2a_task_messages, a2a_task_snapshots, customer_agents,
   agent_messages, mutation_receipts, action_receipts, demo_consents, playbooks,
   human_interventions, human_cases, agent_events, orders, agent_runs,
   recommendation_sets, campaigns, inventory, products, customers, organizations cascade;

@@ -1,6 +1,14 @@
 import { A2A_PROTOCOL_VERSION, type AgentCard } from '@a2a-js/sdk';
 import { getHostedAppOrigin } from '../../hosted-auth';
 import { isSupabaseAuthMode } from '../../auth';
+import { CHECKPOINT_EXTENSION_URI } from './checkpoint-context';
+
+const checkpointExtension = {
+  uri: CHECKPOINT_EXTENSION_URI,
+  description: 'Optional checkpointed execution of recommend_and_prepare_cart; clients explicitly resume each persisted checkpoint.',
+  required: false,
+  params: {},
+};
 
 export function publicRequestOrigin(request: Request): string {
   if (isSupabaseAuthMode()) return getHostedAppOrigin();
@@ -12,7 +20,7 @@ export function buildAgentCard(origin: string): AgentCard {
   const authRequirement = { schemes: { demoBearer: { list: [] } } };
   return {
     name: 'Northline Apparel Demo Agent',
-    description: 'A fictional demo agent that proposes personalized catalog items. It never creates an order, makes a purchase, or mints purchase consent. Completed A2A task snapshots are persisted in Supabase and scoped to the authenticated customer. Active execution streams cannot resume after a server restart; recommendation telemetry is also persisted.',
+    description: 'A fictional demo agent that proposes personalized catalog items. It never creates an order, makes a purchase, or mints purchase consent. Customer-scoped task snapshots and explicitly committed checkpoints are persisted in Supabase. Active synchronous execution streams cannot resume after a server restart; the client must explicitly retry or continue a checkpoint.',
     supportedInterfaces: [{
       url: new URL('/api/a2a', origin).toString(),
       protocolBinding: 'JSONRPC',
@@ -21,7 +29,7 @@ export function buildAgentCard(origin: string): AgentCard {
     }],
     provider: { organization: 'Northline Apparel Demo', url: 'https://northline.example' },
     version: '1.0.0',
-    capabilities: { streaming: true, pushNotifications: false, extensions: [], extendedAgentCard: false },
+    capabilities: { streaming: true, pushNotifications: false, extensions: [checkpointExtension], extendedAgentCard: false },
     securitySchemes: {
       demoBearer: {
         scheme: {
