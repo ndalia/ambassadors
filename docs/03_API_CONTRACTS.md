@@ -2064,3 +2064,59 @@ historical application: separately customer-confirmed agent preferences retain
 their existing precedence. Contact, consent, promotion policy, stock, budget and
 freshness checks remain server-owned. Saving context neither changes reply review
 status nor grants permission to send. No wire contract or SQL change is added.
+
+## C34 ADR: selected Operator recommendation preview
+
+The integrator approves additive local `GET /api/v1/customers/:id/recommendation-preview`,
+with no query parameters, available only to an authenticated Operator at the
+configured local origin. Manager, customer and anonymous access are denied;
+hosted execution is explicitly unsupported. Return `Result<CustomerRecommendationPreview>`:
+customer identity, server completion `checkedAt`, profile/brain/feedback revisions,
+effective styles and colors with independent `profile | customer_confirmed`
+sources, and at most ten existing recommendation/product/factor entries. The UI
+shows the first three as an observed preview, not a promised or reserved delivery.
+Do not expose raw memory/consent IDs, provenance receipts, unrelated memories,
+notes or contact details.
+
+A service-role-only pure reader accepts the authenticated staff actor and exact
+customer. Independently validate organization, Operator identity, customer consent
+and any existing agent's active status. Read the profile and applicable memory in
+one snapshot. Use the latest active, unexpired recommendation-memory consent and
+its active preference memories, matching execution. Missing agent/consent/key
+falls back to that profile field; a present empty array remains an intentional
+override. Expired/revoked/superseded memory is omitted without scrubbing,
+bootstrapping, locking for mutation, emitting events or invalidating tasks.
+
+Share effective-preference selection and purchase/history/feedback/stock ranking
+composition with fresh task execution, preserving existing feature-flag behavior,
+eligibility, ordering and task-rationale bounds. Purchase-derived tags remain
+separate from confirmed preferences. Generic context/profile responses, storefront
+ranking, historical task/receipt cards and external A2A projection remain unchanged.
+Any preview read failure surfaces as unavailable; never silently substitute the
+profile edit and call it an execution preview.
+
+Fetch memory-bearing previews only for the selected Operator customer. Reject
+late selection/persona responses; pending or failed reads may retain a dated
+previous preview without claiming current success. Other customer cards and
+Manager views remain explicitly profile-based. Concurrent changes after an
+observation can change future execution; preview grants no authority and existing
+send/consent/freshness checks still run. Merely viewing creates no task, model,
+message, grant or persistent preview receipt.
+
+Conversations defers the legacy brain/task/surface/reasoning/outreach inspection
+chain until an explicit, customer/persona-scoped inspection action. Closing it or
+changing scope stops further polling and rejects late chained responses. Existing
+historical details remain explicitly accessible with their receipt/version proof;
+merely collapsing rendered components is insufficient to prevent their effects.
+This preserves the existing canonical inspection behavior without invoking its
+agent initialization or expiry normalization merely to render a fresh preview.
+Explicit-action busy guards survive inspector closure or a scope switch until
+the original request actually settles. Unmounting a delivery panel must not
+release a still-pending send or enable another workflow through a different key.
+This is an in-page pending-request guard, not new reload durability or a global
+legacy-provider reconciliation protocol.
+Use the existing local-origin guard for Next.js requests: URL and Host must both
+remain loopback and the Host-derived origin must match configuration. A normalized
+internal `localhost` URL may differ from the configured `127.0.0.1` spelling;
+optional browser Origin and fetch-site evidence still must be same-origin. A
+public URL with a forged loopback Host remains denied.

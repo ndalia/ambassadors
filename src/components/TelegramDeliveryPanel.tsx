@@ -18,7 +18,7 @@ function TelegramDeliverySession({ task, customerScope, customerName, disabled, 
   const alive = useRef(true);
   const busyRef = useRef(false);
   const busyCallback = useRef(onBusyChange); busyCallback.current = onBusyChange;
-  useEffect(() => { alive.current = true; return () => { alive.current = false; if (busyRef.current) busyCallback.current(false); }; }, []);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const [config, setConfig] = useState<LocalTelegramConnectionStatus | null>(null);
   const [receipt, setReceipt] = useState<LocalTelegramReceipt | null>(null);
   const [preview, setPreview] = useState<LocalTelegramPreview | null>(null);
@@ -57,7 +57,7 @@ function TelegramDeliverySession({ task, customerScope, customerName, disabled, 
         const updated = (await getTelegramOutreachDelivery(task.id, receipt.id, customerScope)).data; if (alive.current) setReceipt(verifyReceipt(updated));
       }
     } catch (reason) { if (alive.current) setError(errorMessage(reason)); }
-    finally { if (alive.current) { busyRef.current = false; setActiveAction(null); onBusyChange(false); } }
+    finally { busyRef.current = false; busyCallback.current(false); if (alive.current) setActiveAction(null); }
   }
 
   function verifyReceipt(value: LocalTelegramReceipt) {

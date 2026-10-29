@@ -615,3 +615,65 @@ receipts and workflow jobs. No live workflow or provider action was started.
 GitHub CI job 123778542110 never started because of the account billing/spending
 restriction. The local checks above executed successfully; no hosted deployment
 is claimed.
+
+## Cycle 34 — preview the effective customer preferences
+
+The selected Operator preview now applies active customer-confirmed styles and
+colors before purchase affinity and explicit feedback, using the same pure
+preference/ranking composition as fresh task execution. Each field shows its
+source; an explicit empty choice stays empty. Other cards and Manager views
+remain labeled as profile edits. Generic context/storefront ranking and external
+A2A remain unchanged. Saved experience cards retain their receipt/version proof.
+
+The new local Operator endpoint uses a service-only STABLE SQL reader that reads
+profile and applicable memory in one statement. It neither initializes an agent
+nor scrubs expired memory, emits events or creates tasks. Missing memory falls
+back per field; invalid reads fail closed. The preview is observed evidence, not
+send or purchase authority. Legacy brain/task/analysis inspection is now an
+explicit customer/persona-scoped action rather than a background page effect;
+closing or changing scope stops its polls and late chains. A small execution
+read reorder takes the profile after the brain snapshot, keeping fresh preference
+computation consistent with the revision used by canonical settlement.
+
+The profile technical/olive versus confirmed classic/navy fixture now previews
+the execution order B/C/D instead of profile A/B/C, with identical scores/factors.
+Canonical disposable SQL passed twice, including actual READ ONLY absent-agent
+and expired-memory calls, scope/role/consent selection, safe projection, reinstall
+and unchanged state fingerprints. The dedicated database was removed. This is
+single-statement observation evidence, not a concurrent execution guarantee.
+
+Independent review reproduced an inspector-close regression with the real
+delivery component: closing released a busy flag while an explicit send was
+still pending. Guards now follow actual request completion across close or
+in-page scope changes, while late receipt UI stays fenced. A mounted held-send
+test failed before repair and passes afterward; no broader reload or global
+legacy-send durability claim is made.
+
+The first actual HTTP check exposed Next.js's internal localhost normalization:
+an extra textual URL-origin equality rejected a valid configured 127.0.0.1 Host.
+The reader now uses the existing loopback/origin guard; normalized local requests
+are covered, and public URLs with forged loopback Hosts remain denied.
+
+Integrated Node 24 verification passed 1,553 tests with 109 environment skips,
+production build, sequential typecheck and diff check. Astra cleared the frozen
+backend/contract patch. The guarded local reader installed twice with the same
+function identity/definition; seventeen relevant table counts and fingerprints
+stayed unchanged. Actual primary READ ONLY execution and service-only grants
+passed. Astra cleared combined UI and held-send repair, then the final origin
+repair at 1887d84.
+
+Actual HTTP returned the Operator preview with bounded private projection and
+denied Manager/customer/anonymous access, extra query, foreign Origin and missing
+customer. Alex's existing profile fallback exactly matched generic context
+ranking; no live confirmation or memory grant was added to manufacture an
+override. Confirmed-memory parity is covered by the service/canonical SQL fixtures.
+Actual Manager/Operator and Alex/Jordan browsing kept the inspector closed and
+showed the correct selected source fields. Desktop 1280px and mobile 375px had no
+horizontal overflow; the mobile selected card was 339px. Screenshots were saved,
+the viewport and Manager/Alex restored, and the temporary tab closed.
+
+All seventeen relevant table counts and fingerprints remained unchanged across
+the HTTP and browser proof, including agent, consent, memory, task, mutation and
+provider evidence tables. No provider call, memory grant or new live customer
+workflow was initiated. This verifies the local implementation, not a hosted
+rollout or a new live Telegram delivery.

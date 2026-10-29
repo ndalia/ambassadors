@@ -35,14 +35,14 @@ it('never paints a late customer or persona preview into the new scope', async (
   fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; })).mockImplementation(() => ok({ ...preview('jordan', 'task-jordan'), message: 'Manager snapshot' }));
   await render('jordan', 'manager_demo'); await render('jordan', 'operator_demo'); await act(async () => finish(ok({ ...preview('jordan', 'task-jordan'), message: 'Old manager snapshot' }))); expect(container.textContent).toContain('Manager snapshot'); expect(container.textContent).not.toContain('Old manager snapshot');
 });
-it('does not apply a late send receipt or clear a new scope action busy state', async () => {
+it('settles an unmounted send lifetime without painting its receipt or changing the new scope local action', async () => {
   let sendFinish!: (value: Response) => void; let connectionFinish!: (value: Response) => void;
   const connection = { configured: true, enabled: true, recipientMasked: 'connected', missing: [], provider: 'telegram' };
   fetchMock.mockImplementation((path: string) => path.endsWith('/preview') ? ok(preview(path.includes('/jordan/') ? 'jordan' : 'maya', path.includes('/jordan/') ? 'task-jordan' : 'task-maya')) : path.endsWith('/status') ? ok(connection) : new Promise<Response>((resolve) => { sendFinish = resolve; }));
   await render(); await click('Check connection'); await click('Send to Telegram for maya'); await render('jordan');
   fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { connectionFinish = resolve; })); await click('Check connection'); const before = onBusyChange.mock.calls.length;
   const receipt: LocalTelegramReceipt = { id: 'maya-receipt', customerId: 'maya', taskId: 'task-maya', taskVersion: 2, status: 'accepted', recipientMasked: 'private', provider: 'telegram', createdAt: '', updatedAt: '' };
-  await act(async () => sendFinish(ok(receipt))); expect(container.textContent).not.toContain('maya-receipt'); expect(onBusyChange.mock.calls).toHaveLength(before); expect(container.textContent).toContain('Checking…');
+  await act(async () => sendFinish(ok(receipt))); expect(container.textContent).not.toContain('maya-receipt'); expect(onBusyChange.mock.calls).toHaveLength(before + 1); expect(onBusyChange.mock.lastCall).toEqual([false]); expect(container.textContent).toContain('Checking…');
   await act(async () => connectionFinish(ok(connection))); expect(onBusyChange.mock.lastCall).toEqual([false]);
 });
 it('keeps sending unavailable if the returned preview identifies another task', async () => { fetchMock.mockResolvedValue(ok({ ...preview(), taskId: 'wrong' })); await render(); expect(container.querySelector('[role="alert"]')?.textContent).toContain('This task changed'); expect(container.querySelectorAll('article')).toHaveLength(0); });

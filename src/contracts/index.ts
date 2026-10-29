@@ -234,6 +234,14 @@ export type CustomerContextView = {
 };
 
 export type RecommendationFeedbackValue = 'more_like_this' | 'not_for_me';
+export type CustomerRecommendationPreview = {
+  customerId: ID; checkedAt: string; profileRevision: number; brainRevision: number | null; feedbackRevision: number;
+  preferences: {
+    styles: { values: string[]; source: 'profile' | 'customer_confirmed' };
+    colors: { values: string[]; source: 'profile' | 'customer_confirmed' };
+  };
+  recommendations: CustomerContextView['recommendations'];
+};
 export type RecommendationFeedbackWorkspace = {
   customerId: ID; revision: number;
   feedback: { productId: ID; productName: string; value: RecommendationFeedbackValue; updatedAt: string }[];

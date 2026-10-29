@@ -6,6 +6,7 @@ import { rpc, ORG_ID } from '../db';
 import { AppError } from '../errors';
 import { getCatalogWithStock, getCustomer } from '../repositories/reads';
 import { getBrain, getTask } from './customer-agent';
+import { effectiveRecommendationPreferences } from './recommendation-personalization';
 import { generateOpenAIReasoning, type OpenAIReasoningInput } from './openai-reasoning';
 
 const resultSchema = z.object({
@@ -64,10 +65,11 @@ async function reasoningInput(principal: Principal, taskId: string) {
     return { productId: item.product.id, productName: item.product.name, priceCents: item.product.priceCents,
       color: item.product.color, tags: item.product.tags, rationale: proposal.rationale };
   });
+  const effective = effectiveRecommendationPreferences(customer, brain.memories).customer;
   const input: OpenAIReasoningInput = { customer: { firstName: customer.name.split(' ')[0], budgetCents: customer.budgetCents,
     contextNotes: savedContext.notes ?? '',
-    preferredStyles: brain.memories.find(memory => memory.key === 'preferred_styles')?.value ?? customer.preferredStyles,
-    preferredColors: brain.memories.find(memory => memory.key === 'preferred_colors')?.value ?? customer.preferredColors }, candidates };
+    preferredStyles: effective.preferredStyles,
+    preferredColors: effective.preferredColors }, candidates };
   return { task, input, fingerprint: createHash('sha256').update(JSON.stringify(input)).digest('hex') };
 }
 

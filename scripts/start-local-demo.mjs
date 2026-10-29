@@ -154,6 +154,7 @@ try {
   sql(readFileSync(`${root}/scripts/local-customer-replies.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-reply-context.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-zapier-order-events.sql`, 'utf8'));
+  sql(readFileSync(`${root}/scripts/local-recommendation-preview.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-customer-experiences.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-queued-campaigns.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-automation-reviews.sql`, 'utf8'));

@@ -1,12 +1,10 @@
 import type { PersonalAgentResponse } from '../../contracts';
 import type { Principal } from '../auth';
-import { getCustomer, getCatalogWithStock } from '../repositories/reads';
-import { rankRecommendations } from '../domain/recommendation-ranking';
+import { getCustomer } from '../repositories/reads';
 import { AppError } from '../errors';
 import { isDbConfigured, ORG_ID, rpc } from '../db';
-import { applyPurchaseSignals, getCustomerRecommendationSnapshot } from './customer-context';
-import { getRecommendationFeedback, recommendationFeedbackSignals } from './recommendation-feedback';
-import { getMerchantOrderHistory, merchantHistoryRows } from '../integrations/zapier-order-events';
+import { getFreshRecommendationInputs } from './customer-context';
+import { effectiveRecommendationPreferences, rankPurchaseRecommendations } from './recommendation-personalization';
 
 export type CustomerAgent = {
   id: string;
@@ -272,8 +270,8 @@ export async function advanceTask(
   if (!Number.isInteger(input.expectedVersion) || input.expectedVersion < 0) {
     throw new AppError('INVALID_INPUT', 'A valid task version is required.');
   }
-  const customer = await requireConsentedCustomer(customerId);
   const [task, brain] = await Promise.all([getTask(principal, taskId), getBrain(principal)]);
+  const customer = await requireConsentedCustomer(customerId);
 
   const checkpointBase = { brainRevision: brain.agent.brainRevision, memoryConsentId: brain.memoryConsentId };
   let state: 'running' | 'input_required';
@@ -336,25 +334,9 @@ async function proposalsCheckpoint(
   brain: CustomerAgentBrain,
   base: Pick<CustomerAgentTaskCheckpoint, 'brainRevision' | 'memoryConsentId'>,
 ): Promise<CustomerAgentTaskCheckpoint> {
-  const styles = brain.memories.find((memory) => memory.key === 'preferred_styles')?.value;
-  const colors = brain.memories.find((memory) => memory.key === 'preferred_colors')?.value;
-  const scopedCustomer = {
-    ...customer,
-    ...(styles ? { preferredStyles: styles } : {}),
-    ...(colors ? { preferredColors: colors } : {}),
-  };
-  const contextEnabled = process.env.AMBASSADORS_CONTEXT_LAYER_ENABLED === 'true'
-    && process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true';
-  const snapshot = contextEnabled ? await getCustomerRecommendationSnapshot(principal, customer.id) : null;
-  const allInventory = snapshot?.inventory ?? await getCatalogWithStock();
-  const feedback = snapshot?.feedback ?? (process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true'
-    ? recommendationFeedbackSignals(await getRecommendationFeedback(principal, customer.id), allInventory) : []);
-  const history = snapshot?.context.purchaseHistory ?? (process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true'
-    ? merchantHistoryRows(await getMerchantOrderHistory(principal, customer.id)) : []);
-  const signals = applyPurchaseSignals(scopedCustomer, history, allInventory);
-  const inventory = signals.inventory.filter(({ product, onlineQty, storeQty }) =>
-    product.priceCents <= customer.budgetCents && (onlineQty > 0 || storeQty > 0));
-  const { recommendations } = rankRecommendations(signals.customer, inventory, feedback, signals.styleSources);
+  const scopedCustomer = effectiveRecommendationPreferences(customer, brain.memories).customer;
+  const inputs = await getFreshRecommendationInputs(principal, customer.id);
+  const { recommendations, inventory } = rankPurchaseRecommendations(scopedCustomer, inputs.history, inputs.inventory, inputs.feedback);
   const prices = new Map(inventory.map(({ product }) => [product.id, product.priceCents]));
   return {
     step: 'proposals_ready',
