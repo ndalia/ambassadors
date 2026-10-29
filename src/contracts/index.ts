@@ -473,6 +473,21 @@ export type ZapierCatalogSource = {
   products: { product: Product; revision: number; lastSourceAt: string | null }[];
   total: number; limit: 200; receipts: ZapierCatalogUpdateReceipt[];
 };
+export type StockLocation = 'ONLINE' | 'SF-STORE';
+export type ZapierStockRevision = { productId: ID; locationId: StockLocation; revision: number; quantity: number };
+export type ZapierStockAdjustmentReceipt = {
+  id: ID; eventId: string; productId: ID; locationId: StockLocation;
+  status: 'applied' | 'conflict';
+  reason: null | 'REVISION_MISMATCH' | 'EVENT_TIME_IN_FUTURE' | 'INSUFFICIENT_STOCK' | 'QUANTITY_LIMIT';
+  adjustment: number; expectedRevision: number; revision: number;
+  quantityBefore: number; quantityAfter: number;
+  occurredAt: string; receivedAt: string; appliedAt: string | null;
+};
+export type ZapierStockSource = {
+  enabled: boolean; configured: boolean; endpoint: string; revisionEndpointTemplate: string;
+  rows: (ZapierStockRevision & { productName: string; lastSourceAt: string | null })[];
+  total: number; limit: 400; receipts: ZapierStockAdjustmentReceipt[];
+};
 export type ZapierCustomerRevision = { customerId: ID; revision: number };
 export type ZapierCustomerUpdateReceipt = {
   id: ID;

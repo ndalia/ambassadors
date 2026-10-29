@@ -165,6 +165,11 @@ export async function getZapierCatalogSource() {
   if (!Array.isArray(result.data.products) || !Array.isArray(result.data.receipts)) throw new ApiError('INVALID_RESPONSE', 'The catalog source returned an unreadable snapshot.');
   return result;
 }
+export async function getZapierStockSource() {
+  const result = await request<import('../contracts').ZapierStockSource>('/stock-source');
+  if (!Array.isArray(result.data.rows) || !Array.isArray(result.data.receipts)) throw new ApiError('INVALID_RESPONSE', 'The stock source returned an unreadable snapshot.');
+  return result;
+}
 export const getCatalog = () => request<Product[]>('/catalog');
 export const getDashboard = () => request<DashboardMetrics>('/dashboard');
 export const getRelationshipOutcomes = () => request<import('../contracts').RelationshipOutcomes>('/outcomes');

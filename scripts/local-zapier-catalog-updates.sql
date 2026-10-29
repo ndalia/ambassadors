@@ -119,9 +119,10 @@ begin
  select * into v_receipt from ambassadors_local_catalog.receipts where org_id=p_org and event_id=p_event_id;
  if found then if v_receipt.fingerprint<>v_fingerprint then raise exception 'CONFLICT';end if;return ambassadors_local_catalog.dto(v_receipt);end if;
  -- Local-only broad invalidation. Acquire no product/agent lock before these locks.
+ -- EXCLUSIVE also prevents a row owner from waiting to upgrade its table lock.
  -- The table lock closes the concurrent-new-customer gap; row locks preserve the
  -- canonical customer -> product/agent ordering, including checkout and dispatch.
- lock table public.customers in share mode;
+ lock table public.customers in exclusive mode;
  perform 1 from public.customers where org_id=p_org order by id for update;
  select * into v_product from public.products where org_id=p_org and id=p_product for update;
  if not found then raise exception 'NOT_FOUND';end if;
