@@ -17,7 +17,9 @@ const receiptSchema = z.object({ id: z.uuid(), taskId: z.uuid(), customerId: z.s
   status: z.enum(['generating', 'ready', 'failed', 'unknown']), result: resultSchema.optional(), errorCode: z.string().optional(),
   createdAt: z.string(), updatedAt: z.string(), newlyReserved: z.boolean().optional() }).strict();
 const outputErrorCodes: Record<string, string> = {
-  invalid_structured_output: 'OPENAI_INVALID_STRUCTURED_OUTPUT',
+  invalid_json_output: 'OPENAI_INVALID_JSON_OUTPUT',
+  invalid_output_schema: 'OPENAI_INVALID_OUTPUT_SCHEMA',
+  candidate_count_mismatch: 'OPENAI_CANDIDATE_COUNT_MISMATCH',
   unsafe_generated_prose: 'OPENAI_UNSAFE_GENERATED_PROSE',
   incomplete_provider_response: 'OPENAI_INCOMPLETE_RESPONSE',
   incomplete_provider_metadata: 'OPENAI_INCOMPLETE_METADATA',

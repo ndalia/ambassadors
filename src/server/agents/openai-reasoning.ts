@@ -40,16 +40,19 @@ const modelOutputSchema = z.object({
   candidateRationales: z.array(text).max(5),
 }).strict();
 
-const jsonSchema = {
+const jsonSchema = (candidateCount: number) => ({
   type: 'object',
   additionalProperties: false,
   required: ['summary', 'topProductRationale', 'candidateRationales'],
   properties: {
     summary: { type: 'string', minLength: 1, maxLength: 180 },
     topProductRationale: { type: 'string', minLength: 1, maxLength: 180 },
-    candidateRationales: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 180 } },
+    candidateRationales: {
+      type: 'array', minItems: candidateCount, maxItems: candidateCount,
+      items: { type: 'string', minLength: 1, maxLength: 180 },
+    },
   },
-} as const;
+} as const);
 
 const prohibitedClaims = /(?:\$|%|\b\d)|\b(?:price|cost|budget|purchase|purchased|buy|bought|checkout|order|approved|approval|consent|stock|available|availability|guarantee|discount|free)\b/i;
 
@@ -118,7 +121,7 @@ export async function generateOpenAIReasoning(
           }) }],
         },
       ],
-      text: { format: { type: 'json_schema', name: 'ambassadors_recommendation_reasoning', strict: true, schema: jsonSchema } },
+      text: { format: { type: 'json_schema', name: 'ambassadors_recommendation_reasoning', strict: true, schema: jsonSchema(data.candidates.length) } },
     });
   } catch {
     fail('provider_request_failed');
@@ -129,9 +132,10 @@ export async function generateOpenAIReasoning(
     fail('incomplete_provider_response', 'INVALID_INPUT');
   }
   let raw: unknown;
-  try { raw = JSON.parse(response.output_text); } catch { fail('invalid_structured_output', 'INVALID_INPUT'); }
+  try { raw = JSON.parse(response.output_text); } catch { fail('invalid_json_output', 'INVALID_INPUT'); }
   const output = modelOutputSchema.safeParse(raw);
-  if (!output.success || output.data.candidateRationales.length !== data.candidates.length) fail('invalid_structured_output', 'INVALID_INPUT');
+  if (!output.success) fail('invalid_output_schema', 'INVALID_INPUT');
+  if (output.data.candidateRationales.length !== data.candidates.length) fail('candidate_count_mismatch', 'INVALID_INPUT');
   if (![output.data.summary, output.data.topProductRationale, ...output.data.candidateRationales].every(safeGeneratedText)) {
     fail('unsafe_generated_prose', 'INVALID_INPUT');
   }
