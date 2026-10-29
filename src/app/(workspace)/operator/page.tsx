@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowRight, ClipboardCheck, Pencil } from 'lucide-react';
 import { PageTitle } from '@/components/PageTitle';
 import { useDemoSession } from '@/components/DemoSessionProvider';
@@ -11,6 +12,19 @@ import { formatCode } from '@/lib/client/dashboard-format';
 import type { AgentRun, Customer, HumanCase, Playbook, Product } from '@/contracts';
 
 export default function Operator() {
+  return <Suspense fallback={<p className="loading-state" role="status">Opening exception inbox…</p>}><OperatorEntry /></Suspense>;
+}
+
+function OperatorEntry() {
+  const { persona } = useDemoSession();
+  const query = useSearchParams();
+  const router = useRouter();
+  const caseId = query?.get('caseId') ?? '';
+  if (query?.has('caseId') && (query.getAll('caseId').length !== 1 || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(caseId))) return <div className="notice" role="status"><p>This fulfillment case link is invalid. Open the exception inbox and choose a case.</p><button className="button button-secondary" type="button" onClick={() => router.replace('/operator')}>Open exception inbox</button></div>;
+  return <OperatorQueue key={(persona ?? 'loading') + ':' + caseId} requestedCaseId={caseId || undefined} />;
+}
+
+function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
   const { persona } = useDemoSession();
   const [cases, setCases] = useState<HumanCase[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -28,6 +42,10 @@ export default function Operator() {
   const [filter, setFilter] = useState<CaseFilter>('open');
   const [reviewing, setReviewing] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [targetNotice, setTargetNotice] = useState<string | null>(null);
+  const requestedHandled = useRef(false);
+  const activeQueue = useRef(false);
+  const queueSequence = useRef(0);
   const resolutionKeys = useRef(new Map<string, { signature: string; key: string }>());
 
   const refreshQueue = useCallback(async () => {
@@ -42,6 +60,7 @@ export default function Operator() {
     }
     setLoading(true);
     setError(null);
+    const request = ++queueSequence.current;
     try {
       const [caseResult, customerResult, productResult, playbookResult] = await Promise.all([
         getCases(),
@@ -49,25 +68,32 @@ export default function Operator() {
         getCatalog(),
         getPlaybooks(),
       ]);
+      if (!activeQueue.current || request !== queueSequence.current) return;
       setCases(caseResult.data);
       setCustomers(customerResult.data);
       setProducts(productResult.data);
       setPlaybooks(playbookResult.data);
       setDataMode(caseResult.dataMode);
-      setSelectedCaseId((current) => current && caseResult.data.some((item) => item.id === current)
+      if (requestedCaseId && !requestedHandled.current) {
+        requestedHandled.current = true;
+        const target = caseResult.data.find((item) => item.id === requestedCaseId);
+        setSelectedCaseId(target?.id ?? null);
+        if (target) { setFilter(target.state === 'resolved' ? 'resolved' : 'open'); setTargetNotice(null); }
+        else setTargetNotice('That fulfillment case was not found. Choose a case from the inbox.');
+      } else setSelectedCaseId((current) => current && caseResult.data.some((item) => item.id === current)
         ? current
-        : (caseResult.data.find((item) => item.state !== 'resolved') ?? caseResult.data[0])?.id ?? null);
+        : requestedCaseId ? null : (caseResult.data.find((item) => item.state !== 'resolved') ?? caseResult.data[0])?.id ?? null);
     } catch (reason) {
-      setError(errorMessage(reason));
+      if (activeQueue.current && request === queueSequence.current) setError(errorMessage(reason));
     } finally {
-      setLoading(false);
+      if (activeQueue.current && request === queueSequence.current) setLoading(false);
     }
-  }, [persona]);
+  }, [persona, requestedCaseId]);
 
   useEffect(() => {
-    void refreshQueue();
+    activeQueue.current = true; void refreshQueue();
     window.addEventListener('ambassadors:workflow-updated', refreshQueue);
-    return () => window.removeEventListener('ambassadors:workflow-updated', refreshQueue);
+    return () => { activeQueue.current = false; queueSequence.current++; window.removeEventListener('ambassadors:workflow-updated', refreshQueue); };
   }, [refreshQueue]);
 
   const selectedCase = cases.find((item) => item.id === selectedCaseId) ?? null;
@@ -144,6 +170,7 @@ export default function Operator() {
       {!persona && <div className="notice" role="status">Choose Operator under Role to load the case queue.</div>}
       {persona && persona !== 'operator_demo' && <div className="notice" role="status">Choose Operator under Role to resolve a case.</div>}
       {error && <div className="error-banner" role="alert">{error}</div>}
+      {targetNotice && <p className="notice" role="status">{targetNotice}</p>}
       {persona === 'operator_demo' && (
         <>
           <div className="data-toolbar">
@@ -171,7 +198,7 @@ export default function Operator() {
                         type="button"
                         key={item.id}
                         aria-pressed={selectedCaseId === item.id}
-                        onClick={() => setSelectedCaseId(item.id)}
+                        onClick={() => { requestedHandled.current = true; setTargetNotice(null); setSelectedCaseId(item.id); }}
                       >
                         <span className={`case-dot case-dot-${item.state}`} aria-hidden="true" />
                         <span>
@@ -237,7 +264,7 @@ export default function Operator() {
                         <>
                           <label>Store location
                             <select value="SF-STORE" disabled>
-                              <option value="SF-STORE">SF-STORE · only location accepted by this API</option>
+                              <option value="SF-STORE">SF-STORE · fulfillment location</option>
                             </select>
                           </label>
                           <label>Resolution

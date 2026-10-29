@@ -30,6 +30,7 @@ export function DemoSessionProvider({ children }: { children: ReactNode }) {
   const [restoring, setRestoring] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const restoreStarted = useRef(false);
+  const customerSelection = useRef(0);
   const workspaceRole: WorkspaceRole = persona === 'manager_demo' ? 'manager' : 'operator';
 
   const selectPersona = useCallback(async (next: StaffPersona, isRestore = false) => {
@@ -72,11 +73,13 @@ export function DemoSessionProvider({ children }: { children: ReactNode }) {
   }, [selectPersona]);
 
   const selectCustomer = useCallback(async (id: string) => {
+    const request = ++customerSelection.current;
     if (!customers.some((customer) => customer.id === id)) {
       try {
         const profile = (await getCustomer(id)).data;
+        if (request !== customerSelection.current) return false;
         setCustomers((current) => [...current.filter((customer) => customer.id !== id), profile]);
-      } catch (reason) { setError(errorMessage(reason)); return false; }
+      } catch (reason) { if (request === customerSelection.current) setError(errorMessage(reason)); return false; }
     }
     setSelectedCustomerId(id);
     try { window.localStorage.setItem(CUSTOMER_KEY, id); } catch { /* Selection remains active for this view. */ }

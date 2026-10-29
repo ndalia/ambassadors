@@ -657,6 +657,50 @@ An accepted response becomes a valid reply-intake source with
 `referenceId` equal to the original incoming reply ID. The usual exact bot/chat
 and current-contact checks apply, so shared chats remain customer-specific.
 
+### Relationship outcomes (additive local ADR, 2026-10-28)
+
+`GET /api/v1/outcomes` returns staff-only `Result<RelationshipOutcomes>` for the
+whole workspace. Require the local configured database; unavailable storage must
+not become fabricated zero counts. A single SQL snapshot anchors `asOf` and the
+inclusive 24-hour window `[windowStart, asOf]`.
+
+Period counts use distinct persisted source IDs and authoritative timestamps:
+
+- Sales `completedOrders`: completed orders joined to their canonical action
+  receipt, using receipt creation time, including later store completion.
+- Marketing `promotionsAccepted`: exact manual-run/accepted-parent receipt
+  binding with accepted initial-card evidence, using the parent acceptance time.
+  `followupsAccepted` uses full linked acceptance evidence, including the durable
+  exact required-card proof after interrupted wrapper settlement. Required-card
+  evidence determines the time; unrelated later cards and job recovery timestamps
+  do not move an outcome into a new period. An introduction alone is insufficient.
+- Support `repliesReceived`: incoming receipt time; `repliesResolved`: distinct
+  incoming IDs with a resolution audit in the window; `operatorRepliesAccepted`:
+  immutable accepted provider evidence, even before job reconciliation;
+  `recoveryPurchasesCompleted`: an exact redeemed offer/order/action-receipt join
+  using receipt creation time. Recovery purchases also appear in Sales: do not sum
+  categories into an invented total or completion percentage.
+
+Current backlog is separate from period totals: open/reviewed incoming replies,
+queued/running operator responses, unresolved response outcomes requiring
+attention, current proposed unexpired recovery offers, and pending/in-progress
+fulfillment exceptions. Known accepted or
+failed response evidence removes pending/uncertain backlog even if job state has
+not reconciled. Historical results and backlog remain readable while sending is
+disabled; current contact revocation does not erase historical acceptance.
+
+Return at most five attention items with safe kind, source/reference IDs,
+customer identity, current status, nullable reply status, safe reason code and
+creation time. They contain no message text, notes, provider destinations or
+credentials. Client actions derive allowlisted routes and select the exact
+customer and incoming turn, including a resolved turn with a response issue.
+Fulfillment attention items open the exact case in the existing exception inbox;
+their `referenceId` is the case ID, `replyStatus` and `reasonCode` are null.
+Legacy dashboard labels must describe their purchase-only scope and service
+elapsed-time estimate accurately. Existing workflow signal fields retain their
+wire shape while acceptance/failure counts use saved delivery receipts rather
+than duplicate events or missing wrapper-settlement events.
+
 ### Zapier customer preferences (additive local ADR, 2026-10-28)
 
 Zapier is the first merchant integration layer. This slice updates four explicit

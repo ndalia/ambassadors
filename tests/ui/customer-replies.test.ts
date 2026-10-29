@@ -9,7 +9,7 @@ import type { CustomerReply } from '../../src/contracts';
 const session = vi.hoisted(() => ({ persona: 'operator_demo' as string | null, selectedCustomerId: 'maya', customers: [{ id: 'maya', name: 'Maya Chen' }, { id: 'alex', name: 'Alex Rivera' }], selectCustomer: vi.fn() }));
 const navigation = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('../../src/components/DemoSessionProvider', () => ({ useDemoSession: () => session }));
-vi.mock('next/navigation', () => ({ useRouter: () => navigation }));
+vi.mock('next/navigation', () => ({ useRouter: () => navigation, useSearchParams: () => new URLSearchParams() }));
 vi.mock('../../src/components/OperatorReplyComposer', () => ({ OperatorReplyComposer: () => null }));
 const reply: CustomerReply = { id: 'reply-1', customerId: 'maya', customerName: 'Maya Chen', text: 'I like this cream layer, but can you suggest a lighter fabric?', source: { kind: 'product_card', id: 'receipt-1', referenceId: 'task-1' }, status: 'open', version: 1, receivedAt: '2026-10-29T04:00:00Z', reviewNotes: null, reviewedBy: null, reviewedAt: null };
 const ok = (data: unknown) => new Response(JSON.stringify({ ok: true, data }), { headers: { 'Content-Type': 'application/json', 'x-data-mode': 'live_demo' } });

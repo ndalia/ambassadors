@@ -127,6 +127,7 @@ export const getCustomerReplyResponse = (id: string) => request<import('../contr
 export const sendCustomerReplyResponse = (id: string, input: { text: string; expectedReplyVersion: number; idempotencyKey: string }) => request<import('../contracts').CustomerReplyResponse>('/customer-replies/' + encodeURIComponent(id) + '/response', input);
 export const getCatalog = () => request<Product[]>('/catalog');
 export const getDashboard = () => request<DashboardMetrics>('/dashboard');
+export const getRelationshipOutcomes = () => request<import('../contracts').RelationshipOutcomes>('/outcomes');
 export const getCases = () => request<HumanCase[]>('/cases');
 export const getRun = (id: string) => request<AgentRun>('/runs/' + encodeURIComponent(id));
 export const getPlaybooks = () => request<Playbook[]>('/playbooks');

@@ -13,7 +13,7 @@ import styles from './CustomerRepliesInbox.module.css';
 type Review = { id: string; status: 'reviewed' | 'resolved'; notes: string; expectedVersion: number; idempotencyKey: string };
 const sourceNames: Record<CustomerReply['source']['kind'], string> = { recommendation: 'Personal recommendation', product_card: 'Product card', order_confirmation: 'Order confirmation', recovery_offer: 'Shipment recovery offer', operator_reply: 'Operator response' };
 
-export function CustomerRepliesInbox() {
+export function CustomerRepliesInbox({ requestedReplyId }: { requestedReplyId?: string } = {}) {
   const { persona, selectedCustomerId, customers, selectCustomer } = useDemoSession();
   const router = useRouter();
   const [replies, setReplies] = useState<CustomerReply[]>([]);
@@ -27,6 +27,8 @@ export function CustomerRepliesInbox() {
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Review | null>(null);
   const [conflict, setConflict] = useState(false);
+  const [requestedMissing, setRequestedMissing] = useState(false);
+  const requestedHandled = useRef(false);
   const active = useRef(false);
   const scope = persona + ':' + selectedCustomerId;
   const currentScope = useRef(scope); currentScope.current = scope;
@@ -40,14 +42,19 @@ export function CustomerRepliesInbox() {
       const response = await getCustomerReplies(selectedCustomerId);
       if (!active.current || currentScope.current !== scope || request !== sequence.current) return;
       setReplies(response.data.replies); setAvailable(true); setLoaded(true); setError(null); setConflict(false);
-      setSelectedId((id) => response.data.replies.some((reply) => reply.id === id) ? id : null);
+      if (requestedReplyId && !requestedHandled.current) {
+        requestedHandled.current = true;
+        const requested = response.data.replies.find((reply) => reply.id === requestedReplyId);
+        if (requested) { setSelectedId(requested.id); setFilter(requested.status); setRequestedMissing(false); }
+        else { setSelectedId(null); setRequestedMissing(true); setNotice('That reply was not found for the selected customer. Choose a reply from the inbox.'); }
+      } else setSelectedId((id) => response.data.replies.some((reply) => reply.id === id) ? id : null);
     } catch (reason) {
       if (!active.current || currentScope.current !== scope || request !== sequence.current) return;
       setLoaded(true);
       if (reason instanceof ApiError && reason.code === 'NOT_CONFIGURED') setAvailable(false);
       else { setAvailable(true); setError(errorMessage(reason)); }
     }
-  }, [persona, selectedCustomerId, scope]);
+  }, [persona, selectedCustomerId, scope, requestedReplyId]);
   useEffect(() => { active.current = true; void refresh(); return () => { active.current = false; sequence.current++; }; }, [refresh]);
   useEffect(() => {
     if (available !== true || pending || conflict) return;
@@ -56,13 +63,14 @@ export function CustomerRepliesInbox() {
   }, [available, pending, conflict, refresh]);
 
   const visible = replies.filter((reply) => reply.status === filter);
-  const selected = visible.find((reply) => reply.id === selectedId) ?? visible[0];
+  const selected = requestedMissing ? undefined : visible.find((reply) => reply.id === selectedId) ?? visible[0];
   async function submit(status: Review['status'], retry?: Review) {
     if (persona !== 'operator_demo' || busyRef.current || (!retry && (pending || conflict || !selected || selected.status === 'resolved'))) return;
     const text = (selected && notes[selected.id] || '').trim();
     if (!retry && (text.length < 10 || text.length > 2000)) return;
     let operation = retry;
     if (!operation) {
+      if (!selected) return;
       const signature = JSON.stringify([selected.id, selected.version, status, text]);
       let key = keys.current.get(signature); if (!key) { key = createIdempotencyKey('reply-review'); keys.current.set(signature, key); }
       operation = { id: selected.id, expectedVersion: selected.version, status, notes: text, idempotencyKey: key };
@@ -101,7 +109,7 @@ export function CustomerRepliesInbox() {
       {error && <div className="error-banner" role="alert">{error}{conflict && <p>Refresh replies before making another review.</p>}</div>}{notice && <p className="success-text" role="status">{notice}</p>}
       {pending && <div className="notice"><p>The original review details are held until its outcome is confirmed.</p><button className="button button-secondary" type="button" disabled={busy} onClick={() => void submit(pending.status, pending)}>{busy ? 'Recovering review…' : 'Retry same review'}</button></div>}
       {!loaded && <p className="loading-state" role="status">Loading customer replies…</p>}
-      {loaded && <div className={styles.layout}><section className="panel" aria-label="Reply inbox"><div className="eyebrow">INCOMING FROM TELEGRAM</div><h2>Customer replies</h2><div className="segmented" role="group" aria-label="Filter replies">{(['open', 'reviewed', 'resolved'] as const).map((status) => <button key={status} type="button" aria-pressed={filter === status} onClick={() => { setFilter(status); setSelectedId(null); }}>{status[0].toUpperCase() + status.slice(1)} · {replies.filter((reply) => reply.status === status).length}</button>)}</div><div className={styles.list}>{visible.map((reply) => <button type="button" className={styles.item} key={reply.id} aria-pressed={selected?.id === reply.id} onClick={() => { setSelectedId(reply.id); setNotice(null); }}><strong>{reply.customerName}</strong><span>{reply.text}</span><small>{sourceNames[reply.source.kind]} · {new Date(reply.receivedAt).toLocaleString()}</small></button>)}</div>{!visible.length && <p className="empty-state">No {filter} replies for this customer. In Telegram, use Reply on a message from your Ambassador. That message identifies the customer; a new unthreaded message is not assigned.</p>}</section>
+      {loaded && <div className={styles.layout}><section className="panel" aria-label="Reply inbox"><div className="eyebrow">INCOMING FROM TELEGRAM</div><h2>Customer replies</h2><div className="segmented" role="group" aria-label="Filter replies">{(['open', 'reviewed', 'resolved'] as const).map((status) => <button key={status} type="button" aria-pressed={filter === status} onClick={() => { setRequestedMissing(false); setFilter(status); setSelectedId(null); }}>{status[0].toUpperCase() + status.slice(1)} · {replies.filter((reply) => reply.status === status).length}</button>)}</div><div className={styles.list}>{visible.map((reply) => <button type="button" className={styles.item} key={reply.id} aria-pressed={selected?.id === reply.id} onClick={() => { setRequestedMissing(false); setSelectedId(reply.id); setNotice(null); }}><strong>{reply.customerName}</strong><span>{reply.text}</span><small>{sourceNames[reply.source.kind]} · {new Date(reply.receivedAt).toLocaleString()}</small></button>)}</div>{!visible.length && <p className="empty-state">No {filter} replies for this customer. In Telegram, use Reply on a message from your Ambassador. That message identifies the customer; a new unthreaded message is not assigned.</p>}</section>
         {selected && <section className={'panel ' + styles.detail} aria-label="Selected customer reply"><header><div><div className="eyebrow">{new Date(selected.receivedAt).toLocaleString()}</div><h2>{selected.customerName}</h2></div><span className={styles.status}>{selected.status}</span></header><blockquote className={styles.message}>{selected.text}</blockquote><div className={styles.source}><strong>In reply to · {sourceNames[selected.source.kind]}</strong><span>Matched to this customer's recorded outgoing message.</span><code>Receipt {selected.source.id}</code>{selected.source.referenceId && <code>Reference {selected.source.referenceId}</code>}</div><div className={styles.actions}><button className="button button-secondary" type="button" onClick={() => void copyReply(selected)}><Copy size={14} />Copy reply</button><button className="button button-secondary" type="button" onClick={() => void openContext(selected)}><ExternalLink size={14} />Open customer context</button></div><p className="muted-small">Copying or reviewing a reply does not change preferences or messaging permission. Save any observation separately in customer context.</p>
           {selected.reviewedAt && <div className={styles.audit}><strong>Last review · {selected.reviewedBy === 'operator_demo' ? 'Operator' : selected.reviewedBy}</strong><p>{selected.reviewNotes}</p><small>{new Date(selected.reviewedAt).toLocaleString()} · version {selected.version}</small></div>}
           {persona === 'operator_demo' && selected.status !== 'resolved' ? <form className={styles.form} onSubmit={(event) => { event.preventDefault(); void submit('reviewed'); }}><label>Operator review notes<textarea value={notes[selected.id] ?? ''} onChange={(event) => setNotes((drafts) => ({ ...drafts, [selected.id]: event.target.value }))} minLength={10} maxLength={2000} required disabled={!canReview} placeholder="Record what the customer needs and what you reviewed." /></label><small>Record the outcome here. No message will be sent.</small><div className={styles.actions}><button className="button button-secondary" type="submit" disabled={!canReview || !notesReady}>{busy ? 'Saving review…' : 'Mark reviewed'}</button><button className="button button-primary" type="button" disabled={!canReview || !notesReady} onClick={() => void submit('resolved')}>Resolve reply</button></div></form> : <p className="muted-small">{selected.status === 'resolved' ? 'This reply is resolved. Its message and review remain in the record.' : 'Read-only. Switch to Operator to record a review.'}</p>}
