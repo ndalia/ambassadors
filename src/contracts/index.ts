@@ -3,6 +3,10 @@ export type ID = string;
 export type Result<T> = { ok: true; data: T } | { ok: false; error: { code: string; message: string; details?: unknown } };
 export type Customer = { id: ID; name: string; segment: 'high_value' | 'new' | 'loyal'; preferredStyles: string[]; preferredColors: string[]; size: string; budgetCents: number; lastPurchased?: string; consented: boolean };
 export type Product = { id: ID; name: string; category: string; color: string; tags: string[]; priceCents: number; isSale: boolean; imageHint: string };
+export type PortalCatalogAvailability = {
+  customerId: ID; checkedAt: string;
+  products: { productId: ID; onlineAvailable: boolean; storeAvailable: boolean }[];
+};
 export type Recommendation = { productId: ID; score: number; reason: string };
 export type RecommendationSet = { campaignId: ID; customerId: ID; generatedAt: string; recommendations: Recommendation[] };
 export type Campaign = { id: ID; title: string; message: string; status: 'draft' | 'sent' };
