@@ -1,3 +1,4 @@
+import { composeLocalCheckoutInstall } from './local-checkout-install.mjs';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -146,7 +147,7 @@ try {
   sql(readFileSync(`${root}/scripts/local-telegram-shopping.sql`, 'utf8'));
   const durableWorkflowsEnabled = localEnv.AMBASSADORS_DURABLE_WORKFLOWS_ENABLED?.trim().toLowerCase() !== 'false';
   const recoveryOffersEnabled = localEnv.AMBASSADORS_RECOVERY_OFFERS_ENABLED?.trim().toLowerCase() !== 'false';
-  sql(readFileSync(`${root}/scripts/local-shipment-recovery.sql`, 'utf8'));
+  sql(composeLocalCheckoutInstall(root));
   sql(readFileSync(`${root}/scripts/local-workflow-jobs.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-telegram-feedback.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-customer-replies.sql`, 'utf8'));
@@ -156,7 +157,6 @@ try {
   sql(readFileSync(`${root}/scripts/local-automation-reviews.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-fulfillment-approvals.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-relationship-outcomes.sql`, 'utf8'));
-  sql(readFileSync(`${root}/scripts/local-portal-order-outcomes.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-worker-health.sql`, 'utf8'));
   const customerRepliesEnabled = localEnv.AMBASSADORS_CUSTOMER_REPLIES_ENABLED?.trim().toLowerCase() !== 'false';
   const operatorRepliesEnabled = customerRepliesEnabled && durableWorkflowsEnabled && localEnv.AMBASSADORS_LOCAL_TELEGRAM_ENABLED === 'true'

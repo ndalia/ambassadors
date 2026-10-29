@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
-import { act, createElement } from 'react';
+import { act, createElement, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import CustomerStorefront from '../../src/app/(portal)/shop/[id]/page';
-import { getPortalOrderRequestOutcome, purchasePortalProduct, purchasePortalRecoveryOffer, type PortalPendingPurchase } from '../../src/lib/client/portal-api';
+import { closePortalOrderRequest, getPortalOrderRequestOutcome, purchasePortalProduct, purchasePortalRecoveryOffer, type PortalPendingPurchase } from '../../src/lib/client/portal-api';
 import { PORTAL_ORDER_JOURNAL_KEY, readPortalOrderJournal, recordPortalOrderRequest } from '../../src/lib/client/portal-order-journal';
 import type { ActionReceipt, CustomerRecoveryOffer, PortalOrderRequestOutcome, Product } from '../../src/contracts';
 const navigation = vi.hoisted(() => ({ id: 'maya', push: vi.fn() }));
@@ -21,7 +21,7 @@ let root: Root; let container: HTMLDivElement; let catalog: Product[]; let found
 const fetchMock = vi.fn();
 const ok = (data: unknown) => new Response(JSON.stringify({ ok: true, data }));
 const denied = (code = 'UNAUTHORIZED') => new Response(JSON.stringify({ ok: false, error: { code, message: 'Current request was denied.' } }), { status: 403 });
-function outcome(request = entry): PortalOrderRequestOutcome { return { ...request, checkedAt: '2026-10-29T18:30:00Z', recordedState: found ? 'completed' : null, current: found ? { orderId: 'order-1', runId: 'run-1', state: 'completed', totalCents: 6800, receipt } : null }; }
+function outcome(request = entry): PortalOrderRequestOutcome { return { ...request, checkedAt: '2026-10-29T18:30:00Z', closure: null, recordedState: found ? 'completed' : null, current: found ? { orderId: 'order-1', runId: 'run-1', state: 'completed', totalCents: 6800, receipt } : null }; }
 async function defaultFetch(path: string, input: RequestInit): Promise<Response> {
   const query = new URL(path, 'http://localhost').searchParams; const id = query.get('customerId') ?? navigation.id;
   if (path === '/api/portal/session') return ok({ customerId: JSON.parse(input.body as string).customerId });
@@ -131,4 +131,76 @@ it.each(['regular', 'goodwill'] as const)('keeps %s metadata when completed IDs 
 it.each(['customer', 'product', 'key', 'state', 'receiptId', 'receiptDate', 'receiptKind'] as const)('rejects saved outcome %s mismatches before clearing metadata', async (field) => {
   const result = structuredClone(outcome()); if (field === 'customer') result.customerId = 'jordan'; if (field === 'product') result.productId = 'other'; if (field === 'key') result.orderKey = 'other-key'; if (field === 'state') { result.current!.state = 'needs_human'; result.current!.receipt = null; } if (field === 'receiptId') result.current!.receipt!.id = ''; if (field === 'receiptDate') result.current!.receipt!.completedAt = 'not a date'; if (field === 'receiptKind') (result.current!.receipt as unknown as { kind: string }).kind = 'invented';
   fetchMock.mockResolvedValue(ok(result)); await expect(getPortalOrderRequestOutcome(entry)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+});
+
+const closure = { id: '12345678-1234-4123-8123-123456789abc', closedAt: '2026-10-29T19:00:00Z' };
+function closedOutcome(request = entry): PortalOrderRequestOutcome { return { ...request, checkedAt: '2026-10-29T19:01:00Z', closure, recordedState: null, current: null }; }
+function closeInput(input: RequestInit) { const body = JSON.parse(input.body as string); return { customerId: body.customerId, productId: body.productId, orderKey: body.idempotencyKey }; }
+const closePosts = () => fetchMock.mock.calls.filter(([path]) => path === '/api/portal/order-requests/close');
+it('closes a lost regular checkout with its original key and requires a fresh checkbox, consent and order key', async () => {
+  loseResponse = true; await render(); await purchase(); const saved = readPortalOrderJournal()[0]; const firstOrder = JSON.parse(orderPosts()[0][1].body); const firstConsent = fetchMock.mock.calls.find(([path]) => path === '/api/portal/consents')![1].body;
+  await closeDialog(); await act(async () => container.querySelector<HTMLInputElement>('[aria-labelledby="recovery-offers-title"] input')!.click());
+  fetchMock.mockImplementation((path: string, input: RequestInit) => path.endsWith('/order-requests/close') ? ok(closedOutcome(closeInput(input))) : defaultFetch(path, input));
+  await click('Close unrecorded request'); expect(JSON.parse(closePosts()[0][1].body)).toEqual({ customerId: saved.customerId, productId: saved.productId, idempotencyKey: saved.orderKey }); expect(readPortalOrderJournal()).toEqual([]); expect(orderPosts()).toHaveLength(1); expect(container.querySelector('[aria-label="Closed request receipt"]')?.textContent).toContain(closure.id); expect(container.querySelector('[aria-label="Recovered order outcome"]')).toBeNull(); expect(button('Confirm new order').disabled).toBe(true);
+  await click('Buy this piece'); expect(container.querySelector<HTMLInputElement>('dialog input')?.checked).toBe(false); expect(button('Confirm order').disabled).toBe(true); await act(async () => container.querySelector<HTMLInputElement>('dialog input')!.click()); await act(async () => container.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  expect(orderPosts()).toHaveLength(2); expect(JSON.parse(orderPosts()[1][1].body).idempotencyKey).not.toBe(firstOrder.idempotencyKey); const consents = fetchMock.mock.calls.filter(([path]) => path === '/api/portal/consents'); expect(consents).toHaveLength(2); expect(JSON.parse(consents[1][1].body).idempotencyKey).not.toBe(JSON.parse(firstConsent).idempotencyKey);
+});
+it('retires the matching goodwill attempt and old consent after closure before a fresh confirmation', async () => {
+  loseResponse = true; await render(); await act(async () => container.querySelector<HTMLInputElement>('[aria-labelledby="recovery-offers-title"] input')!.click()); await click('Confirm new order'); const saved = readPortalOrderJournal()[0]; const oldConsent = fetchMock.mock.calls.find(([path]) => path.includes('/recovery-offers/') && path.endsWith('/consents'))!;
+  fetchMock.mockImplementation((path: string, input: RequestInit) => path.endsWith('/order-requests/close') ? ok(closedOutcome(closeInput(input))) : defaultFetch(path, input)); await click('Close unrecorded request');
+  expect(readPortalOrderJournal()).toEqual([]); expect(container.querySelector<HTMLInputElement>('[aria-labelledby="recovery-offers-title"] input')?.checked).toBe(false); expect(button('Confirm new order').disabled).toBe(true); expect(orderPosts()).toHaveLength(1);
+  await act(async () => container.querySelector<HTMLInputElement>('[aria-labelledby="recovery-offers-title"] input')!.click()); await click('Confirm new order'); const consents = fetchMock.mock.calls.filter(([path]) => path.includes('/recovery-offers/') && path.endsWith('/consents')); expect(consents).toHaveLength(2); expect(JSON.parse(consents[1][1].body).idempotencyKey).not.toBe(JSON.parse(oldConsent[1].body).idempotencyKey); expect(JSON.parse(orderPosts()[1][1].body).idempotencyKey).not.toBe(saved.orderKey);
+});
+it('recovers a lost close response after reload using GET proof without issuing another purchase', async () => {
+  recordPortalOrderRequest(entry); await render(); let closed = false;
+  fetchMock.mockImplementation((path: string, input: RequestInit) => { if (path.endsWith('/order-requests/close')) { closed = true; throw new TypeError('Close response lost'); } if (closed && path.startsWith('/api/portal/order-requests?')) return ok(closedOutcome()); return defaultFetch(path, input); });
+  await click('Close unrecorded request'); expect(readPortalOrderJournal()).toEqual([entry]); expect(button('Confirm new order').disabled).toBe(true); await reload(); await click('Check saved outcome'); expect(readPortalOrderJournal()).toEqual([]); expect(container.textContent).toContain(closure.id); expect(closePosts()).toHaveLength(1); expect(orderPosts()).toHaveLength(0);
+});
+it.each(['unknown', 'malformed', 'denied'])('keeps %s close blocked and retries only the original saved key', async (kind) => {
+  recordPortalOrderRequest(entry); found = false; await render(); let attempts = 0;
+  fetchMock.mockImplementation((path: string, input: RequestInit) => { if (path.endsWith('/order-requests/close')) { attempts++; return attempts === 1 ? kind === 'unknown' ? ok(outcome()) : kind === 'malformed' ? ok({ ...closedOutcome(), closure: { id: closure.id } }) : denied() : ok(closedOutcome()); } return defaultFetch(path, input); });
+  await click('Close unrecorded request'); expect(readPortalOrderJournal()).toEqual([entry]); expect(button('Confirm new order').disabled).toBe(true); await click('Close unrecorded request'); expect(readPortalOrderJournal()).toEqual([]); expect(closePosts().map(([, input]) => JSON.parse(input.body).idempotencyKey)).toEqual([entry.orderKey, entry.orderKey]); expect(orderPosts()).toHaveLength(0);
+});
+it('returns a known order from close without a cancellation or closure claim', async () => {
+  recordPortalOrderRequest(entry); await render(); fetchMock.mockImplementation((path: string, input: RequestInit) => path.endsWith('/order-requests/close') ? ok(outcome()) : defaultFetch(path, input)); await click('Close unrecorded request'); expect(readPortalOrderJournal()).toEqual([]); expect(container.querySelector('[aria-label="Recovered order outcome"]')?.textContent).toContain('receipt-1'); expect(container.querySelector('[aria-label="Closed request receipt"]')).toBeNull(); expect(orderPosts()).toHaveLength(0);
+});
+it('preserves the exact journal and blocks checkout when verified closure cannot be removed from storage', async () => {
+  recordPortalOrderRequest(entry); await render(); failStorage('write'); fetchMock.mockImplementation((path: string, input: RequestInit) => path.endsWith('/order-requests/close') ? ok(closedOutcome()) : defaultFetch(path, input)); await click('Close unrecorded request'); expect(container.textContent).toContain(closure.id); expect(container.textContent).toContain('Checkout is paused'); expect(button('Confirm new order').disabled).toBe(true); restoreStorage(); expect(readPortalOrderJournal()).toEqual([entry]);
+});
+it('ignores deferred closure after a customer switch and keeps unrelated saved entries', async () => {
+  recordPortalOrderRequest(entry); recordPortalOrderRequest({ customerId: 'jordan', productId: 'other', orderKey: 'jordan-order-key' }); let finish!: (response: Response) => void;
+  fetchMock.mockImplementation((path: string, input: RequestInit) => path.endsWith('/order-requests/close') ? new Promise<Response>((resolve) => { finish = resolve; }) : defaultFetch(path, input)); await act(async () => root.render(createElement(StrictMode, null, createElement(CustomerStorefront)))); await click('Close unrecorded request'); navigation.id = 'jordan'; await render(); await act(async () => finish(ok(closedOutcome()))); expect(readPortalOrderJournal()).toHaveLength(2); expect(container.querySelector('[aria-label="Closed request receipt"]')).toBeNull(); expect(closePosts()).toHaveLength(1);
+});
+
+it.each(['missingClosure', 'badId', 'badTime', 'ownOrder', 'customer', 'product', 'key'] as const)('rejects inconsistent close proof %s in both outcome helpers', async (field) => {
+  const result = structuredClone(closedOutcome()) as unknown as Record<string, unknown>;
+  if (field === 'missingClosure') delete result.closure;
+  if (field === 'badId') result.closure = { ...closure, id: 'not-a-uuid' };
+  if (field === 'badTime') result.closure = { ...closure, closedAt: 'invalid' };
+  if (field === 'ownOrder') { result.recordedState = 'completed'; result.current = outcome().current; }
+  if (field === 'customer') result.customerId = 'jordan'; if (field === 'product') result.productId = 'other'; if (field === 'key') result.orderKey = 'changed-key';
+  fetchMock.mockImplementation(async () => ok(result)); await expect(getPortalOrderRequestOutcome(entry)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' }); await expect(closePortalOrderRequest(entry)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+});
+it('supports closure from the saved product dialog without placing another order', async () => {
+  loseResponse = true; await render(); await purchase(); const saved = readPortalOrderJournal()[0]; fetchMock.mockImplementation((path: string, input: RequestInit) => path.endsWith('/order-requests/close') ? ok(closedOutcome(closeInput(input))) : defaultFetch(path, input)); expect(container.querySelector('dialog')?.textContent).toContain('Close unrecorded request'); await click('Close unrecorded request'); expect(container.querySelector('dialog')).toBeNull(); expect(readPortalOrderJournal()).toEqual([]); expect(orderPosts()).toHaveLength(1); expect(JSON.parse(closePosts()[0][1].body).idempotencyKey).toBe(saved.orderKey);
+});
+it('permits explicit closure for a product removed from the catalog without submitting a new checkout', async () => {
+  recordPortalOrderRequest(entry); catalog = []; await render(); fetchMock.mockImplementation((path: string, input: RequestInit) => path.endsWith('/order-requests/close') ? ok(closedOutcome()) : defaultFetch(path, input)); await click('Close unrecorded request'); expect(container.querySelector('[aria-label="Closed request receipt"]')?.textContent).toContain('Previously requested item'); expect(readPortalOrderJournal()).toEqual([]); expect(orderPosts()).toHaveLength(0);
+});
+
+it.each(['close', 'read'] as const)('preserves another product confirmation when a deferred %s completes', async (operation) => {
+  recordPortalOrderRequest(entry); catalog.push({ ...product, id: 'hat', name: 'Wool Hat' }); let finish!: (response: Response) => void;
+  fetchMock.mockImplementation((path: string, input: RequestInit) => (operation === 'close' ? path.endsWith('/order-requests/close') : path.startsWith('/api/portal/order-requests?')) ? new Promise<Response>((resolve) => { finish = resolve; }) : defaultFetch(path, input));
+  await render(); await click(operation === 'close' ? 'Close unrecorded request' : 'Check saved outcome'); await click('Buy this piece'); await act(async () => container.querySelector<HTMLInputElement>('dialog input')!.click()); expect(container.querySelector('dialog')?.textContent).toContain('Wool Hat');
+  await act(async () => finish(ok(closedOutcome()))); expect(readPortalOrderJournal()).toEqual([]); expect(container.querySelector('dialog')?.textContent).toContain('Wool Hat'); expect(container.querySelector<HTMLInputElement>('dialog input')?.checked).toBe(true); expect(button('Confirm order').disabled).toBe(false); expect(orderPosts()).toHaveLength(0);
+});
+it('preserves another product completed receipt when a deferred closure completes', async () => {
+  recordPortalOrderRequest(entry); catalog.push({ ...product, id: 'hat', name: 'Wool Hat' }); let finish!: (response: Response) => void;
+  fetchMock.mockImplementation((path: string, input: RequestInit) => {
+    if (path.endsWith('/order-requests/close')) return new Promise<Response>((resolve) => { finish = resolve; });
+    if (path === '/api/portal/consents') return ok({ ...consent, productId: 'hat' });
+    if (path === '/api/portal/orders') return ok({ order: { ...order.order, orderId: 'hat-order', receipt: { ...receipt, id: 'hat-receipt', productId: 'hat' } } });
+    return defaultFetch(path, input);
+  });
+  await render(); await click('Close unrecorded request'); await purchase(); expect(container.querySelector('.shop-order-result')?.textContent).toContain('hat-receipt'); await act(async () => finish(ok(closedOutcome()))); expect(container.querySelector('.shop-order-result')?.textContent).toContain('hat-receipt'); expect(container.querySelector('.shop-order-result')?.textContent).toContain('hat-order'); expect(orderPosts()).toHaveLength(1); expect(readPortalOrderJournal()).toEqual([]);
 });

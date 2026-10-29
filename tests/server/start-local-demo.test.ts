@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+
+import { composeLocalCheckoutInstall } from '../../scripts/local-checkout-install.mjs';
 
 const script = fileURLToPath(new URL('../../scripts/start-local-demo.mjs', import.meta.url));
 const directories: string[] = [];
@@ -94,11 +96,51 @@ describe('local demo boot safety', () => {
     expect(applyIndex).toBeGreaterThan(repliesIndex);
   });
 
-  it('installs saved order outcome reads after the commerce and relationship helpers', () => {
+  it('installs saved checkout closure storage and its canonical fence in one transaction', () => {
     const { calls } = run(['--reset-only'], { exists: true, initialized: true, tables: 1 });
     const commerceIndex = calls.findIndex(call => call.input.includes('create or replace function public.ambassadors_order('));
     const outcomeIndex = calls.findIndex(call => call.input.includes('function public.ambassadors_local_portal_order_outcome('));
     expect(commerceIndex).toBeGreaterThanOrEqual(0);
-    expect(outcomeIndex).toBeGreaterThan(commerceIndex);
+    expect(outcomeIndex).toBeGreaterThanOrEqual(0);
+    expect(commerceIndex).toBe(outcomeIndex);
+    const bundle = calls[outcomeIndex]!.input;
+    expect(bundle.indexOf('ambassadors_local_portal_orders.closures')).toBeLessThan(bundle.indexOf('create or replace function public.ambassadors_order('));
+    expect(bundle.match(/^begin;$/gm)).toHaveLength(1);
+    expect(bundle.match(/^commit;$/gm)).toHaveLength(1);
+  });
+});
+
+
+const checkoutOwners = ['local-portal-order-outcomes.sql', 'local-shipment-recovery.sql'];
+const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
+describe('atomic local checkout installer composition', () => {
+  it('preserves both complete owner bodies and local guards in dependency order', () => {
+    const bodies = checkoutOwners.map(name => readFileSync(join(repositoryRoot, 'scripts', name), 'utf8')
+      .split('\n').filter(line => line !== 'begin;' && line !== 'commit;').join('\n'));
+    const bundle = composeLocalCheckoutInstall(repositoryRoot);
+    expect(bundle.match(/^begin;$/gm)).toHaveLength(1);
+    expect(bundle.match(/^commit;$/gm)).toHaveLength(1);
+    expect(bundle.trimStart().startsWith('begin;')).toBe(true);
+    expect(bundle.trimEnd().endsWith('commit;')).toBe(true);
+    for (const body of bodies) expect(bundle).toContain(body);
+    expect(bundle.indexOf(bodies[0]!)).toBeLessThan(bundle.indexOf(bodies[1]!));
+    expect(bundle).toContain('Order outcomes require the isolated loopback database on port 54329');
+    expect(bundle).toContain('Recovery storage requires the isolated loopback database');
+    expect(bundle).toContain("detail='REQUEST_ABANDONED'");
+  });
+
+  it('rejects missing, duplicate or reversed wrapper lines in either owner without execution', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'ambassadors-checkout-compose-'));
+    directories.push(directory); mkdirSync(join(directory, 'scripts'));
+    const originals = checkoutOwners.map(name => readFileSync(join(repositoryRoot, 'scripts', name), 'utf8'));
+    for (const ownerIndex of [0, 1]) {
+      for (const mutation of [(source: string) => source.replace('\nbegin;\n', '\n'),
+        (source: string) => source.replace('\ncommit;\n', '\n'),
+        (source: string) => source + '\nbegin;\n', (source: string) => source + '\ncommit;\n',
+        (source: string) => source.replace('\nbegin;\n', '\ncommit;\n').replace(/commit;\n$/, 'begin;\n')]) {
+        checkoutOwners.forEach((name, index) => writeFileSync(join(directory, 'scripts', name), index === ownerIndex ? mutation(originals[index]!) : originals[index]!));
+        expect(() => composeLocalCheckoutInstall(directory)).toThrow(`Expected one outer begin;/commit; pair in ${checkoutOwners[ownerIndex]}.`);
+      }
+    }
   });
 });

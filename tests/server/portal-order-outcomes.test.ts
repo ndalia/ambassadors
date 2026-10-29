@@ -4,7 +4,8 @@ vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', isDbConfigured: () 
 vi.mock('../../src/server/repositories/reads', () => ({ getCustomer: m.customer }));
 import { issueSession, type Principal } from '../../src/server/auth';
 import { issuePortalSession, PORTAL_COOKIE } from '../../src/server/portal';
-import { getPortalOrderOutcome } from '../../src/server/portal-order-outcomes';
+import { closePortalOrderRequest, getPortalOrderOutcome } from '../../src/server/portal-order-outcomes';
+import { POST } from '../../src/app/api/portal/order-requests/close/route';
 import { GET } from '../../src/app/api/portal/order-requests/route';
 import { AppError } from '../../src/server/errors';
 
@@ -14,7 +15,7 @@ const runId = '11111111-1111-4111-8111-111111111111'; const orderId = '22222222-
 const receiptId = '33333333-3333-4333-8333-333333333333'; const checkedAt = '2026-10-29T19:00:00Z';
 const receipt = { id: receiptId, runId, kind: 'simulated_order', completedAt: checkedAt, simulated: true, totalCents: 6800, status: 'completed', productId,
   privateProviderData: 'private-transport' };
-const completed = { customerId: 'maya', productId, orderKey, checkedAt, recordedState: 'completed',
+const completed = { customerId: 'maya', productId, orderKey, checkedAt, recordedState: 'completed', closure: null,
   current: { orderId, runId, state: 'completed', totalCents: 6800, receipt, consentToken: 'private-token' }, response_json: 'private-payload' };
 const query = `?customerId=maya&productId=${productId}&orderKey=${orderKey}`;
 let cookie: string;
@@ -54,8 +55,8 @@ describe('saved storefront order outcomes', () => {
   });
 
   it('returns unconfirmed absence and can observe a later saved result without submitting any command', async () => {
-    m.rpc.mockResolvedValueOnce({ customerId: 'maya', productId, orderKey, checkedAt, recordedState: null, current: null });
-    expect((await (await GET(request())).json()).data).toMatchObject({ recordedState: null, current: null });
+    m.rpc.mockResolvedValueOnce({ customerId: 'maya', productId, orderKey, checkedAt, recordedState: null, current: null, closure: null });
+    expect((await (await GET(request())).json()).data).toMatchObject({ recordedState: null, current: null, closure: null });
     expect((await (await GET(request())).json()).data.current.orderId).toBe(orderId);
     expect(m.rpc.mock.calls.every(call => call[0] === 'ambassadors_local_portal_order_outcome')).toBe(true);
     expect(fetch).not.toHaveBeenCalled();
@@ -122,9 +123,70 @@ describe('saved storefront order outcomes', () => {
     const principal: Principal = { actorId: 'maya', customerId: 'maya', role: 'customer', orgId: 'northline', expiresAt: Date.now() + 60000 };
     for (const changed of [{ role: 'manager' }, { actorId: 'jordan' }, { customerId: undefined }, { orgId: 'other' }]) {
       await expect(getPortalOrderOutcome({ ...principal, ...changed } as Principal, productId, orderKey)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+      await expect(closePortalOrderRequest({ ...principal, ...changed } as Principal, productId, orderKey)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
     }
     vi.stubEnv('AMBASSADORS_AUTH_MODE', 'supabase');
     await expect(getPortalOrderOutcome(principal, productId, orderKey)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
     expect(m.rpc).not.toHaveBeenCalled();
+  });
+});
+
+const closure = { id: '44444444-4444-4444-8444-444444444444', closedAt: checkedAt };
+const closed = { customerId: 'maya', productId, orderKey, checkedAt, recordedState: null, current: null, closure };
+function closeRequest(payload: unknown = { customerId: 'maya', productId, idempotencyKey: orderKey }, headers: Record<string, string> = {}, search = '') {
+  return new Request(`${origin}/api/portal/order-requests/close${search}`, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json', ...headers }, body: JSON.stringify(payload) });
+}
+describe('explicit saved checkout closure', () => {
+  it('returns only a verified immutable own closure using the original saved key', async () => {
+    m.rpc.mockResolvedValue(closed);
+    const response = await POST(closeRequest());
+    expect(response.status).toBe(200); expect((await response.json()).data).toEqual(closed);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(m.rpc).toHaveBeenCalledExactlyOnceWith('ambassadors_local_portal_order_close', { p_org: 'northline', p_customer: 'maya', p_product: productId, p_key: orderKey });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it('returns verified known orders without claiming closure', async () => {
+    const response = await POST(closeRequest()); expect(response.status).toBe(200);
+    expect((await response.json()).data).toMatchObject({ closure: null, current: { orderId } });
+    expect(m.rpc).toHaveBeenCalledTimes(1); expect(fetch).not.toHaveBeenCalled();
+  });
+  it('reads closure and rejects missing, malformed, future or mixed closure proof', async () => {
+    m.rpc.mockResolvedValueOnce(closed);
+    expect((await (await GET(request())).json()).data).toEqual(closed);
+    for (const invalid of [{ ...closed, closure: null }, { ...closed, closure: undefined }, { ...closed, closure: { ...closure, id: 'invalid' } },
+      { ...closed, closure: { ...closure, closedAt: 'invalid' } }, { ...closed, closure: { ...closure, closedAt: '2026-10-30T19:00:00Z' } },
+      { ...completed, closure }, { ...closed, customerId: 'jordan' }, { ...closed, productId: 'other' }, { ...closed, orderKey: 'another-key' }]) {
+      m.rpc.mockResolvedValueOnce(invalid); expect((await POST(closeRequest())).status).toBe(500);
+    }
+  });
+  it('requires an exact body and no query or caller authority', async () => {
+    for (const payload of [null, {}, { customerId: 'maya', productId }, { customerId: 'maya', productId, orderKey },
+      { customerId: 'maya', productId, idempotencyKey: 'short' }, { customerId: 'maya', productId: 'x'.repeat(121), idempotencyKey: orderKey },
+      { customerId: 'maya', productId, idempotencyKey: orderKey, agentId: 'manager_demo' },
+      { customerId: 'maya', productId, idempotencyKey: orderKey, closedAt: checkedAt },
+      { customerId: 'maya', productId, idempotencyKey: orderKey, closure }]) expect((await POST(closeRequest(payload))).status).toBe(400);
+    expect((await POST(closeRequest(undefined, {}, '?productId=other'))).status).toBe(400);
+    expect((await POST(closeRequest(undefined, { 'content-type': 'text/plain' }))).status).toBe(400);
+    expect((await POST(new Request(`${origin}/api/portal/order-requests/close`, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: '{' }))).status).toBe(400);
+    expect(m.rpc).not.toHaveBeenCalled();
+  });
+  it('requires matching signed customer, consent and same-origin mutation authority', async () => {
+    expect((await POST(closeRequest({ customerId: 'jordan', productId, idempotencyKey: orderKey }))).status).toBe(403);
+    for (const headers of [{ cookie: '' }, { cookie: issueSession('manager_demo').cookie.split(';')[0]! }, { origin: '' }, { origin: 'https://foreign.invalid' }] as Record<string, string>[]) {
+      expect((await POST(closeRequest(undefined, headers))).status).toBe(403);
+    }
+    m.customer.mockResolvedValueOnce({ id: 'maya', consented: false }); expect((await POST(closeRequest())).status).toBe(403);
+    vi.stubEnv('AMBASSADORS_LOCAL_DEMO', 'false'); expect((await POST(closeRequest())).status).toBe(403);
+    expect(m.rpc).not.toHaveBeenCalled();
+  });
+  it('keeps configuration, conflict and unknown database failures closed', async () => {
+    m.configured = false; expect((await POST(closeRequest())).status).toBe(503); expect(m.rpc).not.toHaveBeenCalled();
+    m.configured = true;
+    m.rpc.mockRejectedValueOnce(new AppError('CONFLICT', 'This key has a different product.'));
+    expect((await POST(closeRequest())).status).toBe(409);
+    m.rpc.mockRejectedValueOnce(new Error('private database detail'));
+    const response = await POST(closeRequest()); expect(response.status).toBe(500);
+    expect(JSON.stringify(await response.json())).not.toContain('private database');
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

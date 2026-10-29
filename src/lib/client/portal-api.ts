@@ -51,17 +51,24 @@ function validatePurchaseResult(result: PortalOrderResult, customerId: string, p
     ? !receipt || !Number.isSafeInteger(receipt.totalCents) || receipt.totalCents <= 0 || receipt.totalCents > maxPriceCents || !validReceipt(receipt, productId, order.run.id, receipt.totalCents)
     : order.run.state !== 'needs_human' || Boolean(receipt) || !humanCase || humanCase.customerId !== customerId || humanCase.productId !== productId || humanCase.runId !== order.run.id)) throw new ApiError('INVALID_RESPONSE', 'The order result could not be verified for the approved customer, item and amount.');
 }
-export async function getPortalOrderRequestOutcome(entry: PortalOrderRequestEntry) {
-  const query = new URLSearchParams({ customerId: entry.customerId, productId: entry.productId, orderKey: entry.orderKey });
-  const result = await portalRequest<import('../../contracts').PortalOrderRequestOutcome>('/order-requests?' + query.toString());
+function validateOrderRequestOutcome(result: import('../../contracts').PortalOrderRequestOutcome, entry: PortalOrderRequestEntry) {
   const states = ['requested', 'running', 'needs_human', 'completed', 'failed'];
-  const current = result.current;
-  if (result.customerId !== entry.customerId || result.productId !== entry.productId || result.orderKey !== entry.orderKey || (typeof result.checkedAt !== 'string' || !Number.isFinite(Date.parse(result.checkedAt)))
+  const current = result?.current;
+  const closure = result?.closure;
+  if (!result || typeof result !== 'object' || result.customerId !== entry.customerId || result.productId !== entry.productId || result.orderKey !== entry.orderKey || (typeof result.checkedAt !== 'string' || !Number.isFinite(Date.parse(result.checkedAt)))
+    || closure !== null && (!closure || typeof closure.id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(closure.id) || typeof closure.closedAt !== 'string' || !Number.isFinite(Date.parse(closure.closedAt)) || result.recordedState !== null || current !== null)
     || result.recordedState !== null && !states.includes(result.recordedState) || (result.recordedState === null) !== (current === null)
     || current && (typeof current.orderId !== 'string' || !current.orderId.trim() || typeof current.runId !== 'string' || !current.runId.trim() || !states.includes(current.state) || !Number.isSafeInteger(current.totalCents) || current.totalCents <= 0
       || (current.state === 'completed') !== Boolean(current.receipt) || result.recordedState === 'completed' && current.state !== 'completed'
       || current.receipt && !validReceipt(current.receipt, entry.productId, current.runId, current.totalCents))) throw new ApiError('INVALID_RESPONSE', 'The saved order outcome does not match this customer, product and request.');
   return result;
+}
+export async function getPortalOrderRequestOutcome(entry: PortalOrderRequestEntry) {
+  const query = new URLSearchParams({ customerId: entry.customerId, productId: entry.productId, orderKey: entry.orderKey });
+  return validateOrderRequestOutcome(await portalRequest<import('../../contracts').PortalOrderRequestOutcome>('/order-requests?' + query.toString()), entry);
+}
+export async function closePortalOrderRequest(entry: PortalOrderRequestEntry) {
+  return validateOrderRequestOutcome(await portalRequest<import('../../contracts').PortalOrderRequestOutcome>('/order-requests/close', { customerId: entry.customerId, productId: entry.productId, idempotencyKey: entry.orderKey }), entry);
 }
 export const createPortalConsent = (input: { customerId: string; productId: string; maxPriceCents: number; idempotencyKey: string }) => portalRequest<DemoPurchaseConsent>('/consents', input);
 export const createPortalOrder = (input: { customerId: string; productId: string; qty: number; authorizationToken: string; idempotencyKey: string }) => portalRequest<PortalOrderResult>('/orders', input);

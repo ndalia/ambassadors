@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PortalOrderRequestOutcome } from '../../contracts';
 import { ApiError, errorMessage } from '../api-client';
-import { getPortalOrderRequestOutcome } from './portal-api';
+import { closePortalOrderRequest, getPortalOrderRequestOutcome } from './portal-api';
 import { forgetPortalOrderRequest, readPortalOrderJournal, recordPortalOrderRequest, sameOrderRequest, type PortalOrderRequestEntry, type PortalPurchaseJournal } from './portal-order-journal';
 
 export function usePortalOrderRecovery(customerId: string, enabled: boolean) {
@@ -38,19 +38,19 @@ export function usePortalOrderRecovery(customerId: string, enabled: boolean) {
   }, [install, failedStorage]);
   const journal: PortalPurchaseJournal = { beforeSubmit, resolved };
   function blocksProduct(productId: string) { return !ready || Boolean(storageError) || entriesRef.current.some((entry) => entry.customerId === customerId && entry.productId === productId); }
-  async function check(entry: PortalOrderRequestEntry): Promise<PortalOrderRequestOutcome | undefined> {
+  async function inspect(entry: PortalOrderRequestEntry, close = false): Promise<PortalOrderRequestOutcome | undefined> {
     if (!active.current || !currentEnabled.current || entry.customerId !== currentCustomer.current || inFlight.current.has(entry.orderKey) || !entriesRef.current.some((item) => sameOrderRequest(item, entry))) return;
     const request = generation.current;
     inFlight.current.add(entry.orderKey); setBusyKeys(Array.from(inFlight.current)); setReadErrors((current) => ({ ...current, [entry.orderKey]: undefined }));
     try {
-      const outcome = await getPortalOrderRequestOutcome(entry);
+      const outcome = await (close ? closePortalOrderRequest(entry) : getPortalOrderRequestOutcome(entry));
       if (!active.current || request !== generation.current || currentCustomer.current !== entry.customerId || !currentEnabled.current) return;
       setOutcomes((current) => ({ ...current, [entry.orderKey]: outcome }));
-      if (outcome.current) resolved(entry);
+      if (outcome.current || outcome.closure) resolved(entry);
       return outcome;
     } catch (reason) {
       if (active.current && request === generation.current && currentCustomer.current === entry.customerId) setReadErrors((current) => ({ ...current, [entry.orderKey]: errorMessage(reason) }));
     } finally { inFlight.current.delete(entry.orderKey); if (active.current) setBusyKeys(Array.from(inFlight.current)); }
   }
-  return { entries: entries.filter((entry) => entry.customerId === customerId), outcomes: Object.values(outcomes).filter((outcome) => outcome.customerId === customerId), ready, storageError, readErrors, busyKeys, journal, blocksProduct, check };
+  return { entries: entries.filter((entry) => entry.customerId === customerId), outcomes: Object.values(outcomes).filter((outcome) => outcome.customerId === customerId), ready, storageError, readErrors, busyKeys, journal, blocksProduct, check: (entry: PortalOrderRequestEntry) => inspect(entry), close: (entry: PortalOrderRequestEntry) => inspect(entry, true) };
 }
