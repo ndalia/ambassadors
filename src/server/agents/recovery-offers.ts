@@ -4,8 +4,7 @@ import type { Principal } from '../auth';
 import { isDbConfigured, ORG_ID, rpc } from '../db';
 import { AppError } from '../errors';
 import { id, idempotencyKey } from '../validation';
-import { getCustomerContext } from './customer-context';
-import { getCatalogWithStock } from '../repositories/reads';
+import { getCustomerRecommendationSnapshot } from './customer-context';
 import { applyPurchaseSignals } from '../domain/purchase-signals';
 import { rankRecommendations } from '../domain/recommendation-ranking';
 
@@ -38,7 +37,7 @@ function customer(principal: Principal, expectedCustomerId: string): string {
 }
 
 async function detail(principal: Principal, recoveryCase: RecoveryCase): Promise<RecoveryCaseDetail> {
-  const [context, allInventory] = await Promise.all([getCustomerContext(principal, recoveryCase.customerId), getCatalogWithStock()]);
+  const { context, inventory: allInventory, feedback } = await getCustomerRecommendationSnapshot(principal, recoveryCase.customerId);
   const originalCatalog = allInventory.find(item => item.product.id === recoveryCase.order.productId)?.product;
   if (!originalCatalog || !context.customer.consented) return { recoveryCase, matches: [] };
   const original = { ...originalCatalog, name: recoveryCase.order.productName, color: recoveryCase.order.color };
@@ -47,7 +46,7 @@ async function detail(principal: Principal, recoveryCase: RecoveryCase): Promise
     && item.product.color.toLowerCase() === original.color.toLowerCase()
     && Math.round(item.product.priceCents * 0.9) <= context.customer.budgetCents);
   // Rank at the quoted price, then return the untouched catalog product and explicit discounted quote.
-  const ranked = rankRecommendations(signals.customer, eligible.map(item => ({ ...item, product: { ...item.product, priceCents: Math.round(item.product.priceCents * 0.9) } })));
+  const ranked = rankRecommendations(signals.customer, eligible.map(item => ({ ...item, product: { ...item.product, priceCents: Math.round(item.product.priceCents * 0.9) } })), feedback);
   const matches: ShipmentRecoveryPreview['matches'] = ranked.provenance.slice(0, 3).map(item => {
     const product = eligible.find(row => row.product.id === item.productId)!.product;
     return { product, reason: `Same ${original.color} color as your ${original.name}. ${item.reason}`, score: item.score,
