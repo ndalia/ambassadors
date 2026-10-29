@@ -568,6 +568,42 @@ after installing the matching private schema and queue implementation. Clients
 hide unavailable recovery surfaces on `NOT_CONFIGURED` while retaining the
 existing shipment-recovery preview.
 
+### Customer reply intake (additive local ADR, 2026-10-28)
+
+The local Telegram poller may record private text replies to an exact accepted
+bot message. Both customer-linked and shared workspace chats require
+`reply_to_message.message_id`; ordinary unthreaded text never selects a customer.
+Resolve exactly one persisted source across recommendation introductions, product
+cards, order confirmations and recovery-offer deliveries, using bot digest, chat
+hash and provider message ID. Recheck the source contact's active ID, revision,
+purpose and customer consent. A redeemed or expired offer can still be the source
+of a support reply. Accepted introduction evidence remains valid if a later card
+failed. Reject ambiguous, foreign, revoked, group or non-text input. Deduplicate
+both provider update ID and incoming message ID before advancing the poll cursor.
+
+| Endpoint | Contract |
+|---|---|
+| `GET /api/v1/customer-replies?customerId=:id` | Staff `Result<CustomerReplyList>`; optional selected-customer filter |
+| `POST /api/v1/customer-replies/:id/review` | Operator `{ status: 'reviewed' \| 'resolved', notes, expectedVersion, idempotencyKey }` → `Result<CustomerReply>` |
+
+`CustomerReply` contains immutable `text` (1–4096 characters), the customer,
+`source: { kind, id, referenceId }`, `status`, `version`, `receivedAt`, and nullable
+`reviewNotes`, `reviewedBy`, `reviewedAt`. Source `id` identifies our receipt;
+`referenceId` identifies its task, order or offer. The DTO omits provider message
+IDs, chat identifiers, hashes and contact credentials. Notes are 10–2000
+characters. Allow open → reviewed/resolved and reviewed → reviewed/resolved;
+resolved is terminal. Exact mutation replay returns its saved receipt; a changed
+payload or stale version conflicts. Persist each operator transition in audit.
+
+Raw replies are untrusted content, stored only in a private local schema with
+service-role RPC access. Intake does not send an acknowledgment, run a model,
+change contact choices, alter purchases, or automatically save preferences. The
+operator can copy a reply and open the existing customer-context editor for a
+separate explicit CAS save. This inbox is distinct from fulfillment exceptions.
+Require local mode and `AMBASSADORS_CUSTOMER_REPLIES_ENABLED=true`; the launcher
+enables it after installing the matching schema. This does not authorize a hosted
+rollout or a staff reply composer.
+
 ### Commerce read endpoints (continued)
 
 | Endpoint | Returns | Owner |

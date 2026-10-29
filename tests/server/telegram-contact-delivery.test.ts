@@ -34,7 +34,7 @@ describe('Telegram contact-bound transport', () => {
     const service = createLocalOutreachTelegramService({ env: () => baseEnv, now: () => now, store: store as never, api: api as never,
       verifyLinkProof, assertLocalRequest: vi.fn() });
 
-    await expect(service.pollCallbacks()).resolves.toEqual({ actionsProcessed: 2, offset: 13 });
+    await expect(service.pollCallbacks()).resolves.toEqual({ actionsProcessed: 2, offset: 13, messageOutcomes: { disabled: 1 } });
     expect(verifyLinkProof).toHaveBeenNthCalledWith(1, expect.objectContaining({ chatId: '77', senderId: '77', isPrivate: true }));
     expect(verifyLinkProof).toHaveBeenNthCalledWith(2, expect.objectContaining({ chatId: '88', senderId: '88', isPrivate: true }));
     expect(api.getUpdates).toHaveBeenCalledOnce();

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowUpRight, BrainCircuit, ChartNoAxesCombined, CheckCheck, ContactRound, LifeBuoy, MessagesSquare, ShoppingBag, Workflow } from 'lucide-react';
+import { ArrowUpRight, BrainCircuit, ChartNoAxesCombined, CheckCheck, ContactRound, Inbox, LifeBuoy, MessagesSquare, ShoppingBag, Workflow } from 'lucide-react';
 import { useDemoSession } from '@/components/DemoSessionProvider';
 
 export function WorkspaceNav() {
@@ -11,11 +11,12 @@ export function WorkspaceNav() {
   const customers = { href: '/customers', label: 'Customers', icon: ContactRound };
   const conversations = { href: '/agent-lab', label: 'Conversations', icon: MessagesSquare };
   const workflows = { href: '/workflows', label: 'Workflows', icon: Workflow };
+  const replies = { href: '/customer-replies', label: 'Customer replies', icon: Inbox };
   const outcomes = { href: '/dashboard', label: 'Team outcomes', icon: ChartNoAxesCombined };
   const links = workspaceRole === 'manager' ? [
     { href: '/approvals', label: 'Approvals', icon: CheckCheck }, workflows,
     { href: '/intelligence', label: 'Intelligence & playbooks', icon: BrainCircuit },
-    outcomes, customers, conversations,
-  ] : [conversations, customers, { href: '/operator', label: 'Exception inbox', icon: LifeBuoy }, workflows, outcomes];
+    outcomes, customers, conversations, replies,
+  ] : [conversations, replies, customers, { href: '/operator', label: 'Exception inbox', icon: LifeBuoy }, workflows, outcomes];
   return <nav aria-label="Workspace">{links.map(({ href, label, icon: Icon }) => <Link key={href} href={href} aria-current={pathname === href || href === '/customers' && pathname.startsWith('/customers/') ? 'page' : undefined}><Icon size={17} />{label}</Link>)}<a className="storefront-nav-link" href={'/shop/' + encodeURIComponent(selectedCustomerId)} target="_blank" rel="noreferrer"><ShoppingBag size={17} />Open storefront<ArrowUpRight size={13} /></a></nav>;
 }

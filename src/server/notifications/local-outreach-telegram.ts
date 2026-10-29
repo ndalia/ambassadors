@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { generateTaskReasoning, getOptionalTaskReasoning, getTaskReasoning } from '../agents/task-reasoning';
+import { intakeCustomerReply, type CustomerReplyIntake, type CustomerReplyIntakeResult } from '../agents/customer-replies';
 import { getCustomerContext } from '../agents/customer-context';
 import { recordTelegramProductSelection } from '../agents/shopping-actions';
 import { productVisuals } from '../../fixtures/product-visuals';
@@ -77,9 +78,11 @@ type GetInput = { orgId: 'northline'; actorId: string; taskId: string; id: strin
 type ChildReserveInput = { orgId: 'northline'; actorId: string; taskId: string; parentId: string; taskVersion: number; productId: string;
   idempotencyKey: string; fingerprint: string; chatHash: string; botDigest: string; contactId: string; contactRevision: number; contactPurpose: TelegramContactPurpose; callbacks: ProductCallbackReservation[] };
 type ChildSettleInput = ContactSnapshot & { orgId: 'northline'; actorId: string; taskId: string; id: string; status: 'accepted' | 'failed' | 'unknown'; messageId: string | null; errorCode: string | null };
+type ReplyMessageOutcome = 'unthreaded' | 'private_sender_required' | 'bot_reply_required' | 'disabled' | 'invalid_text' | 'source_not_found' | 'contact_not_current' | 'ambiguous_source' | 'intake_ignored';
 type TelegramUpdate = {
   update_id: number;
-  message?: { text?: string; from?: { id: number }; chat: { id: number; type?: string } };
+  message?: { message_id?: number; text?: string; from?: { id: number; is_bot?: boolean }; chat: { id: number | string; type?: string };
+    reply_to_message?: { message_id: number; from?: { id: number; is_bot?: boolean } } };
   callback_query?: { id: string; data?: string; from: { id: number }; message?: { message_id: number; chat: { id: number; type?: string } } };
 };
 type TelegramApi = {
@@ -221,8 +224,10 @@ function createTelegramApi(fetchImpl: typeof fetch): TelegramApi {
       if (!parsed.success) throw new TelegramApiError(null, false);
       return parsed.data.flatMap(item => {
         const update = z.object({ update_id: z.number().int().nonnegative(), message: z.object({
-          text: z.string().max(4096).optional(),
-          from: z.object({ id: z.number().int().positive() }).passthrough().optional(),
+          message_id: z.number().int().positive().safe().optional(), text: z.string().max(4096).optional(),
+          from: z.object({ id: z.number().int().positive().safe(), is_bot: z.boolean().optional() }).passthrough().optional(),
+          reply_to_message: z.object({ message_id: z.number().int().positive().safe(),
+            from: z.object({ id: z.number().int().positive().safe(), is_bot: z.boolean().optional() }).passthrough().optional() }).passthrough().optional(),
           chat: z.object({ id: z.union([z.number().int(), z.string()]), type: z.string().optional() }).passthrough(),
         }).passthrough().optional(), callback_query: z.object({
           id: z.string().min(1).max(200), data: z.string().max(64).optional(),
@@ -372,6 +377,7 @@ export function createLocalOutreachTelegramService(options: {
   getCustomerContext?: typeof getCustomerContext;
   resolveContact?: ResolveTelegramContact;
   verifyLinkProof?: typeof verifyTelegramLinkProof;
+  intakeReply?: (input: CustomerReplyIntake) => Promise<CustomerReplyIntakeResult>;
   recordSelection?: typeof recordTelegramProductSelection;
   advanceTask?: typeof advanceTask;
   cancelTask?: typeof cancelTask;
@@ -398,6 +404,7 @@ export function createLocalOutreachTelegramService(options: {
     return resolveTelegramContact(customer, purpose === 'transactional' ? 'transactional' : 'proactive', expected);
   });
   const verifyLink = options.verifyLinkProof ?? verifyTelegramLinkProof;
+  const intakeReply = options.intakeReply ?? intakeCustomerReply;
   const recordSelection = options.recordSelection ?? recordTelegramProductSelection;
   const advance = options.advanceTask ?? advanceTask;
   const cancel = options.cancelTask ?? cancelTask;
@@ -762,7 +769,7 @@ export function createLocalOutreachTelegramService(options: {
       return publicReceipt(stored.data, recipient);
     },
 
-    async pollCallbacks(): Promise<{ actionsProcessed: number; offset: number }> {
+    async pollCallbacks(): Promise<{ actionsProcessed: number; offset: number; messageOutcomes?: Partial<Record<ReplyMessageOutcome, number>> }> {
       const loaded = configuration();
       if (!loaded.status.enabled || !loaded.config) return { actionsProcessed: 0, offset: 0 };
       const config = loaded.config;
@@ -772,6 +779,8 @@ export function createLocalOutreachTelegramService(options: {
       if (!parsedOffset.success) throw new AppError('INTERNAL_ERROR', 'The Telegram update cursor is invalid.');
       const updates = (await api.getUpdates(config, parsedOffset.data)).sort((a, b) => a.update_id - b.update_id);
       let actionsProcessed = 0;
+      const messageOutcomes: Partial<Record<ReplyMessageOutcome, number>> = {};
+      const ignoredMessage = (reason: ReplyMessageOutcome) => { messageOutcomes[reason] = Math.min((messageOutcomes[reason] ?? 0) + 1, 100); };
       let nextOffset = parsedOffset.data;
       for (const update of updates) {
         if (update.message) {
@@ -788,6 +797,22 @@ export function createLocalOutreachTelegramService(options: {
           }
           if (verified) {
             actionsProcessed++;
+          } else if (!match) {
+            if (env().AMBASSADORS_CUSTOMER_REPLIES_ENABLED !== 'true') ignoredMessage('disabled');
+            else if (message.chat.type !== 'private' || sender !== chat || message.from?.is_bot !== false) ignoredMessage('private_sender_required');
+            else if (typeof message.text !== 'string' || !message.text.trim() || message.text.length > 4096
+              || !Number.isSafeInteger(message.message_id) || (message.message_id ?? 0) < 1) ignoredMessage('invalid_text');
+            else if (!Number.isSafeInteger(message.reply_to_message?.message_id)) ignoredMessage('unthreaded');
+            else if (message.reply_to_message?.from?.is_bot !== true || String(message.reply_to_message.from.id) !== env().TELEGRAM_BOT_ID) ignoredMessage('bot_reply_required');
+            else {
+              const result = await intakeReply({ botDigest: config.botDigest, updateId: update.update_id, chatId: chat, senderId: sender,
+                messageId: String(message.message_id), replyMessageId: String(message.reply_to_message.message_id), replyFromBot: true, isPrivate: true, text: message.text });
+              if (result.disposition === 'accepted') actionsProcessed++;
+              else if (result.disposition === 'ignored') {
+                const reasons: Record<string, ReplyMessageOutcome> = { SOURCE_NOT_FOUND: 'source_not_found', CONTACT_NOT_CURRENT: 'contact_not_current', AMBIGUOUS_SOURCE: 'ambiguous_source' };
+                ignoredMessage(reasons[result.reason ?? ''] ?? 'intake_ignored');
+              }
+            }
           }
         }
         if (update.callback_query) {
@@ -801,7 +826,7 @@ export function createLocalOutreachTelegramService(options: {
       const advancedOffset = await store.setOffset(botDigest, nextOffset);
       const parsedAdvanced = z.number().int().nonnegative().safeParse(advancedOffset);
       if (!parsedAdvanced.success) throw new AppError('INTERNAL_ERROR', 'The Telegram update cursor could not be persisted.');
-      return { actionsProcessed, offset: parsedAdvanced.data };
+      return { actionsProcessed, offset: parsedAdvanced.data, ...(Object.keys(messageOutcomes).length ? { messageOutcomes } : {}) };
     },
   };
 }
