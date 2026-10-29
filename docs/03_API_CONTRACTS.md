@@ -1500,7 +1500,7 @@ contact, task or provider key is accepted.
 
 | Endpoint | Input / result |
 |---|---|
-| `POST /api/v1/customer-experiences` | Strict `{customerId,idempotencyKey}` → `Result<CustomerExperience>` |
+| `POST /api/v1/customer-experiences` | Strict `{customerId,idempotencyKey,expectedActorId}` → `Result<CustomerExperience>` |
 | `GET /api/v1/customer-experiences` | Optional `customerId`; newest 50, `total` before bound → `Result<CustomerExperienceList>` |
 | `GET /api/v1/customer-experiences/:id` | `Result<CustomerExperience>` |
 
@@ -2024,3 +2024,24 @@ Conversations records a client-observed successful ranking check time only after
 customer/scope validation. Pending or failed reads retain the prior snapshot and
 time, explicitly labeled as checking or unavailable. The timestamp describes a
 completed client read, not a server snapshot version or provider delivery.
+
+## C32 ADR: manual experience recovery stays bound to its staff actor
+
+The integrator approves the required `expectedActorId` precondition on manual
+customer-experience submissions, using the same `operator_demo | manager_demo`
+values as named campaigns. Existing command DTOs and SQL replay identities remain
+unchanged. The server compares the expected actor with the authenticated principal
+before transport inspection or persistence. A mismatch returns 403/UNAUTHORIZED
+with safe detail `{reason:'WORKSPACE_ACTOR_CHANGED'}`. It grants no authority; the
+RPC actor still derives from the authenticated session.
+
+The client sends the initiating persona associated with its existing durable
+persona/customer request-key journal. Cookie-only role changes in another tab
+cannot reinterpret that saved key under another actor. On mismatch, retain the
+original key, block a fresh request and direct staff to switch away and back to
+the original role before recovery. Existing journals contain only the key; their
+storage-key persona supplies the expected actor without migration. No automatic
+resubmission, provider action, new SQL state or replacement request key is added.
+After an uncertain original submission, failed recovery attempts also retain the
+key on definitive errors: rejecting this attempt does not settle the original
+outcome. Only a verified successful replay clears that unresolved recovery key.

@@ -12,7 +12,7 @@ const accepted = () => command({ state: 'accepted', effectiveOutcome: 'accepted'
 const ok = (data: unknown) => new Response(JSON.stringify({ ok: true, data }));
 const fail = (code: string) => new Response(JSON.stringify({ ok: false, error: { code, message: code } }), { status: 409 });
 let root: Root; let container: HTMLDivElement; let rows: CustomerExperience[]; let persona: DemoPersona | null; let customerId: string;
-let listHandler: null | (() => Promise<Response>); let postHandler: null | ((body: { customerId: string; idempotencyKey: string }) => Response | Promise<Response>);
+let listHandler: null | (() => Promise<Response>); let postHandler: null | ((body: { customerId: string; idempotencyKey: string; expectedActorId: 'operator_demo' | 'manager_demo' }) => Response | Promise<Response>);
 const fetchMock = vi.fn(); const selectCustomer = vi.fn(); const onChange = vi.fn();
 const posts = () => fetchMock.mock.calls.filter(([, input]) => input.method === 'POST');
 const listResponse = (id = customerId) => ok({ customerId: id, commands: rows.filter((row) => row.customerId === id), total: rows.filter((row) => row.customerId === id).length, limit: 50 });
@@ -33,7 +33,7 @@ afterEach(async () => { await act(async () => root.unmount()); container.remove(
 it('enqueues one persisted command without browser task, model, or provider orchestration and restores it after reload', async () => {
   await render(); await click("Start Maya's experience");
   expect(selectCustomer).toHaveBeenCalledWith('maya'); expect(posts()).toHaveLength(1);
-  expect(Object.keys(JSON.parse(posts()[0][1].body)).sort()).toEqual(['customerId', 'idempotencyKey']);
+  expect(Object.keys(JSON.parse(posts()[0][1].body)).sort()).toEqual(['customerId', 'expectedActorId', 'idempotencyKey']); expect(JSON.parse(posts()[0][1].body).expectedActorId).toBe('manager_demo');
   expect(container.textContent).toContain('Experience queued'); expect(button('Experience in progress or under review')?.disabled).toBe(true);
   rows = [command({ state: 'running', step: 'reasoning', version: 3, attempt: 1 })]; await remount();
   expect(container.textContent).toContain('Preparing personalized reasoning'); expect(posts()).toHaveLength(1);

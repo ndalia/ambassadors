@@ -79,3 +79,15 @@ TypeScript and the Webpack production build pass. Unit tests pass; database suit
 
 ## Tests & commands
 Run `npm run typecheck && npm run test && npm run build`. Test with Supabase seeded data. Save actual log output in PR; do not claim passing until run.
+
+## Manual experience actor-bound recovery (C32)
+
+Mount the real experience control against actual GET/POST handlers and local
+session cookies, with only the RPC/provider-status transports mocked. Lose a
+terminal Operator commit response, change only the cookie to Manager, and verify
+recovery returns the actor-change denial without another enqueue or command.
+Restore Operator and recover the exact body/key/receipt. Fresh actor mismatch
+must persist no command; persona navigation and full remount must preserve the
+original journal. A temporary definitive failure during recovery cannot clear an
+unresolved original key. Server tests verify both actor directions, strict input,
+and denial before transport inspection. No live provider is required.

@@ -547,3 +547,22 @@ the temporary tab closed, retaining Manager/Alex. No workflow, model or message 
 started. GitHub CI job 123768497144 never started because of the account billing or
 spending restriction; the local checks above are the executed verification. No
 hosted deployment is claimed.
+
+## Cycle 32 — actor-bound recovery for individual experiences
+
+Manual experience submissions now carry the initiating staff actor as a required
+consistency precondition. The authenticated session still supplies authority and
+the SQL actor. A cookie-only role change in another tab is rejected before
+transport inspection or enqueue. The existing persona/customer request journal
+retains its exact key on actor mismatch and on every failed recovery attempt;
+only a verified successful replay settles an uncertain original submission.
+
+A mounted-control regression using actual routes and local issued cookies
+reproduced two terminal commands from one lost Operator response retried under a
+Manager cookie. With the fence, the second attempt returns 403 without another
+enqueue. Returning to Operator replays the original command. Additional cases
+cover fresh mismatch, role navigation/full remount, same-actor replay and a
+temporary definitive recovery failure. RPC/provider-status transports are mocked;
+no real messages are involved. Combined Node 24 verification passed 1,468 tests
+with 109 environment skips and production build; final typecheck, independent
+review and local HTTP replay verification are pending. No SQL change is required.

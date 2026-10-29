@@ -1,8 +1,8 @@
 import type { CustomerExperience, CustomerExperienceReason } from '../../contracts';
 import { ApiError, enqueueCustomerExperience } from '../api-client';
 
-export async function startCustomerExperience(customerId: string, idempotencyKey: string): Promise<CustomerExperience> {
-  const command = (await enqueueCustomerExperience({ customerId, idempotencyKey })).data;
+export async function startCustomerExperience(customerId: string, idempotencyKey: string, expectedActorId: 'operator_demo' | 'manager_demo'): Promise<CustomerExperience> {
+  const command = (await enqueueCustomerExperience({ customerId, idempotencyKey, expectedActorId })).data;
   if (command.customerId !== customerId) throw new ApiError('INVALID_RESPONSE', 'The saved experience does not match this customer.');
   return command;
 }

@@ -54,7 +54,7 @@ function setupWorker(checkpoint: Record<string, unknown> = {}, guardStates: stri
 describe('durable customer experience API', () => {
   it('enqueues only a persisted command with server-derived actor and transport identity', async () => {
     m.rpc.mockResolvedValue({ ...command, state: 'queued' });
-    const response = await enqueue(req('/api/v1/customer-experiences', 'operator_demo', 'POST', { customerId: 'maya', idempotencyKey: 'experience-key-001' }));
+    const response = await enqueue(req('/api/v1/customer-experiences', 'operator_demo', 'POST', { customerId: 'maya', idempotencyKey: 'experience-key-001', expectedActorId: 'operator_demo' }));
     expect(response.status).toBe(200);
     expect(m.rpc).toHaveBeenCalledWith('ambassadors_local_customer_experience_enqueue', { p_org: 'northline', p_actor: 'operator_demo', p_customer: 'maya', p_key: 'experience-key-001', p_transport_enabled: true, p_bot_digest: digest });
     expect(m.create).not.toHaveBeenCalled(); expect(m.generate).not.toHaveBeenCalled(); expect(m.send).not.toHaveBeenCalled();
@@ -62,22 +62,29 @@ describe('durable customer experience API', () => {
   it('persists disabled decisions and keeps metadata readable while transport is off', async () => {
     m.status.mockReturnValue({ enabled: false, configured: false }); vi.stubEnv('TELEGRAM_BOT_TOKEN', '');
     m.rpc.mockResolvedValueOnce({ ...command, state: 'skipped', reasonCode: 'TRANSPORT_DISABLED' });
-    expect((await enqueue(req('/api/v1/customer-experiences', 'manager_demo', 'POST', { customerId: 'maya', idempotencyKey: 'disabled-key-001' }))).status).toBe(200);
+    expect((await enqueue(req('/api/v1/customer-experiences', 'manager_demo', 'POST', { customerId: 'maya', idempotencyKey: 'disabled-key-001', expectedActorId: 'manager_demo' }))).status).toBe(200);
     expect(m.rpc).toHaveBeenCalledWith('ambassadors_local_customer_experience_enqueue', expect.objectContaining({ p_transport_enabled: false, p_bot_digest: null }));
     m.rpc.mockResolvedValueOnce({ customerId: 'maya', commands: [{ ...command, chatId: 'private', botToken: 'private' }], total: 51, limit: 50, owner: 'private' });
     const response = await list(req('/api/v1/customer-experiences?customerId=maya'));
     expect(response.status).toBe(200); const result = await response.json(); expect(result.data.total).toBe(51); expect(JSON.stringify(result)).not.toContain('private');
   });
   it('enforces staff, same-origin and strict input before persistence', async () => {
-    for (const payload of [{ customerId: 'maya', idempotencyKey: 'valid-key', entryPoint: 'agent_lab' }, { customerId: 'maya', idempotencyKey: 'valid-key', actorId: 'manager_demo' }, { customerId: '', idempotencyKey: 'valid-key' }]) {
+    for (const payload of [{ customerId: 'maya', idempotencyKey: 'valid-key', expectedActorId: 'manager_demo', entryPoint: 'agent_lab' }, { customerId: 'maya', idempotencyKey: 'valid-key', expectedActorId: 'manager_demo', actorId: 'manager_demo' }, { customerId: '', idempotencyKey: 'valid-key', expectedActorId: 'manager_demo' }, { customerId: 'maya', idempotencyKey: 'valid-key' }, { customerId: 'maya', idempotencyKey: 'valid-key', expectedActorId: 'maya' }]) {
       expect((await enqueue(req('/api/v1/customer-experiences', 'manager_demo', 'POST', payload))).status).toBe(400);
     }
-    const body = { customerId: 'maya', idempotencyKey: 'experience-key-001' };
+    const body = { customerId: 'maya', idempotencyKey: 'experience-key-001', expectedActorId: 'manager_demo' };
     expect((await enqueue(req('/api/v1/customer-experiences', 'maya', 'POST', body))).status).toBe(403);
     expect((await enqueue(req('/api/v1/customer-experiences', 'manager_demo', 'POST', body, { origin: 'https://evil.invalid' }))).status).toBe(403);
     expect((await list(req('/api/v1/customer-experiences', 'maya'))).status).toBe(403);
     for (const query of ['?customerId=maya&customerId=maya', '?limit=50', '?customerId=', '?entryPoint=agent_lab']) expect((await list(req('/api/v1/customer-experiences' + query))).status).toBe(400);
     expect(m.rpc).not.toHaveBeenCalled();
+  });
+  it.each([['operator_demo', 'manager_demo'], ['manager_demo', 'operator_demo']] as const)('rejects expected %s with signed-in %s before inspecting transport or persisting', async (expectedActorId, signedInActor) => {
+    const response = await enqueue(req('/api/v1/customer-experiences', signedInActor, 'POST', { customerId: 'maya', idempotencyKey: 'actor-bound-key', expectedActorId }));
+    expect(response.status).toBe(403);
+    expect((await response.json()).error).toMatchObject({ code: 'UNAUTHORIZED', details: { reason: 'WORKSPACE_ACTOR_CHANGED' } });
+    expect(m.factories).not.toHaveBeenCalled(); expect(m.status).not.toHaveBeenCalled(); expect(m.rpc).not.toHaveBeenCalled();
+    expect(m.create).not.toHaveBeenCalled(); expect(m.generate).not.toHaveBeenCalled(); expect(m.send).not.toHaveBeenCalled();
   });
   it('validates persisted scope, finite reasons and detail identity', async () => {
     const params = { params: Promise.resolve({ id }) };
@@ -94,7 +101,7 @@ describe('durable customer experience API', () => {
   });
   it('returns only the active command identity from an active-key conflict', async () => {
     m.rpc.mockRejectedValueOnce(new AppError('CONFLICT', JSON.stringify({ reason: 'CUSTOMER_EXPERIENCE_ACTIVE', commandId: id, privateContact: 'hidden' })));
-    const response = await enqueue(req('/api/v1/customer-experiences', 'manager_demo', 'POST', { customerId: 'maya', idempotencyKey: 'new-key-001' }));
+    const response = await enqueue(req('/api/v1/customer-experiences', 'manager_demo', 'POST', { customerId: 'maya', idempotencyKey: 'new-key-001', expectedActorId: 'manager_demo' }));
     expect(response.status).toBe(409); expect((await response.json()).error).toEqual({ code: 'CONFLICT', message: 'This customer already has an active or unresolved experience.', details: { reason: 'CUSTOMER_EXPERIENCE_ACTIVE', commandId: id } });
   });
 });
