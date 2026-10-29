@@ -11,7 +11,7 @@ import type { CustomerReply } from '../contracts';
 import styles from './CustomerRepliesInbox.module.css';
 
 type Review = { id: string; status: 'reviewed' | 'resolved'; notes: string; expectedVersion: number; idempotencyKey: string };
-const sourceNames: Record<CustomerReply['source']['kind'], string> = { recommendation: 'Personal recommendation', product_card: 'Product card', order_confirmation: 'Order confirmation', recovery_offer: 'Shipment recovery offer', operator_reply: 'Operator response' };
+const sourceNames: Record<CustomerReply['source']['kind'], string> = { recommendation: 'Personal recommendation', product_card: 'Product card', order_confirmation: 'Order confirmation', recovery_offer: 'Shipment recovery offer', operator_reply: 'Operator response', merchant_order_confirmation: 'Merchant purchase confirmation' };
 
 export function CustomerRepliesInbox({ requestedReplyId }: { requestedReplyId?: string } = {}) {
   const { persona, selectedCustomerId, customers, selectCustomer } = useDemoSession();

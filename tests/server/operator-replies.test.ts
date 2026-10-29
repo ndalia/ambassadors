@@ -128,6 +128,6 @@ describe('supervised fixed queue alternation',()=>{
   const preload=`let calls=[];globalThis.fetch=async url=>{calls.push(new URL(url).pathname+new URL(url).search);if(calls.length===4)process.emit('SIGTERM');return new Response(JSON.stringify({ok:true,data:{processed:true}}),{status:200})};process.on('exit',()=>process.stdout.write(JSON.stringify(calls)));`;
   const script=fileURLToPath(new URL('../../scripts/workflow-worker.mjs',import.meta.url));
   const run=spawnSync(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(preload),script],{encoding:'utf8',timeout:5000,env:{...process.env,AMBASSADORS_WORKFLOW_WORKER_TOKEN:'unit-worker-secret-only'}});
-  expect(run.status).toBe(0);expect(JSON.parse(run.stdout)).toEqual(['/api/internal/workflows/run','/api/internal/workflows/run?queue=customer_reply','/api/internal/workflows/run?queue=recommendation_refresh','/api/internal/workflows/run']);expect(run.stdout).not.toContain('unit-worker-secret-only');
+  expect(run.status).toBe(0);expect(JSON.parse(run.stdout)).toEqual(['/api/internal/workflows/run','/api/internal/workflows/run?queue=customer_reply','/api/internal/workflows/run?queue=recommendation_refresh','/api/internal/workflows/run?queue=merchant_order']);expect(run.stdout).not.toContain('unit-worker-secret-only');
  });
 });

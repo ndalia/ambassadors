@@ -177,6 +177,22 @@ describe('local Telegram outreach', () => {
     expect(f.api.sendMessage).not.toHaveBeenCalled();
     expect(f.store.settle).toHaveBeenCalledWith(expect.objectContaining({ status: 'failed', errorCode: 'STALE_RECOMMENDATION' }));
   });
+  it.each(['rotate', 'disable'] as const)('does not send an intro when transport changes during final guard: %s', async change => {
+    const f = fixture(); const oldToken = env.TELEGRAM_BOT_TOKEN; const oldEnabled = env.AMBASSADORS_LOCAL_TELEGRAM_ENABLED;
+    f.store.dispatchGuard.mockImplementationOnce(async () => { await Promise.resolve(); if (change === 'rotate') env.TELEGRAM_BOT_TOKEN = '999999999:' + 'B'.repeat(40); else env.AMBASSADORS_LOCAL_TELEGRAM_ENABLED = 'false'; return true; });
+    try {
+      await expect(f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: `telegram-intro-transport-${change}` })).rejects.toMatchObject({ code: 'CONFLICT' });
+      expect(f.api.sendMessage).not.toHaveBeenCalled();
+    } finally { env.TELEGRAM_BOT_TOKEN = oldToken; env.AMBASSADORS_LOCAL_TELEGRAM_ENABLED = oldEnabled; }
+  });
+  it.each(['rotate', 'disable'] as const)('does not send cards when transport changes during their final guard: %s', async change => {
+    const f = fixture(task, true); const oldToken = env.TELEGRAM_BOT_TOKEN; const oldEnabled = env.AMBASSADORS_LOCAL_TELEGRAM_ENABLED;
+    f.store.dispatchGuard.mockResolvedValueOnce(true).mockImplementation(async () => { await Promise.resolve(); if (change === 'rotate') env.TELEGRAM_BOT_TOKEN = '999999999:' + 'B'.repeat(40); else env.AMBASSADORS_LOCAL_TELEGRAM_ENABLED = 'false'; return true; });
+    try {
+      await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: `telegram-card-transport-${change}` }).catch(() => undefined);
+      expect(f.api.sendMessage).toHaveBeenCalledOnce(); expect(f.api.sendPhoto).not.toHaveBeenCalled();
+    } finally { env.TELEGRAM_BOT_TOKEN = oldToken; env.AMBASSADORS_LOCAL_TELEGRAM_ENABLED = oldEnabled; }
+  });
 
   it('checks each card again after an accepted intro', async () => {
     const f = fixture(task, true);

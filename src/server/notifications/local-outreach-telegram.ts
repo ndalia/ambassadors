@@ -455,6 +455,12 @@ export function createLocalOutreachTelegramService(options: {
   }
 
   function configuration() { return readConfiguration(env()); }
+  function requireCurrentTransport(expected: TelegramConfig): void {
+    const current = configuration();
+    if (!current.status.enabled || !current.config || current.config.botDigest !== expected.botDigest) {
+      throw new AppError('CONFLICT', 'The Telegram transport changed.');
+    }
+  }
   function requireConfiguration(): { currentEnv: NodeJS.ProcessEnv; config: TelegramConfig } {
     const currentEnv = env();
     const loaded = readConfiguration(currentEnv);
@@ -594,6 +600,7 @@ export function createLocalOutreachTelegramService(options: {
       await requireProactiveMessaging(principal);
       if (!store.noteIntro) throw new AppError('NOT_CONFIGURED', 'Intro outcome storage is required.');
       await guardDispatch(principal, rendered.taskId, taskVersion, row.id, fingerprint, false, snapshot);
+      requireCurrentTransport(config);
       providerStarted = true;
       introMessageId = (await api.sendMessage(config, rendered.message, inline)).messageId;
       await store.noteIntro({ ...reservationInput, status: 'accepted', messageId: introMessageId, errorCode: null });
@@ -688,6 +695,7 @@ export function createLocalOutreachTelegramService(options: {
     try {
       await requireProactiveMessaging(principal);
       await guardDispatch(principal, taskId, taskVersion, row.id, fingerprint, true, snapshot);
+      requireCurrentTransport(config);
       providerStarted = true;
       const sent = card.imageUrl
         ? await api.sendPhoto(config, card.imageUrl, caption, keyboard)

@@ -6,6 +6,7 @@ import { AppError } from '../errors';
 import { isDbConfigured, ORG_ID, rpc } from '../db';
 import { applyPurchaseSignals, getCustomerRecommendationSnapshot } from './customer-context';
 import { getRecommendationFeedback, recommendationFeedbackSignals } from './recommendation-feedback';
+import { getMerchantOrderHistory, merchantHistoryRows } from '../integrations/zapier-order-events';
 
 export type CustomerAgent = {
   id: string;
@@ -348,9 +349,9 @@ async function proposalsCheckpoint(
   const allInventory = snapshot?.inventory ?? await getCatalogWithStock();
   const feedback = snapshot?.feedback ?? (process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true'
     ? recommendationFeedbackSignals(await getRecommendationFeedback(principal, customer.id), allInventory) : []);
-  const signals = snapshot
-    ? applyPurchaseSignals(scopedCustomer, snapshot.context.purchaseHistory, allInventory)
-    : { customer: scopedCustomer, inventory: allInventory };
+  const history = snapshot?.context.purchaseHistory ?? (process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true'
+    ? merchantHistoryRows(await getMerchantOrderHistory(principal, customer.id)) : []);
+  const signals = applyPurchaseSignals(scopedCustomer, history, allInventory);
   const inventory = signals.inventory.filter(({ product, onlineQty, storeQty }) =>
     product.priceCents <= customer.budgetCents && (onlineQty > 0 || storeQty > 0));
   const { recommendations } = rankRecommendations(signals.customer, inventory, feedback);

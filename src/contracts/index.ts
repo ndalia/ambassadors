@@ -181,6 +181,27 @@ export type CustomerContextInput = {
   idempotencyKey: string;
 };
 
+export type MerchantOrderFact = {
+  id: ID; customerId: ID; externalOrderId: string; productId: ID; productName: string;
+  quantity: number; paidTotalCents: number; currency: 'USD'; source: 'merchant_reported'; occurredAt: string; receivedAt: string;
+};
+export type ZapierOrderEventReceipt = {
+  id: ID; eventId: string; externalOrderId: string; customerId: ID;
+  status: 'recorded' | 'duplicate_order' | 'conflict';
+  reason: 'ORDER_SCOPE_CHANGED' | 'EVENT_TIME_IN_FUTURE' | null;
+  purchaseFactId: ID | null; notificationIds: ID[]; occurredAt: string; receivedAt: string;
+};
+export type MerchantOrderNotification = {
+  id: ID; customerId: ID; purchaseFactId: ID; workflowId: 'purchase_confirmation' | 'personalized_followup';
+  state: WorkflowJobState; step: WorkflowJobStep; version: number; attempt: number; reasonCode: string | null;
+  taskId: ID | null; taskVersion: number | null; reasoningReceiptId: ID | null; deliveryReceiptId: ID | null;
+  createdAt: string; updatedAt: string;
+};
+export type ZapierOrderSource = {
+  customerId: ID; enabled: boolean; configured: boolean; endpoint: string;
+  purchases: MerchantOrderFact[]; receipts: ZapierOrderEventReceipt[]; notifications: MerchantOrderNotification[];
+};
+
 export type CustomerContextView = {
   customer: Customer;
   notes: string;
@@ -189,7 +210,7 @@ export type CustomerContextView = {
   updatedAt: string;
   source: string;
   messagePreference: 'proactive' | 'transactional' | 'none';
-  purchaseHistory: { orderId: ID; productId: ID; productName: string; totalCents: number; purchasedAt: string }[];
+  purchaseHistory: { orderId: ID; productId: ID; productName: string; totalCents: number; purchasedAt: string; source?: 'ambassadors_checkout' | 'merchant_reported'; externalOrderId?: string; quantity?: number; currency?: 'USD' }[];
   recommendations: {
     product: Product;
     score: number;
@@ -358,7 +379,7 @@ export type CustomerReply = {
   customerId: ID;
   customerName: string;
   text: string;
-  source: { kind: 'recommendation' | 'product_card' | 'order_confirmation' | 'recovery_offer' | 'operator_reply'; id: ID; referenceId: ID | null };
+  source: { kind: 'recommendation' | 'product_card' | 'order_confirmation' | 'recovery_offer' | 'operator_reply' | 'merchant_order_confirmation'; id: ID; referenceId: ID | null };
   status: 'open' | 'reviewed' | 'resolved';
   version: number;
   receivedAt: string;

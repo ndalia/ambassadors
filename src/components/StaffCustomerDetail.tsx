@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, MessagesSquare, Shirt } from 'lucide-react';
+import { PurchaseHistoryRows } from './PurchaseHistoryRows';
 import { PageTitle } from '@/components/PageTitle';
 import { getCustomerContext, getCustomerRecommendationFeedback, errorMessage } from '@/lib/api-client';
 import { productVisuals } from '@/fixtures/product-visuals';
@@ -42,7 +43,7 @@ export function StaffCustomerDetail({ customerId }: { customerId: string }) {
     {error && <div className="error-banner" role="alert">{error}</div>}
     <section className="staff-profile-overview"><div className="staff-profile-initials">{customer.name.split(' ').map((part) => part[0]).join('').slice(0, 2)}</div><div><div className="eyebrow">PERSONAL PREFERENCES</div><h2>{customer.preferredStyles.join(' · ')}</h2><p>Size {customer.size} <span>·</span> ${(customer.budgetCents / 100).toFixed(0)} budget <span>·</span> {customer.preferredColors.join(', ')}</p></div><Link href="/agent-lab" className="button button-secondary"><MessagesSquare size={14} />Open conversation</Link></section>
     <div className="staff-profile-columns"><section className="staff-profile-context"><div className="eyebrow">CUSTOMER CONTEXT</div><h2>What matters to {customer.name.split(' ')[0]}</h2><p>{view.notes || 'No additional context has been saved.'}</p><dl className="scope-list"><div><dt>Messages</dt><dd>{view.messagePreference === 'proactive' ? 'Recommendations and updates' : view.messagePreference === 'transactional' ? 'Order updates only' : 'No messages'}</dd></div><div><dt>AI recommendations</dt><dd>{customer.consented ? 'Permission granted' : 'Permission needed'}</dd></div></dl><Link className="inline-link" href="/customers">Edit customer context →</Link></section>
-      <section className="staff-profile-orders"><div className="eyebrow">RECENT ACTIVITY</div><h2>Orders and favorites</h2>{view.purchaseHistory.length ? view.purchaseHistory.slice(0, 5).map((purchase) => <div className="data-row" key={purchase.orderId}><span>{purchase.productName}<small className="history-date">{new Date(purchase.purchasedAt).toLocaleDateString()}</small></span><strong>${(purchase.totalCents / 100).toFixed(2)}</strong></div>) : <p>No completed orders yet. Their storefront is ready when they find a favorite.</p>}</section></div>
+      <section className="staff-profile-orders"><div className="eyebrow">RECENT ACTIVITY</div><h2>Recent purchases</h2>{view.purchaseHistory.length ? <PurchaseHistoryRows purchases={view.purchaseHistory} limit={5} /> : <p>No purchases recorded yet. Their storefront is ready when they find a favorite.</p>}</section></div>
     {feedback && <SavedRecommendationFeedback workspace={feedback} staff />}
     <section className="staff-personal-edit"><div className="section-heading"><div><div className="eyebrow">CURRENT RECOMMENDATIONS</div><h2>A personal edit for {customer.name.split(' ')[0]}</h2></div><span className="muted-small">Feedback revision {view.feedbackRevision} · explicit likes add at most 12 points</span></div><div className="staff-edit-grid">{view.recommendations.slice(0, 6).map((match) => {
       const visual = productVisuals[match.product.id];

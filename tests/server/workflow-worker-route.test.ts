@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ process: vi.fn(), response: vi.fn(), refresh: vi.fn() }));
+const mocks = vi.hoisted(() => ({ process: vi.fn(), response: vi.fn(), refresh: vi.fn(), merchant: vi.fn() }));
 vi.mock('../../src/server/notifications/operator-reply-telegram', () => ({ processNextOperatorReply: mocks.response }));
 vi.mock('../../src/server/workflow-jobs', () => ({ processNextWorkflowJob: mocks.process }));
 vi.mock('../../src/server/agents/telegram-feedback-refresh', () => ({ processNextTelegramFeedbackRefresh: mocks.refresh }));
+vi.mock('../../src/server/agents/merchant-order-notifications', () => ({ processNextMerchantOrderNotification: mocks.merchant }));
 import { POST } from '../../src/app/api/internal/workflows/run/route';
 
 const origin = 'http://127.0.0.1:3000';
@@ -20,6 +21,7 @@ beforeEach(() => {
   mocks.process.mockResolvedValue({ processed: false });
   mocks.response.mockResolvedValue({ processed: false });
   mocks.refresh.mockResolvedValue({ processed: false });
+  mocks.merchant.mockResolvedValue({ processed: false });
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -64,6 +66,8 @@ describe('durable workflow worker route boundary', () => {
     expect(response.status).toBe(200); expect(mocks.response).toHaveBeenCalledOnce(); expect(mocks.process).not.toHaveBeenCalled();
     expect((await POST(new Request(`${origin}/api/internal/workflows/run?queue=recommendation_refresh`, { method: 'POST', headers: { authorization } }))).status).toBe(200);
     expect(mocks.refresh).toHaveBeenCalledOnce();
+    expect((await POST(new Request(`${origin}/api/internal/workflows/run?queue=merchant_order`, { method: 'POST', headers: { authorization } }))).status).toBe(200);
+    expect(mocks.merchant).toHaveBeenCalledOnce();
     mocks.response.mockClear();
     for (const query of ['queue=purchase','queue=unknown','queue=','queue=customer_reply&queue=customer_reply','queue=customer_reply&extra=1','extra=1']) {
       expect((await POST(new Request(`${origin}/api/internal/workflows/run?${query}`, { method: 'POST', headers: { authorization } }))).status).toBe(400);

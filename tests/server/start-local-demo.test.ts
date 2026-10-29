@@ -47,4 +47,19 @@ describe('local demo boot safety', () => {
     expect(calls.every(call => ['postgres', 'ambassadors_demo_20261028'].includes(call.database))).toBe(true);
     expect(calls.some(call => /truncate|drop |create database/i.test(call.input))).toBe(false);
   });
+
+  it('installs merchant storage after reply storage and forwards the separately gated flag', () => {
+    const { calls } = run(['--reset-only'], { exists: true, initialized: true, tables: 1 });
+    const replyIndex = calls.findIndex(call => call.input.includes('create schema if not exists ambassadors_local_replies'));
+    const merchantIndex = calls.findIndex(call => call.input.includes('create schema if not exists ambassadors_local_merchant'));
+    expect(replyIndex).toBeGreaterThanOrEqual(0); expect(merchantIndex).toBeGreaterThan(replyIndex);
+    const source = readFileSync(script, 'utf8');
+    const expression = source.match(/const zapierOrderEventsEnabled = ([\s\S]*?);/)?.[1];
+    expect(expression).toBeTruthy();
+    const enabled = new Function('localEnv', `return (${expression});`) as (env: Record<string, string>) => boolean;
+    expect(enabled({ AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED:'true', AMBASSADORS_ZAPIER_TOKEN:'x'.repeat(32) })).toBe(true);
+    expect(enabled({ AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED:'true', AMBASSADORS_ZAPIER_TOKEN:'short' })).toBe(false);
+    expect(enabled({ AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED:'false', AMBASSADORS_ZAPIER_TOKEN:'x'.repeat(32) })).toBe(false);
+    expect(source).toContain('AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED: String(zapierOrderEventsEnabled)');
+  });
 });

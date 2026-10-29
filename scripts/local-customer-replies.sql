@@ -65,7 +65,7 @@ $$;
 -- Outgoing support turns stay private and independent of incoming review state.
 alter table ambassadors_local_replies.replies drop constraint if exists replies_source_kind_check;
 alter table ambassadors_local_replies.replies drop constraint if exists customer_reply_source_kind_check;
-alter table ambassadors_local_replies.replies add constraint customer_reply_source_kind_check check(source_kind in ('recommendation','product_card','order_confirmation','recovery_offer','operator_reply'));
+alter table ambassadors_local_replies.replies add constraint customer_reply_source_kind_check check(source_kind in ('recommendation','product_card','order_confirmation','recovery_offer','operator_reply','merchant_order_confirmation'));
 create table if not exists ambassadors_local_replies.responses(
   id uuid primary key default gen_random_uuid(),org_id text not null,reply_id uuid not null unique references ambassadors_local_replies.replies(id) on delete cascade,
   customer_id text not null references public.customers(id) on delete cascade,text text not null check(length(text) between 1 and 4096 and length(trim(text))>0),
@@ -131,7 +131,7 @@ create trigger operator_reply_source_immutable before update on ambassadors_loca
 
 create or replace function public.ambassadors_local_customer_reply_intake(p_bot_digest text,p_update_id bigint,p_chat_id text,p_sender_id text,p_message_id text,p_reply_message_id text,p_reply_from_bot boolean,p_private boolean,p_text text)
 returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
-declare v_hash text;v_reason text;v_source jsonb;v_sources jsonb;v_contact ambassadors_local_contacts.contacts%rowtype;v_customer public.customers%rowtype;
+declare v_hash text;v_reason text;v_source jsonb;v_sources jsonb;v_extra jsonb;v_contact ambassadors_local_contacts.contacts%rowtype;v_customer public.customers%rowtype;
   v_receipt ambassadors_local_replies.intake_receipts%rowtype;v_reply ambassadors_local_replies.replies%rowtype;
 begin
   -- Invalid envelopes are consumable but cannot retain raw text or acquire a customer identity.
@@ -171,6 +171,10 @@ begin
         from ambassadors_local_replies.responses r join ambassadors_local_replies.response_evidence e on e.response_id=r.id and e.status='accepted'
         where r.org_id='northline' and r.chat_hash=v_hash and e.message_id=p_reply_message_id and r.bot_digest=p_bot_digest
     ) source;
+    if to_regprocedure('public.ambassadors_local_merchant_order_reply_sources(text,text,text)') is not null then
+      execute 'select public.ambassadors_local_merchant_order_reply_sources($1,$2,$3)' into v_extra using p_bot_digest,v_hash,p_reply_message_id;
+      v_sources:=v_sources||coalesce(v_extra,'[]'::jsonb);
+    end if;
     if jsonb_array_length(v_sources)<>1 then v_reason:=case when jsonb_array_length(v_sources)=0 then 'SOURCE_NOT_FOUND' else 'AMBIGUOUS_SOURCE' end;
     else
       v_source:=v_sources->0;

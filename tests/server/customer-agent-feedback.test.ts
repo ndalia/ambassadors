@@ -22,13 +22,14 @@ describe('task feedback without context layer', () => {
     mocks.rpc.mockImplementation(async (name: string, args: any) => {
       if (name === 'ambassadors_get_agent_task') return { id: taskId, state: 'running', brainRevision: 2, memoryConsentId: null, stale: false, checkpoint: { step: 'profile_loaded' } };
       if (name === 'ambassadors_get_customer_agent_brain') return { agent: { brainRevision: 2 }, memoryConsentId: null, memories: [] };
+      if (name === 'ambassadors_local_merchant_order_history') return [{ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', customerId: 'maya', externalOrderId: 'external-1', productId: 'liked', productName: 'liked', quantity: 1, paidTotalCents: 5000, currency: 'USD', source: 'merchant_reported', occurredAt: '2026-10-28T00:00:00Z', receivedAt: '2026-10-28T00:00:00Z' }];
       if (name === 'ambassadors_advance_agent_task') return args.p_payload;
       throw new Error(`unexpected RPC ${name}`);
     });
     const result = await advanceTask({ actorId: 'maya', customerId: 'maya', role: 'customer', orgId: 'northline', expiresAt: Date.now() + 60000 }, taskId, { expectedVersion: 1, idempotencyKey: 'advance-feedback-001' });
     const proposals = result.checkpoint!.proposals!.proposals;
-    expect(proposals.map(item => item.productId)).toEqual(['liked', 'similar']);
-    expect(proposals[1]!.rationale).toContain('feedback on liked');
+    expect(proposals.map(item => item.productId)).toEqual(['similar']);
+    expect(proposals[0]!.rationale).toContain('feedback on liked');
     expect(mocks.feedback).toHaveBeenCalledOnce();
   });
 });

@@ -44,10 +44,10 @@ export async function processNextTelegramFeedbackRefresh(): Promise<{ processed:
   const finish = async (state: 'accepted' | 'needs_attention' | 'failed', reason: string | null) => rpc<{ state: string }>('ambassadors_local_telegram_feedback_refresh_finish', { ...binding, p_state: state, p_reason: reason });
   const transportGuard = async () => {
     await guard();
+    const contact = await resolveTelegramContact(claim.command.customerId, 'proactive', { contactId: claim.contactId, revision: claim.contactRevision });
     const currentStatus = createLocalOutreachTelegramService().getStatus(request);
     const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
     if (!currentStatus.enabled || !currentStatus.configured || !token || createHash('sha256').update(token).digest('hex') !== claim.botDigest) throw new AppError('CONFLICT', 'The Telegram transport changed.');
-    const contact = await resolveTelegramContact(claim.command.customerId, 'proactive', { contactId: claim.contactId, revision: claim.contactRevision });
     if (!contact || contact.id !== claim.contactId || contact.revision !== claim.contactRevision || contact.purpose !== claim.contactPurpose || contact.botDigest !== claim.botDigest) throw new AppError('CONSENT_REQUIRED', 'The Telegram contact changed.');
   };
   try {

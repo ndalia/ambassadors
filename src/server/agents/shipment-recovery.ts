@@ -20,7 +20,7 @@ export function rankRecoveryMatches(orderProduct: Product, recommendations: Cust
 export async function getShipmentRecoveryPreview(principal: Principal, customerId: string): Promise<ShipmentRecoveryPreview> {
   if (!['operator', 'manager'].includes(principal.role) || principal.orgId !== 'northline') throw new AppError('UNAUTHORIZED', 'Staff access is required to review shipment recovery.');
   const context = await getCustomerContext(principal, customerId);
-  const latest = context.purchaseHistory[0];
+  const latest = context.purchaseHistory.find(item => item.source !== 'merchant_reported');
   const base = { customerId, customerName: context.customer.name, scenario: 'shipment_delay' as const, requiresManagerApproval: true as const };
   if (!latest) return { ...base, state: 'needs_purchase', message: 'A completed purchase is needed to preview a personalized shipment recovery.', matches: [] };
   const original = (await getCatalogWithStock()).find(item => item.product.id === latest.productId)?.product;
