@@ -1,5 +1,21 @@
 # 07 — Acceptance tests
 
+## Ranking freshness UI verification — 2026-10-29
+
+Recommendation cards record a browser-observed check time only after a successful,
+customer-scoped response. Pending reads show checking; failed reads retain the
+last verified recommendations and time as a snapshot. Other cached customer cards
+are dated snapshots. An initial failed or unfinished read invents no check time.
+
+The original page reproduced the held-response bug by keeping its "Current ranked
+edit" label. Twelve focused page/hook tests pass with the fix, including pending,
+failure/retry, unchanged historical timestamps, late customer/role responses,
+A-to-B-to-A selection, StrictMode cleanup, hidden-tab behavior and one current
+in-flight request. The five-second refresh remains unchanged. Node 24 full suite:
+1,450 passed, 109 skipped; production build and typecheck pass. This UI verification
+used mounted components and controlled reads; no primary browser, database, model,
+message or provider action was performed.
+
 ## Local external-agent feedback verification — 2026-10-29
 
 Fresh local A2A recommendations use the customer's persisted likes/dislikes. The

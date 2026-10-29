@@ -218,16 +218,28 @@ export default function AgentLab() {
   return <>
     <div className="customer-experience-title"><PageTitle eyebrow="CONVERSATIONS" title="An Ambassador for every customer." description="Choose a customer. Their Ambassador reads their preferences, curates a personal edit, and brings the conversation to Telegram." /></div>
     <div className="experience-grid">{customers.map((customer) => {
+      const check = ranking.checks[customer.id];
+      const selected = customer.id === customerId;
+      const editLabel = selected && check?.pending ? 'Checking ranked edit…'
+        : check?.error ? customer.rankedContext ? 'Ranked edit snapshot' : 'Ranked edit unavailable'
+          : selected && ranking.view ? 'Ranked edit'
+            : customer.rankedContext ? 'Ranked edit snapshot'
+              : check?.pending ? 'Checking ranked edit…' : 'Ranked edit not checked';
       return <article key={customer.id} className={'experience-person ' + customer.color + (selectedCustomerId === customer.id ? ' selected' : '')}>
         <div className="experience-portrait">{customer.productId && productVisuals[customer.productId]?.imageUrl && <img src={productVisuals[customer.productId].imageUrl} alt={productVisuals[customer.productId].imageAlt} />}<span className="experience-initials">{customer.initials}</span><div className="experience-style">{customer.style}</div></div>
         <div className="experience-person-content"><div className="experience-person-heading"><h2>{customer.fullName}</h2><span>{customer.budget} budget</span></div><p>{customer.detail}</p>
-          {customer.edit.length > 0 && <div className="experience-personal-edit"><div className="experience-edit-label">{customer.id === customerId && ranking.view && !ranking.error ? 'Current ranked edit' : 'Ranked edit snapshot'}</div><ol>{customer.edit.map((match) => { const visual = productVisuals[match.product.id]; return <li key={match.product.id}>{visual?.imageUrl && <img src={visual.imageUrl} alt={visual.imageAlt} />}<div><div><strong>{match.product.name}</strong><span>${(match.product.priceCents / 100).toFixed(2)}</span></div><p title={match.reason}>{match.reason}</p></div></li>; })}</ol>{customer.rankedContext && <p className="muted-small">Profile revision {customer.rankedContext.revision} · feedback revision {customer.rankedContext.feedbackRevision}</p>}</div>}
+          <div className="experience-personal-edit"><div className="experience-edit-label">{editLabel}</div>
+            {check?.checkedAt && <p className="muted-small">Last checked <time dateTime={check.checkedAt}>{new Date(check.checkedAt).toLocaleString()}</time></p>}
+            {customer.edit.length > 0 ? <ol>{customer.edit.map((match) => { const visual = productVisuals[match.product.id]; return <li key={match.product.id}>{visual?.imageUrl && <img src={visual.imageUrl} alt={visual.imageAlt} />}<div><div><strong>{match.product.name}</strong><span>${(match.product.priceCents / 100).toFixed(2)}</span></div><p title={match.reason}>{match.reason}</p></div></li>; })}</ol>
+              : customer.rankedContext && <p className="muted-small">No recommendations were returned.</p>}
+            {customer.rankedContext && <p className="muted-small">Profile revision {customer.rankedContext.revision} · feedback revision {customer.rankedContext.feedbackRevision}</p>}
+          </div>
           <CustomerExperienceControl customerId={customer.id} customerName={customer.fullName} persona={persona} disabled={busy || reasoningBusy || switching || transportBusy} onSelect={selectCustomer} onChange={experienceChanged} onPendingChange={experiencePendingChanged} />
           {!customer.consented && <Link className="inline-link" href="/customers">Review customer context →</Link>}
         </div>
       </article>;
     })}</div>
-    {ranking.error && <p className="error-text" role="alert">Current ranking could not refresh: {ranking.error} Any previous edit remains a snapshot.</p>}
+    {ranking.error && <p className="error-text" role="alert">Ranking could not refresh: {ranking.error} Previous results are from the last successful check.</p>}
     <p className="experience-send-note">Starting an experience sends that customer's personal edit and interactive item cards to your connected Telegram chat.</p>
     {customerId && managedExperience?.effectiveOutcome === 'accepted' && reasoning?.id === managedExperience.reasoningReceiptId && reasoning?.taskVersion === managedExperience.taskVersion && reasoning?.status === 'ready' && reasoning.result && <section className="experience-result"><div className="section-heading"><h2>{brain?.profile.name.split(' ')[0]}'s original experience edit</h2><span className="muted-small">Prepared snapshot · task v{task?.version}</span></div><div className="experience-item-grid">{reasoning.result.candidateRationales.slice(0, 3).map((candidate) => {
       const product = products.find((item) => item.id === candidate.productId);
