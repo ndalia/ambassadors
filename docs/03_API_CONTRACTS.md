@@ -604,6 +604,50 @@ Require local mode and `AMBASSADORS_CUSTOMER_REPLIES_ENABLED=true`; the launcher
 enables it after installing the matching schema. This does not authorize a hosted
 rollout or a staff reply composer.
 
+### Zapier customer preferences (additive local ADR, 2026-10-28)
+
+Zapier is the first merchant integration layer. This slice updates four explicit
+preference fields for an existing customer, then the normal context/ranking reads
+reflect the saved result. It neither creates customers nor imports commerce facts.
+
+| Endpoint | Contract |
+|---|---|
+| `GET /api/integrations/zapier/customers/:id/revision` | Dedicated Bearer token → `Result<ZapierCustomerRevision>`; exact existing customer and revision only |
+| `POST /api/integrations/zapier/customer-updates` | Same token; `{ eventId, customerId, occurredAt, expectedRevision, patch }` → `Result<ZapierCustomerUpdateReceipt>` |
+| `GET /api/v1/integrations/zapier?customerId=:id` | Staff `Result<ZapierCustomerSource>` with enabled/configured booleans, relative endpoint paths, revision and recent safe receipts; never the token |
+
+`patch` is nonempty and strict: only `preferredStyles`, `preferredColors`, `size`,
+and `budgetCents`, with the existing context limits/normalization. Consent,
+messaging preference, name, notes, history and organization are not writable.
+Identity is fixed server-side to Northline's `zapier_customer_updates` connection;
+the native customer ID must match an existing customer in that workspace.
+Require a dedicated random server token of at least 32 characters with a
+constant-time comparison, the local feature flag, local mode and loopback guards.
+Reject browser-originated integration calls; this is a server-to-server surface.
+
+An immutable private ledger keys events by connection and event ID. Compute the
+canonical fingerprint from all validated request fields in SQL. Exact replay
+returns its saved receipt; a changed replay conflicts. Lock customer then profile.
+Persist `ignored_stale` for source times at or before the applied watermark;
+persist `conflict` for a revision mismatch, an event older than a newer manual
+profile edit, or a future source timestamp. No conflict changes the watermark or
+profile. Use timezone-bearing source `updated_at`, normalized to UTC millisecond
+precision; do not substitute Zap execution time. An explicit preceding revision
+read is supported; never automatically re-read and force a conflicted event.
+
+Applied events bump the profile and brain revision once, preserve unrelated
+fields and channel permission, and save a receipt with the applied field names.
+The receipt contains IDs, status/reason, expected/current revision, applied field
+names and source/receipt/application timestamps. It contains no raw patch values,
+notes or secret. Public audit events contain metadata only. Staff see receipts
+beside the existing customer editor; incoming changes do not replace an unsaved
+browser form. The current relationship view reads current recommendations.
+
+The local launcher installs the private schema, but enables this adapter only
+when its feature flag and dedicated token are configured. Verify it through local
+HTTP first. Cloud Zapier delivery requires a separately deployed authenticated
+endpoint; this ADR does not authorize exposing the local persona dashboard.
+
 ### Commerce read endpoints (continued)
 
 | Endpoint | Returns | Owner |
