@@ -4,7 +4,7 @@ import { generateTaskReasoning, getOptionalTaskReasoning, getTaskReasoning } fro
 import { getCustomerContext } from '../agents/customer-context';
 import { recordTelegramProductSelection } from '../agents/shopping-actions';
 import { productVisuals } from '../../fixtures/product-visuals';
-import type { LocalTelegramConnectionStatus, LocalTelegramPreview, LocalTelegramReceipt, ShoppingActionName, TelegramProductCard } from '../../contracts';
+import type { LocalTelegramConnectionStatus, LocalTelegramPreview, LocalTelegramReceipt, ShoppingActionName, TelegramContactPurpose, TelegramProductCard } from '../../contracts';
 import { cancelTask, getTask, advanceTask } from '../agents/customer-agent';
 import { getCustomerOutreach } from '../agents/customer-outreach';
 import { assertSameOrigin, resolvePrincipal, type Principal } from '../auth';
@@ -15,6 +15,7 @@ import { idempotencyKey } from '../validation';
 import { assertLocalOutreachRequest } from './local-outreach-http';
 import { A2UI_VERSION, buildTaskSurface, validateTaskAction, type SurfaceTask } from '../protocols/a2ui/task-surface';
 import { buildShoppingSurface, validateShoppingAction, type ShoppingSurfaceWire } from '../protocols/a2ui/shopping-surface';
+import { resolveTelegramContact, verifyTelegramLinkProof } from './telegram-contacts';
 
 if (typeof window !== 'undefined') throw new Error('Local Telegram access is server-only.');
 
@@ -31,8 +32,11 @@ const childOutcome = z.enum(['accepted', 'failed', 'unknown']);
 const callbackAction = z.enum(['resume_task', 'cancel_task', 'explain_product', 'choose_product', 'more_options']);
 const taskAction = z.enum(['resume_task', 'cancel_task']);
 const productAction = z.enum(['explain_product', 'choose_product', 'more_options']);
+const contactPurpose = z.enum(['transactional', 'transactional_and_proactive']);
 const receiptSchema = z.object({
   id: z.uuid(), taskId: z.uuid(), customerId, taskVersion: z.number().int().nonnegative().safe(),
+  contactId: z.uuid().nullable().optional(), contactRevision: z.number().int().nonnegative().nullable().optional(),
+  contactPurpose: contactPurpose.nullable().optional(),
   status, messageId: z.string().max(128).nullable(),
   providerStatus: z.string().max(40).nullable(), errorCode: z.string().regex(/^[A-Z0-9_]{1,80}$/).nullable(),
   createdAt: z.string().datetime({ offset: true }), updatedAt: z.string().datetime({ offset: true }), newlyReserved: z.boolean().optional(),
@@ -40,28 +44,44 @@ const receiptSchema = z.object({
 const sendInput = z.object({ expectedVersion: z.number().int().nonnegative().max(2_147_483_647), idempotencyKey }).strict();
 const callbackBindingSchema = z.object({
   taskId: z.uuid(), customerId, taskVersion: z.number().int().nonnegative().max(2_147_483_647),
+  contactId: z.uuid().nullable().optional(), contactRevision: z.number().int().nonnegative().nullable().optional(),
+  contactPurpose: contactPurpose.nullable().optional(),
   sourceComponentId: z.string().min(1).max(160), actionName: callbackAction,
   receiptId: z.uuid(), childReceiptId: z.uuid().optional(), productId: z.string().min(1).max(128).optional(),
   expiresAt: z.string().datetime({ offset: true }), messageId: z.string().min(1).max(128),
 }).strict();
 const childReceiptSchema = z.object({
   id: z.uuid(), parentReceiptId: z.uuid(), taskId: z.uuid(), customerId, taskVersion: z.number().int().nonnegative().safe(),
+  contactId: z.uuid().nullable().optional(), contactRevision: z.number().int().nonnegative().nullable().optional(),
+  contactPurpose: contactPurpose.nullable().optional(),
   productId: z.string().min(1).max(128), status, messageId: z.string().max(128).nullable(),
   providerStatus: z.string().max(40).nullable(), errorCode: z.string().regex(/^[A-Z0-9_]{1,80}$/).nullable(),
   createdAt: z.string().datetime({ offset: true }), updatedAt: z.string().datetime({ offset: true }), newlyReserved: z.boolean().optional(),
 }).strict();
 
 type ReceiptRow = z.infer<typeof receiptSchema>;
-type TelegramConfig = { token: string; chatId: string; recipientMasked: string; callbackKey: Buffer };
-type CallbackReservation = { handleHash: string; sourceComponentId: string; actionName: z.infer<typeof callbackAction>; expiresAt: string };
-type ProductCallbackReservation = { handleHash: string; sourceComponentId: string; actionName: ShoppingActionName; expiresAt: string };
-type ReserveInput = { orgId: 'northline'; actorId: string; taskId: string; taskVersion: number; idempotencyKey: string; fingerprint: string; chatHash: string; callbacks: CallbackReservation[] };
+type TelegramContactIntent = 'transactional' | 'proactive';
+type ResolvedTelegramContact = {
+  id: string; customerId: string; mode: 'shared_demo' | 'customer_linked'; status: 'active' | 'revoked';
+  purpose: TelegramContactPurpose; revision: number; botDigest: string; chatId: string; recipientLabel: string;
+};
+type ResolveTelegramContact = (customerId: string, purpose: TelegramContactIntent,
+  expected?: { contactId: string; revision: number }) => Promise<ResolvedTelegramContact | null>;
+type TelegramConfig = { token: string; chatId: string; recipientMasked: string; callbackKey: Buffer; botDigest: string };
+type CallbackReservation = ContactSnapshot & { handleHash: string; sourceComponentId: string; actionName: z.infer<typeof callbackAction>; expiresAt: string };
+type ProductCallbackReservation = ContactSnapshot & { handleHash: string; sourceComponentId: string; actionName: ShoppingActionName; expiresAt: string };
+type ContactSnapshot = { contactId: string; contactRevision: number; contactPurpose: TelegramContactPurpose };
+type ReserveInput = ContactSnapshot & { orgId: 'northline'; actorId: string; taskId: string; taskVersion: number; idempotencyKey: string; fingerprint: string; chatHash: string; botDigest: string; callbacks: CallbackReservation[] };
 type SettleInput = Omit<ReserveInput, 'chatHash' | 'callbacks'> & { status: 'accepted' | 'failed' | 'unknown'; messageId: string | null; errorCode: string | null };
 type GetInput = { orgId: 'northline'; actorId: string; taskId: string; id: string };
 type ChildReserveInput = { orgId: 'northline'; actorId: string; taskId: string; parentId: string; taskVersion: number; productId: string;
-  idempotencyKey: string; fingerprint: string; chatHash: string; callbacks: ProductCallbackReservation[] };
-type ChildSettleInput = { orgId: 'northline'; actorId: string; taskId: string; id: string; status: 'accepted' | 'failed' | 'unknown'; messageId: string | null; errorCode: string | null };
-type TelegramUpdate = { update_id: number; callback_query?: { id: string; data?: string; from: { id: number }; message?: { message_id: number; chat: { id: number } } } };
+  idempotencyKey: string; fingerprint: string; chatHash: string; botDigest: string; contactId: string; contactRevision: number; contactPurpose: TelegramContactPurpose; callbacks: ProductCallbackReservation[] };
+type ChildSettleInput = ContactSnapshot & { orgId: 'northline'; actorId: string; taskId: string; id: string; status: 'accepted' | 'failed' | 'unknown'; messageId: string | null; errorCode: string | null };
+type TelegramUpdate = {
+  update_id: number;
+  message?: { text?: string; from?: { id: number }; chat: { id: number; type?: string } };
+  callback_query?: { id: string; data?: string; from: { id: number }; message?: { message_id: number; chat: { id: number; type?: string } } };
+};
 type TelegramApi = {
   sendMessage(config: TelegramConfig, text: string, keyboard: { text: string; callback_data: string }[][]): Promise<{ messageId: string }>;
   sendPhoto(config: TelegramConfig, photoUrl: string, caption: string, keyboard: { text: string; callback_data: string }[][]): Promise<{ messageId: string }>;
@@ -86,11 +106,13 @@ const defaultStore: LocalTelegramStore = {
   reserve: input => rpc('ambassadors_local_telegram_reserve', {
     p_org: input.orgId, p_actor: input.actorId, p_task: input.taskId, p_task_version: input.taskVersion,
     p_key: input.idempotencyKey, p_fingerprint: input.fingerprint, p_chat_hash: input.chatHash,
-    p_callbacks: input.callbacks,
+    p_callbacks: input.callbacks, p_bot_digest: input.botDigest, p_contact_id: input.contactId,
+    p_contact_revision: input.contactRevision, p_contact_purpose: input.contactPurpose,
   }),
   settle: input => rpc('ambassadors_local_telegram_settle', {
     p_org: input.orgId, p_actor: input.actorId, p_task: input.taskId, p_key: input.idempotencyKey,
     p_fingerprint: input.fingerprint, p_status: input.status, p_message_id: input.messageId, p_error_code: input.errorCode,
+    p_contact_id: input.contactId, p_contact_revision: input.contactRevision, p_contact_purpose: input.contactPurpose,
   }),
   noteIntro: input => rpc('ambassadors_local_telegram_note_intro', {
     p_org: input.orgId, p_actor: input.actorId, p_task: input.taskId, p_key: input.idempotencyKey,
@@ -104,10 +126,13 @@ const defaultStore: LocalTelegramStore = {
     p_org: input.orgId, p_actor: input.actorId, p_task: input.taskId, p_parent_id: input.parentId,
     p_task_version: input.taskVersion, p_product_id: input.productId, p_key: input.idempotencyKey,
     p_fingerprint: input.fingerprint, p_chat_hash: input.chatHash, p_callbacks: input.callbacks,
+    p_bot_digest: input.botDigest, p_contact_id: input.contactId, p_contact_revision: input.contactRevision,
+    p_contact_purpose: input.contactPurpose,
   }),
   childSettle: input => rpc('ambassadors_local_telegram_child_settle', {
     p_org: input.orgId, p_actor: input.actorId, p_task: input.taskId, p_id: input.id,
     p_status: input.status, p_message_id: input.messageId, p_error_code: input.errorCode,
+    p_contact_id: input.contactId, p_contact_revision: input.contactRevision, p_contact_purpose: input.contactPurpose,
   }),
   resolveProductCallback: input => rpc('ambassadors_local_telegram_product_resolve_callback', {
     p_org: input.orgId, p_chat_hash: input.chatHash, p_handle_hash: input.handleHash,
@@ -132,7 +157,6 @@ function readConfiguration(env: NodeJS.ProcessEnv): { status: LocalTelegramConne
   const token = botToken.safeParse(env.TELEGRAM_BOT_TOKEN);
   if (!token.success) add('TELEGRAM_BOT_TOKEN');
   const chat = chatId.safeParse(env.TELEGRAM_CHAT_ID);
-  if (!chat.success) add('TELEGRAM_CHAT_ID');
   const recipientMasked = maskedChat(env.TELEGRAM_CHAT_ID);
   const connection: LocalTelegramConnectionStatus = {
     configured: missing.length === 0,
@@ -142,9 +166,10 @@ function readConfiguration(env: NodeJS.ProcessEnv): { status: LocalTelegramConne
     provider: 'telegram',
     mode: 'local_only',
   };
-  if (!connection.configured || !token.success || !chat.success || !env.AMBASSADORS_SESSION_SECRET) return { status: connection };
+  if (!connection.configured || !token.success || !env.AMBASSADORS_SESSION_SECRET) return { status: connection };
   const callbackKey = createHmac('sha256', token.data).update('ambassadors-local-telegram-callback-v1').digest();
-  return { status: connection, config: { token: token.data, chatId: chat.data, recipientMasked: recipientMasked!, callbackKey } };
+  return { status: connection, config: { token: token.data, chatId: chat.success ? chat.data : '', recipientMasked: recipientMasked ?? '', callbackKey,
+    botDigest: hash(token.data) } };
 }
 
 export class TelegramApiError extends Error {
@@ -191,14 +216,18 @@ function createTelegramApi(fetchImpl: typeof fetch): TelegramApi {
       if (!parsed.success || String(parsed.data.chat.id) !== config.chatId || String(parsed.data.message_id) !== messageId) throw new TelegramApiError(null, false);
     },
     async getUpdates(config, offset) {
-      const value = await call(config, 'getUpdates', { offset, limit: 100, timeout: 0, allowed_updates: ['callback_query'] });
+      const value = await call(config, 'getUpdates', { offset, limit: 100, timeout: 0, allowed_updates: ['message', 'callback_query'] });
       const parsed = z.array(z.unknown()).safeParse(value);
       if (!parsed.success) throw new TelegramApiError(null, false);
       return parsed.data.flatMap(item => {
-        const update = z.object({ update_id: z.number().int().nonnegative(), callback_query: z.object({
+        const update = z.object({ update_id: z.number().int().nonnegative(), message: z.object({
+          text: z.string().max(4096).optional(),
+          from: z.object({ id: z.number().int().positive() }).passthrough().optional(),
+          chat: z.object({ id: z.union([z.number().int(), z.string()]), type: z.string().optional() }).passthrough(),
+        }).passthrough().optional(), callback_query: z.object({
           id: z.string().min(1).max(200), data: z.string().max(64).optional(),
           from: z.object({ id: z.number().int().positive() }).passthrough(),
-          message: z.object({ message_id: z.number().int().positive(), chat: z.object({ id: z.union([z.number().int(), z.string()]) }).passthrough() }).passthrough().optional(),
+          message: z.object({ message_id: z.number().int().positive(), chat: z.object({ id: z.union([z.number().int(), z.string()]), type: z.string().optional() }).passthrough() }).passthrough().optional(),
         }).passthrough().optional() }).passthrough().safeParse(item);
         return update.success ? [update.data as TelegramUpdate] : [];
       });
@@ -214,16 +243,17 @@ const componentsByCode = { 1: 'resume-task', 2: 'cancel-task', 3: 'explain-produ
 const actionsByCode = { 1: 'resume_task', 2: 'cancel_task', 3: 'explain_product', 4: 'choose_product', 5: 'more_options' } as const;
 const callbackPrefix = 'a2.';
 
-function callbackMacInput(config: TelegramConfig, input: { payload: Buffer; taskId: string; customerId: string; taskVersion: number; action: string; componentId: string; productId?: string }): Buffer {
+function callbackMacInput(config: TelegramConfig, input: { payload: Buffer; taskId: string; customerId: string; taskVersion: number; action: string; componentId: string; productId?: string; contactId?: string; contactRevision?: number; contactPurpose?: string }): Buffer {
   const prefix = input.productId ? 'ambassadors-telegram-shopping-v1\0' : 'ambassadors-telegram-a2ui-v1\0';
-  const binding = `\0${config.chatId}\0${input.taskId}\0${input.customerId}\0${input.taskVersion}\0${input.action}\0${input.componentId}`;
+  const contact = input.contactId ? `\0${input.contactId}\0${input.contactRevision}\0${input.contactPurpose ?? ''}` : '';
+  const binding = `\0${config.chatId}${contact}\0${input.taskId}\0${input.customerId}\0${input.taskVersion}\0${input.action}\0${input.componentId}`;
   return Buffer.concat([Buffer.from(prefix), input.payload, Buffer.from(binding), ...(input.productId ? [Buffer.from(`\0${input.productId}`)] : [])]);
 }
 
 function componentCode(action: z.infer<typeof callbackAction>): number { return actionCodes[action]; }
 
 function issueCallback(config: TelegramConfig, input: { taskId: string; customerId: string; taskVersion: number; action: z.infer<typeof callbackAction>;
-  componentId: string; productId?: string; expiresAt: number }) {
+  componentId: string; productId?: string; expiresAt: number } & Partial<ContactSnapshot>) {
   const payload = Buffer.alloc(19);
   payload[0] = 1;
   randomBytes(12).copy(payload, 1);
@@ -251,6 +281,8 @@ function verifyCallback(config: TelegramConfig, data: string, binding: z.infer<t
   const expected = createHmac('sha256', config.callbackKey).update(callbackMacInput(config, {
     payload, taskId: binding.taskId, customerId: binding.customerId, taskVersion: binding.taskVersion,
     action, componentId: binding.sourceComponentId, ...(binding.productId ? { productId: binding.productId } : {}),
+    ...(binding.contactId && binding.contactRevision !== null && binding.contactRevision !== undefined
+      ? { contactId: binding.contactId, contactRevision: binding.contactRevision, contactPurpose: binding.contactPurpose ?? '' } : {}),
   })).digest().subarray(0, 12);
   const supplied = bytes.subarray(19);
   return supplied.length === expected.length && timingSafeEqual(supplied, expected);
@@ -338,6 +370,8 @@ export function createLocalOutreachTelegramService(options: {
   getInventory?: typeof getCatalogWithStock;
   getCustomer?: typeof getCustomer;
   getCustomerContext?: typeof getCustomerContext;
+  resolveContact?: ResolveTelegramContact;
+  verifyLinkProof?: typeof verifyTelegramLinkProof;
   recordSelection?: typeof recordTelegramProductSelection;
   advanceTask?: typeof advanceTask;
   cancelTask?: typeof cancelTask;
@@ -358,6 +392,12 @@ export function createLocalOutreachTelegramService(options: {
   const readInventory = options.getInventory ?? getCatalogWithStock;
   const readCustomer = options.getCustomer ?? getCustomer;
   const readContext = options.getCustomerContext ?? getCustomerContext;
+  const resolveConfiguredContact: ResolveTelegramContact = options.resolveContact ?? (async (customer, purpose, expected) => {
+    const loaded = readConfiguration(env());
+    if (!loaded.config) return null;
+    return resolveTelegramContact(customer, purpose === 'transactional' ? 'transactional' : 'proactive', expected);
+  });
+  const verifyLink = options.verifyLinkProof ?? verifyTelegramLinkProof;
   const recordSelection = options.recordSelection ?? recordTelegramProductSelection;
   const advance = options.advanceTask ?? advanceTask;
   const cancel = options.cancelTask ?? cancelTask;
@@ -386,6 +426,28 @@ export function createLocalOutreachTelegramService(options: {
     const loaded = readConfiguration(currentEnv);
     if (!loaded.config) throw new AppError('NOT_CONFIGURED', 'Local Telegram is not fully configured.', { missing: loaded.status.missing });
     return { currentEnv, config: loaded.config };
+  }
+
+  async function contactFor(customer: string, purpose: TelegramContactIntent, expected?: ContactSnapshot): Promise<{ contact: ResolvedTelegramContact; config: TelegramConfig }> {
+    const { config } = requireConfiguration();
+    const contact = await resolveConfiguredContact(customer, purpose, expected ? { contactId: expected.contactId, revision: expected.contactRevision } : undefined);
+    if (!contact || contact.status !== 'active' || contact.customerId !== customer || contact.botDigest !== config.botDigest
+      || !contactPurpose.safeParse(contact.purpose).success
+      || (purpose === 'proactive' && contact.purpose !== 'transactional_and_proactive')
+      || (purpose === 'transactional' && !['transactional', 'transactional_and_proactive'].includes(contact.purpose))) {
+      throw new AppError('CONSENT_REQUIRED', 'A current Telegram contact for this message purpose is required.');
+    }
+    if (expected?.contactPurpose && contact.purpose !== expected.contactPurpose) throw new AppError('CONFLICT', 'The Telegram contact purpose changed.');
+    const bound = { ...config, chatId: contact.chatId, recipientMasked: contact.recipientLabel };
+    return { contact, config: bound };
+  }
+
+  async function currentContact(customer: string, purpose: TelegramContactIntent, expected: ContactSnapshot): Promise<{ contact: ResolvedTelegramContact; config: TelegramConfig }> {
+    const result = await contactFor(customer, purpose, expected);
+    if (result.contact.id !== expected.contactId || result.contact.revision !== expected.contactRevision) {
+      throw new AppError('CONFLICT', 'The Telegram contact changed; this work is no longer current.');
+    }
+    return result;
   }
 
   async function owner(request: Request, mutation: boolean): Promise<Principal & { customerId: z.infer<typeof customerId> }> {
@@ -455,12 +517,13 @@ export function createLocalOutreachTelegramService(options: {
       ...(productCards ? { productCards } : {}), ...(shoppingA2uiMessages ? { shoppingA2uiMessages } : {}) } as LocalTelegramPreview;
   }
 
-  async function sendOwned(principal: Principal, rendered: LocalTelegramPreview, key: string): Promise<LocalTelegramReceipt> {
+  async function sendOwned(principal: Principal, rendered: LocalTelegramPreview, key: string, expectedContact?: ContactSnapshot): Promise<LocalTelegramReceipt> {
     if (rendered.customerId !== principal.customerId || rendered.taskId === '' || !idempotencyKey.safeParse(key).success) {
       throw new AppError('INVALID_INPUT', 'The Telegram follow-up is invalid.');
     }
     await requireProactiveMessaging(principal);
-    const { config } = requireConfiguration();
+    const { contact, config } = await contactFor(principal.customerId!, 'proactive', expectedContact);
+    const snapshot: ContactSnapshot = { contactId: contact.id, contactRevision: contact.revision, contactPurpose: contact.purpose };
     const taskVersion = rendered.expectedVersion;
     const expiration = Math.min(principal.expiresAt, now() + 60 * 60 * 1000);
     const inline: { text: string; callback_data: string }[][] = [];
@@ -468,16 +531,16 @@ export function createLocalOutreachTelegramService(options: {
     for (const button of rendered.buttons) {
       if (button.sourceComponentId !== 'resume-task' && button.sourceComponentId !== 'cancel-task') continue;
       const token = issueCallback(config, { taskId: rendered.taskId, customerId: rendered.customerId, taskVersion,
-        action: button.actionName, componentId: button.sourceComponentId, expiresAt: expiration });
+        action: button.actionName, componentId: button.sourceComponentId, expiresAt: expiration, ...snapshot });
       callbacks.push({ handleHash: token.handleHash, sourceComponentId: button.sourceComponentId,
-        actionName: button.actionName, expiresAt: token.expiresAt });
+        actionName: button.actionName, expiresAt: token.expiresAt, ...snapshot });
       inline.push([{ text: button.label, callback_data: token.callbackData }]);
     }
     const chatHash = hash(config.chatId);
     const fingerprint = hash(JSON.stringify({ orgId: 'northline', customerId: principal.customerId, taskId: rendered.taskId,
-      taskVersion, message: rendered.message, chatHash, buttons: rendered.buttons }));
+      taskVersion, message: rendered.message, chatHash, contact: snapshot, buttons: rendered.buttons }));
     const reservationInput: ReserveInput = { orgId: 'northline', actorId: principal.actorId, taskId: rendered.taskId,
-      taskVersion, idempotencyKey: key, fingerprint, chatHash, callbacks };
+      taskVersion, idempotencyKey: key, fingerprint, chatHash, botDigest: config.botDigest, callbacks, ...snapshot };
     const reservation = receiptSchema.safeParse(await store.reserve(reservationInput));
     if (!reservation.success) throw new AppError('INTERNAL_ERROR', 'A Telegram message reservation could not be verified.');
     const row = reservation.data;
@@ -486,7 +549,7 @@ export function createLocalOutreachTelegramService(options: {
     }
     if (!row.newlyReserved) {
       if (row.status === 'accepted' && rendered.productCards?.length) {
-        const outcomes = await sendProductCards(principal, rendered.taskId, row.id, taskVersion, rendered.productCards);
+        const outcomes = await sendProductCards(principal, rendered.taskId, row.id, taskVersion, rendered.productCards, snapshot);
         if (outcomes.some(outcome => outcome !== 'accepted')) return { ...publicReceipt(row, config.recipientMasked), status: 'unknown', errorCode: 'TELEGRAM_CARD_RESULT_UNKNOWN' };
       }
       return publicReceipt(row, config.recipientMasked);
@@ -494,6 +557,7 @@ export function createLocalOutreachTelegramService(options: {
     let introMessageId: string;
     try {
       await requireProactiveMessaging(principal);
+      await currentContact(principal.customerId!, 'proactive', snapshot);
       introMessageId = (await api.sendMessage(config, rendered.message, inline)).messageId;
       if (options.afterEffect) {
         if (!store.noteIntro) throw new AppError('NOT_CONFIGURED', 'Durable intro outcome storage is required.');
@@ -507,6 +571,10 @@ export function createLocalOutreachTelegramService(options: {
         if (!settled.success) throw new AppError('INTERNAL_ERROR', 'The Telegram reservation could not be closed after preference changed.');
         throw error;
       }
+      if (error instanceof AppError && error.code === 'CONFLICT') {
+        await store.settle({ ...reservationInput, status: 'failed', messageId: null, errorCode: 'CONTACT_CHANGED' });
+        throw error;
+      }
       const rejected = error instanceof TelegramApiError && error.definitive;
       return publicReceipt(await store.settle({ ...reservationInput, status: rejected ? 'failed' : 'unknown',
         messageId: null, errorCode: rejected ? errorCode(error) : 'TELEGRAM_RESULT_UNKNOWN' }), config.recipientMasked);
@@ -515,7 +583,7 @@ export function createLocalOutreachTelegramService(options: {
       return publicReceipt(await store.settle({ ...reservationInput, status: 'accepted', messageId: introMessageId, errorCode: null }), config.recipientMasked);
     }
     let outcomes: Array<'accepted' | 'failed' | 'unknown'>;
-    try { outcomes = await sendProductCards(principal, rendered.taskId, row.id, taskVersion, rendered.productCards); }
+    try { outcomes = await sendProductCards(principal, rendered.taskId, row.id, taskVersion, rendered.productCards, snapshot); }
     catch (error) {
       if (error instanceof AppError && error.code === 'CONSENT_REQUIRED') {
         const settled = receiptSchema.safeParse(await store.settle({ ...reservationInput, status: 'failed', messageId: null, errorCode: 'CONSENT_REQUIRED' }));
@@ -531,14 +599,14 @@ export function createLocalOutreachTelegramService(options: {
       errorCode: finalStatus === 'accepted' ? null : unknown ? 'TELEGRAM_CARD_RESULT_UNKNOWN' : 'TELEGRAM_CARD_FAILED' }), config.recipientMasked);
   }
 
-  async function sendProductCards(principal: Principal, taskId: string, parentId: string, taskVersion: number, cards: TelegramProductCard[]): Promise<Array<'accepted' | 'failed' | 'unknown'>> {
-    const { config } = requireConfiguration();
+  async function sendProductCards(principal: Principal, taskId: string, parentId: string, taskVersion: number, cards: TelegramProductCard[], snapshot: ContactSnapshot): Promise<Array<'accepted' | 'failed' | 'unknown'>> {
+    const { config } = await currentContact(principal.customerId!, 'proactive', snapshot);
     const outcomes: Array<'accepted' | 'failed' | 'unknown'> = [];
-    for (const card of cards) outcomes.push(await sendProductCard(principal, taskId, parentId, taskVersion, card, config));
+    for (const card of cards) outcomes.push(await sendProductCard(principal, taskId, parentId, taskVersion, card, config, snapshot));
     return outcomes;
   }
 
-  async function sendProductCard(principal: Principal, taskId: string, parentId: string, taskVersion: number, card: TelegramProductCard, config: TelegramConfig): Promise<'accepted' | 'failed' | 'unknown'> {
+  async function sendProductCard(principal: Principal, taskId: string, parentId: string, taskVersion: number, card: TelegramProductCard, config: TelegramConfig, snapshot: ContactSnapshot): Promise<'accepted' | 'failed' | 'unknown'> {
     if (!card.productId || !card.productName || !Number.isSafeInteger(card.priceCents) || card.priceCents <= 0
       || !card.rationale || !card.imageAlt || card.buttons.length < 2 || card.buttons.length > 3) {
       throw new AppError('INVALID_INPUT', 'The Telegram product card is invalid.');
@@ -556,17 +624,17 @@ export function createLocalOutreachTelegramService(options: {
       const action = productAction.safeParse(button.actionName);
       if (!action.success || !sourceMatchesAction(action.data, button.sourceComponentId)) throw new AppError('INVALID_INPUT', 'A Telegram product button is invalid.');
       const issued = issueCallback(config, { taskId, customerId: principal.customerId!, taskVersion,
-        action: action.data, componentId: button.sourceComponentId, productId: card.productId, expiresAt: expiration });
+        action: action.data, componentId: button.sourceComponentId, productId: card.productId, expiresAt: expiration, ...snapshot });
       callbacks.push({ handleHash: issued.handleHash, sourceComponentId: button.sourceComponentId,
-        actionName: action.data, expiresAt: issued.expiresAt });
+        actionName: action.data, expiresAt: issued.expiresAt, ...snapshot });
       keyboard.push([{ text: button.label, callback_data: issued.callbackData }]);
     }
     const fingerprint = hash(JSON.stringify({ parentId, taskVersion, productId: card.productId, photo: card.imageUrl,
-      caption, buttons: card.buttons, chatHash: hash(config.chatId) }));
+      caption, buttons: card.buttons, chatHash: hash(config.chatId), contact: snapshot }));
     const key = `telegram-card-${hash(`${parentId}\0${card.productId}`)}`;
     const child = childReceiptSchema.safeParse(await store.childReserve({ orgId: 'northline', actorId: principal.actorId,
       taskId, parentId, taskVersion, productId: card.productId, idempotencyKey: key,
-      fingerprint, chatHash: hash(config.chatId), callbacks }));
+      fingerprint, chatHash: hash(config.chatId), botDigest: config.botDigest, callbacks, ...snapshot }));
     if (!child.success) throw new AppError('INTERNAL_ERROR', 'The Telegram product card reservation is invalid.');
     const row = child.data;
     if (row.parentReceiptId !== parentId || row.productId !== card.productId || row.taskVersion !== taskVersion
@@ -574,17 +642,18 @@ export function createLocalOutreachTelegramService(options: {
     if (!row.newlyReserved) return childOutcome.parse(row.status);
     try {
       await requireProactiveMessaging(principal);
+      await currentContact(principal.customerId!, 'proactive', snapshot);
       const sent = card.imageUrl
         ? await api.sendPhoto(config, card.imageUrl, caption, keyboard)
         : await api.sendMessage(config, caption, keyboard);
       const settled = childReceiptSchema.safeParse(await store.childSettle({ orgId: 'northline', actorId: principal.actorId,
-        taskId: row.taskId, id: row.id, status: 'accepted', messageId: sent.messageId, errorCode: null }));
+        taskId: row.taskId, id: row.id, status: 'accepted', messageId: sent.messageId, errorCode: null, ...snapshot }));
       if (!settled.success) throw new AppError('INTERNAL_ERROR', 'The Telegram product card result could not be persisted.');
       return childOutcome.parse(settled.data.status);
     } catch (error) {
       if (error instanceof AppError && error.code === 'CONSENT_REQUIRED') {
         const settled = childReceiptSchema.safeParse(await store.childSettle({ orgId: 'northline', actorId: principal.actorId,
-          taskId: row.taskId, id: row.id, status: 'failed', messageId: null, errorCode: 'CONSENT_REQUIRED' }));
+          taskId: row.taskId, id: row.id, status: 'failed', messageId: null, errorCode: 'CONSENT_REQUIRED', ...snapshot }));
         if (!settled.success) throw new AppError('INTERNAL_ERROR', 'The product card reservation could not be closed after preference changed.');
         throw error;
       }
@@ -592,17 +661,19 @@ export function createLocalOutreachTelegramService(options: {
       const rejected = error.definitive;
       const settled = childReceiptSchema.safeParse(await store.childSettle({ orgId: 'northline', actorId: principal.actorId,
         taskId: row.taskId, id: row.id, status: rejected ? 'failed' : 'unknown', messageId: null,
-        errorCode: rejected ? errorCode(error) : 'TELEGRAM_RESULT_UNKNOWN' }));
+        errorCode: rejected ? errorCode(error) : 'TELEGRAM_RESULT_UNKNOWN', ...snapshot }));
       if (!settled.success) throw new AppError('INTERNAL_ERROR', 'The Telegram product card result could not be persisted.');
       return childOutcome.parse(settled.data.status);
     }
   }
 
-  async function handleProductAction(principal: Principal, binding: z.infer<typeof callbackBindingSchema>, callbackData: string): Promise<string> {
+  async function handleProductAction(principal: Principal, binding: z.infer<typeof callbackBindingSchema>, callbackData: string,
+    snapshot: ContactSnapshot, contactConfig: TelegramConfig): Promise<string> {
     if (!productAction.safeParse(binding.actionName).success || !binding.productId || !binding.childReceiptId) {
       throw new AppError('INVALID_INPUT', 'The product action binding is invalid.');
     }
     await requireProactiveMessaging(principal);
+    await currentContact(principal.customerId!, 'proactive', snapshot);
     const task = await readTask(principal, binding.taskId);
     if (task.customerId !== principal.customerId || task.version !== binding.taskVersion || task.state !== 'input_required' || task.stale) {
       throw new AppError('CONFLICT', 'The recommendation task changed.');
@@ -633,6 +704,7 @@ export function createLocalOutreachTelegramService(options: {
 
     if (action.message.action.name === 'explain_product') return `Why this: ${candidate.rationale}`.slice(0, 200);
     if (action.message.action.name === 'choose_product') {
+      await currentContact(principal.customerId!, 'proactive', snapshot);
       const selection = await recordSelection(principal, binding.taskId, { expectedVersion: binding.taskVersion,
         productId: binding.productId, idempotencyKey: `telegram-product-choice-${hash(callbackData)}` });
       if (selection.productId !== binding.productId || selection.priceCents !== candidate.priceCents || selection.state !== 'selected') {
@@ -640,7 +712,8 @@ export function createLocalOutreachTelegramService(options: {
       }
       const price = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(selection.priceCents / 100);
       await requireProactiveMessaging(principal);
-      await api.editMessageCaption(requireConfiguration().config, binding.messageId,
+      await currentContact(principal.customerId!, 'proactive', snapshot);
+      await api.editMessageCaption(contactConfig, binding.messageId,
         `${item.product.name} — ${price}\n${candidate.rationale}\n\nSelected for review. Nothing has been purchased. Confirm separately in Ambassadors.`);
       return 'Selection saved. No purchase was made.';
     }
@@ -650,7 +723,7 @@ export function createLocalOutreachTelegramService(options: {
     }
     const remaining = reasoning.result.candidateRationales.slice(candidateIndex + 1, candidateIndex + 4);
     const cards = await buildProductCards(principal, task, remaining, 'More options from your recommendations.', false, readCustomer, readInventory);
-    const outcomes = await sendProductCards(principal, binding.taskId, binding.receiptId, binding.taskVersion, cards);
+    const outcomes = await sendProductCards(principal, binding.taskId, binding.receiptId, binding.taskVersion, cards, snapshot);
     return outcomes.every(result => result === 'accepted')
       ? 'More product cards were sent.'
       : 'One or more product photos could not be sent. Check Ambassadors.';
@@ -683,7 +756,10 @@ export function createLocalOutreachTelegramService(options: {
       if (!stored.success || stored.data.customerId !== principal.customerId || stored.data.taskId !== id) {
         throw new AppError('NOT_FOUND', 'The Telegram receipt was not found for this task.');
       }
-      return publicReceipt(stored.data, maskedChat(env().TELEGRAM_CHAT_ID) ?? '…');
+      const recipient = stored.data.contactId && stored.data.contactRevision !== null && stored.data.contactRevision !== undefined
+      ? await contactFor(principal.customerId!, 'proactive', { contactId: stored.data.contactId, contactRevision: stored.data.contactRevision, contactPurpose: stored.data.contactPurpose ?? 'transactional_and_proactive' }).then(result => result.config.recipientMasked).catch(() => '…')
+        : maskedChat(env().TELEGRAM_CHAT_ID) ?? '…';
+      return publicReceipt(stored.data, recipient);
     },
 
     async pollCallbacks(): Promise<{ actionsProcessed: number; offset: number }> {
@@ -698,9 +774,26 @@ export function createLocalOutreachTelegramService(options: {
       let actionsProcessed = 0;
       let nextOffset = parsedOffset.data;
       for (const update of updates) {
+        if (update.message) {
+          const message = update.message;
+          const match = /^\/start(?:@[A-Za-z0-9_]{5,32})?\s+([A-Za-z0-9_-]{43})$/.exec(message.text ?? '');
+          const chat = String(message.chat.id);
+          const sender = String(message.from?.id ?? '');
+          let verified = false;
+          if (match && message.chat.type === 'private' && sender === chat) {
+            try { verified = (await verifyLink({ botDigest: config.botDigest, challenge: match[1]!, chatId: chat, senderId: sender, isPrivate: true })).verified; }
+            catch (error) {
+              if (!(error instanceof AppError) || !['UNAUTHORIZED', 'NOT_FOUND', 'CONFLICT', 'INVALID_INPUT', 'CONSENT_REQUIRED'].includes(error.code)) throw error;
+            }
+          }
+          if (verified) {
+            actionsProcessed++;
+          }
+        }
         if (update.callback_query) {
           const result = await processCallback(config, update.callback_query, store, api, now, readTask, advance, cancel,
-            async (principal, id) => preview(principal, id), sendOwned, handleProductAction, requireProactiveMessaging);
+            async (principal, id) => preview(principal, id), sendOwned, handleProductAction,
+            (customer, purpose, expected) => contactFor(customer, purpose, expected), requireProactiveMessaging);
           if (result) actionsProcessed++;
         }
         nextOffset = Math.max(nextOffset, update.update_id + 1);
@@ -716,25 +809,30 @@ export function createLocalOutreachTelegramService(options: {
 async function processCallback(config: TelegramConfig, query: NonNullable<TelegramUpdate['callback_query']>, store: LocalTelegramStore,
   api: TelegramApi, now: () => number, readTask: typeof getTask, advance: typeof advanceTask, cancel: typeof cancelTask,
   renderPreview: (principal: Principal, id: string) => Promise<LocalTelegramPreview>,
-  sendOwned: (principal: Principal, rendered: LocalTelegramPreview, key: string) => Promise<LocalTelegramReceipt>,
-  handleProduct: (principal: Principal, binding: z.infer<typeof callbackBindingSchema>, callbackData: string) => Promise<string>,
+  sendOwned: (principal: Principal, rendered: LocalTelegramPreview, key: string, expectedContact?: ContactSnapshot) => Promise<LocalTelegramReceipt>,
+  handleProduct: (principal: Principal, binding: z.infer<typeof callbackBindingSchema>, callbackData: string, snapshot: ContactSnapshot, contactConfig: TelegramConfig) => Promise<string>,
+  resolveCurrentContact: (customer: string, purpose: TelegramContactIntent, expected?: ContactSnapshot) => Promise<{ contact: ResolvedTelegramContact; config: TelegramConfig }>,
   requireProactiveMessaging: (principal: Principal) => Promise<void>): Promise<boolean> {
-  const answer = async (text: string) => { try { await api.answerCallbackQuery(config, query.id, text); } catch { /* callback handling is idempotent */ } };
   const chat = query.message?.chat?.id;
+  const callbackConfig = { ...config, chatId: String(chat ?? ''), recipientMasked: '' };
+  let answerConfig = callbackConfig;
+  const answer = async (text: string) => { try { await api.answerCallbackQuery(answerConfig, query.id, text); } catch { /* callback handling is idempotent */ } };
   const messageId = query.message?.message_id;
   const callbackData = query.data;
-  if (String(chat ?? '') !== config.chatId || String(query.from.id) !== config.chatId || !Number.isSafeInteger(messageId)
+  const privateChat = query.message?.chat?.type === 'private' || (query.message?.chat?.type === undefined && config.chatId === String(chat));
+  if (!/^[1-9][0-9]{0,19}$/.test(String(chat ?? '')) || !privateChat || String(query.from.id) !== String(chat)
+    || !Number.isSafeInteger(messageId)
     || !callbackData || Buffer.byteLength(callbackData) > 64) {
     await answer('This action is not available.');
     return false;
   }
   let resolved: unknown;
   let isProductCallback = false;
-  try { resolved = await store.resolveCallback({ orgId: 'northline', chatHash: hash(config.chatId), handleHash: hash(callbackData) }); }
+  try { resolved = await store.resolveCallback({ orgId: 'northline', chatHash: hash(String(chat)), handleHash: hash(callbackData) }); }
   catch (error) {
     if (!(error instanceof AppError) || error.code !== 'NOT_FOUND') throw error;
     try {
-      resolved = await store.resolveProductCallback({ orgId: 'northline', chatHash: hash(config.chatId), handleHash: hash(callbackData) });
+      resolved = await store.resolveProductCallback({ orgId: 'northline', chatHash: hash(String(chat)), handleHash: hash(callbackData) });
       isProductCallback = true;
     } catch (productError) {
       if (!(productError instanceof AppError) || productError.code !== 'NOT_FOUND') throw productError;
@@ -743,7 +841,31 @@ async function processCallback(config: TelegramConfig, query: NonNullable<Telegr
     }
   }
   const binding = callbackBindingSchema.safeParse(resolved);
-  if (!binding.success || binding.data.messageId !== String(messageId) || !verifyCallback(config, callbackData, binding.data, now())) {
+  if (!binding.success || binding.data.messageId !== String(messageId)) {
+    await answer('This button is out of date. Return to Ambassadors to refresh it.');
+    return false;
+  }
+  let snapshot: ContactSnapshot | undefined;
+  if (binding.data.contactId && binding.data.contactRevision !== null && binding.data.contactRevision !== undefined) {
+    const parsedPurpose = contactPurpose.safeParse(binding.data.contactPurpose);
+    if (!parsedPurpose.success) {
+      await answer('This action is no longer linked to the current Telegram contact.');
+      return false;
+    }
+    snapshot = { contactId: binding.data.contactId, contactRevision: binding.data.contactRevision, contactPurpose: parsedPurpose.data };
+  }
+  let current: { contact: ResolvedTelegramContact; config: TelegramConfig };
+  try {
+    current = await resolveCurrentContact(binding.data.customerId, 'proactive', snapshot);
+    if (current.contact.chatId !== String(chat) || (snapshot && (current.contact.id !== snapshot.contactId || current.contact.revision !== snapshot.contactRevision))) throw new AppError('CONFLICT', 'The Telegram contact changed.');
+    answerConfig = current.config;
+  } catch (error) {
+    if (!(error instanceof AppError) || !['CONFLICT', 'CONSENT_REQUIRED', 'NOT_FOUND', 'UNAUTHORIZED'].includes(error.code)) throw error;
+    await answer('This action is no longer linked to the current Telegram contact.');
+    return false;
+  }
+  const effectiveSnapshot: ContactSnapshot = snapshot ?? { contactId: current.contact.id, contactRevision: current.contact.revision, contactPurpose: current.contact.purpose };
+  if (!verifyCallback(current.config, callbackData, { ...binding.data, ...effectiveSnapshot }, now())) {
     await answer('This button is out of date. Return to Ambassadors to refresh it.');
     return false;
   }
@@ -752,12 +874,13 @@ async function processCallback(config: TelegramConfig, query: NonNullable<Telegr
   let applied = false;
   try {
     if (isProductCallback) {
-      const response = await handleProduct(principal, binding.data, callbackData);
+      const response = await handleProduct(principal, binding.data, callbackData, effectiveSnapshot, current.config);
       await requireProactiveMessaging(principal);
       await answer(response);
       return true;
     }
     if (binding.data.actionName === 'resume_task') await requireProactiveMessaging(principal);
+    await resolveCurrentContact(principal.customerId!, 'proactive', effectiveSnapshot);
     const task = await readTask(principal, binding.data.taskId);
     const surfaceId = `task-${binding.data.taskId}-v${binding.data.taskVersion}`;
     const input = {
@@ -769,10 +892,15 @@ async function processCallback(config: TelegramConfig, query: NonNullable<Telegr
     const validated = validateTaskAction(input, task as SurfaceTask);
     const transition = { expectedVersion: validated.message.action.context.expectedVersion, idempotencyKey: validated.idempotencyKey };
     if (validated.message.action.name === 'resume_task') {
+      await resolveCurrentContact(principal.customerId!, 'proactive', effectiveSnapshot);
       const advancedTask = await advance(principal, binding.data.taskId, transition);
       if (advancedTask.state === 'input_required' && process.env.OPENAI_API_KEY?.trim()) {
+        await resolveCurrentContact(principal.customerId!, 'proactive', effectiveSnapshot);
         const reasoning = await generateTaskReasoning(principal, binding.data.taskId, {
           expectedVersion: advancedTask.version, idempotencyKey: `telegram-reasoning-${hash(callbackData)}`,
+        }, {
+          beforeEffect: async () => { await resolveCurrentContact(principal.customerId!, 'proactive', effectiveSnapshot); },
+          afterEffect: async () => { await resolveCurrentContact(principal.customerId!, 'proactive', effectiveSnapshot); },
         });
         if (reasoning.status !== 'ready') {
           await answer('Model analysis needs attention in Ambassadors.');
@@ -781,9 +909,12 @@ async function processCallback(config: TelegramConfig, query: NonNullable<Telegr
       }
       const next = await renderPreview(principal, binding.data.taskId);
       if (next.expectedVersion > binding.data.taskVersion) {
-        await sendOwned(principal, next, `telegram-a2ui-next-${hash(callbackData)}`);
+        await sendOwned(principal, next, `telegram-a2ui-next-${hash(callbackData)}`, effectiveSnapshot);
       }
-    } else await cancel(principal, binding.data.taskId, transition);
+    } else {
+      await resolveCurrentContact(principal.customerId!, 'proactive', effectiveSnapshot);
+      await cancel(principal, binding.data.taskId, transition);
+    }
     applied = true;
     await answer('Task action completed.');
   } catch (error) {

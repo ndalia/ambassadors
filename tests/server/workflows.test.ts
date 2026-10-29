@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ rpc: vi.fn(), fetch: vi.fn(), principal: vi.fn(), bootstrap: vi.fn(), create: vi.fn(), advance: vi.fn(), generate: vi.fn(), send: vi.fn() }));
+const mocks = vi.hoisted(() => ({ rpc: vi.fn(), fetch: vi.fn(), principal: vi.fn(), bootstrap: vi.fn(), create: vi.fn(), advance: vi.fn(), generate: vi.fn(), send: vi.fn(), resolveContact: vi.fn() }));
 vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', rpc: mocks.rpc }));
 vi.mock('../../src/server/agents/staff-agent', () => ({ staffCustomerPrincipal: mocks.principal }));
 vi.mock('../../src/server/agents/customer-agent', () => ({ bootstrap: mocks.bootstrap, createTask: mocks.create, advanceTask: mocks.advance }));
 vi.mock('../../src/server/agents/task-reasoning', () => ({ generateTaskReasoning: mocks.generate }));
 vi.mock('../../src/server/notifications/local-outreach-telegram', () => ({ createLocalOutreachTelegramService: () => ({ send: mocks.send }) }));
+vi.mock('../../src/server/notifications/telegram-contacts', () => ({ resolveTelegramContact: mocks.resolveContact }));
 import { proposeWorkflowChanges, runPromotionWorkflow, sendPurchaseConfirmation, updateWorkflow } from '../../src/server/workflows';
 import type { WorkflowDefinition, WorkflowWorkspace } from '../../src/contracts';
 const principal = { actorId: 'maya', customerId: 'maya', role: 'customer' as const, orgId: 'northline' as const, expiresAt: Date.now() + 60000 };
@@ -20,6 +21,8 @@ beforeEach(() => {
   mocks.create.mockResolvedValue({ id: 'task-id', version: 2, state: 'input_required' });
   mocks.generate.mockResolvedValue({ status: 'ready' });
   mocks.send.mockResolvedValue({ id: 'telegram-receipt', status: 'accepted' });
+  mocks.resolveContact.mockResolvedValue({ id: 'contact-id', customerId: 'maya', mode: 'shared_demo', status: 'active',
+    purpose: 'transactional', revision: 1, botDigest: 'b'.repeat(64), chatId: '1234', recipientLabel: '…1234' });
 });
 afterEach(() => vi.unstubAllEnvs());
 describe('persisted event workflows', () => {

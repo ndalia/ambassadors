@@ -1,16 +1,18 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-const m = vi.hoisted(() => ({ rpc: vi.fn(), customer: vi.fn(), bootstrap: vi.fn(), create: vi.fn(), getTask: vi.fn(), advance: vi.fn(), reasoning: vi.fn(), generate: vi.fn(), send: vi.fn(), preview: vi.fn(), config: vi.fn(), reserve: vi.fn(), authorize: vi.fn(), settle: vi.fn(), confirmation: vi.fn() }));
+const m = vi.hoisted(() => ({ rpc: vi.fn(), customer: vi.fn(), bootstrap: vi.fn(), create: vi.fn(), getTask: vi.fn(), advance: vi.fn(), reasoning: vi.fn(), generate: vi.fn(), send: vi.fn(), preview: vi.fn(), config: vi.fn(), reserve: vi.fn(), authorize: vi.fn(), settle: vi.fn(), confirmation: vi.fn(), resolveContact: vi.fn() }));
 vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', isDbConfigured: () => true, rpc: m.rpc }));
 vi.mock('../../src/server/repositories/reads', () => ({ getCustomer: m.customer }));
 vi.mock('../../src/server/agents/customer-agent', () => ({ bootstrap: m.bootstrap, createTask: m.create, getTask: m.getTask, advanceTask: m.advance }));
 vi.mock('../../src/server/agents/task-reasoning', () => ({ getOptionalTaskReasoning: m.reasoning, generateTaskReasoning: m.generate }));
 vi.mock('../../src/server/notifications/local-outreach-telegram', () => ({ createLocalOutreachTelegramService: () => ({ getStatus: m.config, getPreview: m.preview, send: m.send }) }));
+vi.mock('../../src/server/notifications/telegram-contacts', () => ({ resolveTelegramContact: m.resolveContact }));
 vi.mock('../../src/server/workflows', () => ({ reservePurchaseWorkflow: m.reserve, authorizePurchaseWorkflow: m.authorize, settlePurchaseWorkflow: m.settle, sendPurchaseConfirmation: m.confirmation }));
 import { processNextWorkflowJob, controlWorkflowJob, getPurchaseDispatch } from '../../src/server/workflow-jobs';
 const customer = { actorId: 'maya', customerId: 'maya', role: 'customer' as const, orgId: 'northline' as const, expiresAt: Date.now() + 60000 };
-const base = { id: 'job-id', customerId: 'maya', workflowId: 'personalized_followup', sourceReceiptId: 'source-receipt', state: 'running' };
+const base = { id: 'job-id', customerId: 'maya', workflowId: 'personalized_followup', sourceReceiptId: 'source-receipt', state: 'running',
+  contactId: '00000000-0000-4000-8000-000000000001', contactRevision: 1, contactPurpose: 'transactional_and_proactive' };
 let claim: any;
 let claims: string[];
 beforeEach(() => {
@@ -31,6 +33,8 @@ beforeEach(() => {
   m.reasoning.mockResolvedValue({ id: 'ready-receipt', status: 'ready' });
   m.generate.mockResolvedValue({ id: 'new-reasoning', status: 'ready' });
   m.config.mockReturnValue({ configured: true });
+  m.resolveContact.mockResolvedValue({ id: base.contactId, customerId: 'maya', mode: 'shared_demo', status: 'active',
+    purpose: 'transactional_and_proactive', revision: 1, botDigest: 'b'.repeat(64), chatId: '1234', recipientLabel: '…1234' });
   m.preview.mockResolvedValue({ productCards: [{ productId: 'product-a' }, { productId: 'product-b' }] });
   m.reserve.mockResolvedValue({ id: 'workflow-receipt', status: 'sending', newlyReserved: true });
   m.authorize.mockResolvedValue(true); m.send.mockResolvedValue({ id: 'telegram-receipt', status: 'accepted' });

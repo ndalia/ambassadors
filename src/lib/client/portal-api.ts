@@ -57,3 +57,31 @@ export async function getPortalWorkflowJobs(customerId: string, orderId: string)
   if (result.jobs.some((job) => job.customerId !== customerId || job.orderId !== orderId)) throw new ApiError('UNAUTHORIZED', 'The workflow response does not match this customer and order.');
   return result;
 }
+
+function assertTelegramCustomer<T extends { customerId: string }>(result: T, customerId: string): T {
+  if (result.customerId !== customerId) throw new ApiError('UNAUTHORIZED', 'The Telegram connection response does not match this customer.');
+  return result;
+}
+export async function getPortalTelegramConnection(customerId: string) {
+  return assertTelegramCustomer(await portalRequest<import('../../contracts').TelegramConnectionWorkspace>('/telegram?customerId=' + encodeURIComponent(customerId)), customerId);
+}
+export async function issuePortalTelegramLink(input: { customerId: string; purpose: import('../../contracts').TelegramContactPurpose; expectedContactRevision: number | null; idempotencyKey: string }) {
+  await openPortalSession(input.customerId);
+  const result = assertTelegramCustomer(await portalRequest<import('../../contracts').TelegramLinkIssue>('/telegram/links', input), input.customerId);
+  let url: URL;
+  try { url = new URL(result.deepLink); } catch { throw new ApiError('INVALID_RESPONSE', 'The connection link is invalid. Create a new link.'); }
+  if (url.protocol !== 'https:' || url.hostname !== 't.me') throw new ApiError('INVALID_RESPONSE', 'The connection link is invalid. Create a new link.');
+  return result;
+}
+export async function confirmPortalTelegramLink(id: string, input: { customerId: string; expectedContactRevision: number | null; idempotencyKey: string }) {
+  await openPortalSession(input.customerId);
+  return assertTelegramCustomer(await portalRequest<import('../../contracts').TelegramConnectionWorkspace>('/telegram/links/' + encodeURIComponent(id) + '/confirm', input), input.customerId);
+}
+export async function revokePortalTelegramContact(id: string, input: { customerId: string; expectedRevision: number; idempotencyKey: string }) {
+  await openPortalSession(input.customerId);
+  return assertTelegramCustomer(await portalRequest<import('../../contracts').TelegramConnectionWorkspace>('/telegram/contacts/' + encodeURIComponent(id) + '/revoke', input), input.customerId);
+}
+export async function updatePortalTelegramPurpose(id: string, input: { customerId: string; purpose: import('../../contracts').TelegramContactPurpose; expectedRevision: number; idempotencyKey: string }) {
+  await openPortalSession(input.customerId);
+  return assertTelegramCustomer(await portalRequest<import('../../contracts').TelegramConnectionWorkspace>('/telegram/contacts/' + encodeURIComponent(id) + '/purpose', input), input.customerId);
+}
