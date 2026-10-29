@@ -56,6 +56,20 @@ Conversations starts a persisted task, prepares its recommendations, saves live 
 After a full database reset, clear localStorage for the demo origin before repeating the browser walkthrough; launch state and saved run links live in the browser and survive a database reset. Set `AMBASSADORS_DEMO_URL` explicitly to the URL and port where the demo server is running when using verification scripts.
 
 ## Common pitfalls
+
+To populate two actionable operator examples without resetting existing activity:
+
+```bash
+PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run demo:inbox
+```
+
+Open `/operator` as Operator. The examples use the canonical order engine to
+create persisted fulfillment exceptions for fictional Maya and Jordan. Repeating
+the command reuses the same sample attempts. Purchase consent lasts fifteen
+minutes; use `npm run demo:inbox -- --fresh` explicitly for a new rehearsal batch
+after expiry or resolution. This only touches the isolated loopback database and
+does not send provider messages or reset customer activity.
+
 - Node.js 24 is required by the local launcher; this machine's shell defaults to Node.js 20, so use the explicit PATH above.
 - The build and local launcher use Webpack because Turbopack's CSS worker cannot bind its required port in this restricted environment.
 - Missing database configuration: the UI reads fixtures and mutations return `NOT_CONFIGURED`.

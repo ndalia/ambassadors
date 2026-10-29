@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "demo": "node scripts/start-local-demo.mjs",
+    "demo:inbox": "node scripts/seed-operator-inbox.mjs",
     "telegram:connect": "node scripts/connect-telegram.mjs",
     "build": "next build --webpack",
     "start": "next start",
