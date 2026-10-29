@@ -235,6 +235,18 @@ export type TelegramFeedbackRefreshCommand = {
 };
 export type TelegramFeedbackRefreshList = { customerId: ID; commands: TelegramFeedbackRefreshCommand[] };
 
+export type CustomerExperienceReason = 'CONSENT_REQUIRED' | 'PROMOTIONS_DISABLED' | 'CONTACT_UNAVAILABLE' | 'CONTACT_CHANGED'
+  | 'STALE_RECOMMENDATION' | 'TRANSPORT_DISABLED' | 'REQUEST_EXPIRED' | 'PROVIDER_OUTCOME_UNKNOWN'
+  | 'REASONING_FAILED' | 'DELIVERY_FAILED' | 'NO_RECOMMENDATIONS' | 'INTERNAL_ERROR';
+export type CustomerExperience = {
+  id: ID; customerId: ID; customerName: string;
+  state: WorkflowJobState; step: WorkflowJobStep; version: number; attempt: number;
+  reasonCode: CustomerExperienceReason | null; effectiveOutcome: 'accepted' | 'failed' | null;
+  taskId: ID | null; taskVersion: number | null; reasoningReceiptId: ID | null; deliveryReceiptId: ID | null;
+  createdAt: string; updatedAt: string; expiresAt: string;
+};
+export type CustomerExperienceList = { customerId: ID | null; commands: CustomerExperience[]; total: number; limit: 50 };
+
 export type PortalOrderResult = {
   order: OrderAttempt;
   workflowJobs?: WorkflowJob[];
@@ -401,7 +413,7 @@ export type CustomerReplyResponse = {
   acceptedAt: string | null;
   reasonCode: string | null;
 };
-export type AutomationSourceKind = 'purchase_workflow' | 'telegram_refresh' | 'merchant_notification';
+export type AutomationSourceKind = 'purchase_workflow' | 'telegram_refresh' | 'merchant_notification' | 'manual_experience';
 export type AutomationReviewFilter = 'unreviewed' | 'reviewed' | 'all';
 export type AutomationReviewPhase = 'preparing' | 'reasoning' | 'delivery';
 export type AutomationReviewReceipt = {
@@ -411,7 +423,7 @@ export type AutomationReviewReceipt = {
 export type AutomationReviewItem = {
   sourceKind: AutomationSourceKind; sourceId: ID; sourceVersion: number; customerId: ID; customerName: string;
   reviewPhase: AutomationReviewPhase; reviewHistory: AutomationReviewReceipt[];
-  workflowId: WorkflowId | 'shipment_recovery_offer' | 'recommendation_refresh';
+  workflowId: WorkflowId | 'shipment_recovery_offer' | 'recommendation_refresh' | 'customer_experience';
   state: WorkflowJobState; effectiveOutcome: 'accepted' | 'failed' | null; step: WorkflowJobStep; attempt: number | null;
   reasonCode: string | null; taskId: ID | null; taskVersion: number | null;
   reasoningReceiptId: ID | null; deliveryReceiptId: ID | null; createdAt: string; updatedAt: string;

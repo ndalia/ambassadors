@@ -63,4 +63,13 @@ describe('automation reviews',()=>{
     const response=await detail(req(`/api/v1/automation-reviews/telegram_refresh/${sourceId}`),{params:Promise.resolve({sourceKind:'telegram_refresh',sourceId})});
     expect(response.status).toBe(200);expect((await response.json()).data.attempt).toBeNull();
   });
+  it('accepts manual experiences only with their exact workflow identity and recorded attempts',async()=>{
+    const manual={...item,sourceKind:'manual_experience',workflowId:'customer_experience',attempt:2};
+    const route={params:Promise.resolve({sourceKind:'manual_experience',sourceId})};
+    const path=`/api/v1/automation-reviews/manual_experience/${sourceId}`;
+    m.rpc.mockResolvedValueOnce(manual);expect((await detail(req(path),route)).status).toBe(200);
+    for(const invalid of [{...manual,workflowId:'personalized_followup'},{...manual,attempt:null},{...item,workflowId:'customer_experience'}]) {
+      m.rpc.mockResolvedValueOnce(invalid);expect((await detail(req(path),route)).status).toBe(500);
+    }
+  });
 });

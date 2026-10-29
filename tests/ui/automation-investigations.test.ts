@@ -128,3 +128,11 @@ it('explains canonical contact binding and purchase-time policy skips precisely'
   await selectRow('job-a'); expect(container.querySelector('[aria-label="Selected automation investigation"]')?.textContent).toContain('The customer’s message preferences excluded this workflow when the purchase completed.');
   await selectRow('refresh-b'); expect(container.querySelector('[aria-label="Selected automation investigation"]')?.textContent).toContain('No verified Telegram chat was available for this workflow.');
 });
+
+it('shows durable manual experience uncertainty in the same phase-scoped investigation flow', async () => {
+  rows.push({ ...item('manual-d', 'manual_experience'), workflowId: 'customer_experience' }); await render();
+  expect(container.textContent).toContain('Manual experience'); expect(container.textContent).toContain('Customer experience');
+  await selectRow('manual-d'); await notes('Checked the saved manual experience provider evidence.'); await click('Acknowledge investigation');
+  expect(container.textContent).toContain('Manager reviewed · outcome still unknown'); expect(rows.find((row) => row.sourceId === 'manual-d')?.state).toBe('needs_attention');
+  expect(posts()).toHaveLength(1); expect(posts()[0][0]).toContain('/manual_experience/manual-d/acknowledge');
+});

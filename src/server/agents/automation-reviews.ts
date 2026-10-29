@@ -5,7 +5,7 @@ import { isDbConfigured, ORG_ID, rpc } from '../db';
 import { AppError } from '../errors';
 import { id, idempotencyKey } from '../validation';
 
-export const automationSourceKind = z.enum(['purchase_workflow', 'telegram_refresh', 'merchant_notification']);
+export const automationSourceKind = z.enum(['purchase_workflow', 'telegram_refresh', 'merchant_notification', 'manual_experience']);
 export const automationReviewFilter = z.enum(['unreviewed', 'reviewed', 'all']);
 export const automationReviewInput = z.object({ expectedSourceVersion: z.number().int().positive().max(2_147_483_647),
   expectedReviewVersion: z.literal(0), notes: z.string().trim().min(10).max(2000), idempotencyKey }).strict();
@@ -18,7 +18,7 @@ const review = z.object({ version: z.union([z.literal(0), z.literal(1)]), status
   blockedReason: z.enum(['MANAGER_REQUIRED', 'OUTCOME_KNOWN', 'ALREADY_ACKNOWLEDGED', 'NOT_UNCERTAIN']).nullable() });
 const item = z.object({ sourceKind: automationSourceKind, sourceId: z.uuid(), sourceVersion: z.number().int().nonnegative().safe(), customerId: id, customerName: z.string().min(1).max(160),
   reviewPhase: phase, reviewHistory: z.array(receipt).max(3),
-  workflowId: z.enum(['purchase_confirmation', 'personalized_followup', 'shipment_recovery_offer', 'recommendation_refresh']),
+  workflowId: z.enum(['purchase_confirmation', 'personalized_followup', 'shipment_recovery_offer', 'recommendation_refresh', 'customer_experience']),
   state: z.enum(['queued', 'running', 'accepted', 'skipped', 'failed', 'needs_attention', 'cancelled']), effectiveOutcome: z.enum(['accepted', 'failed']).nullable(),
   step: z.enum(['queued', 'preparing', 'reasoning', 'delivery', 'done']), attempt: z.number().int().nonnegative().safe().nullable(), reasonCode: z.string().max(80).nullable(),
   taskId: z.uuid().nullable(), taskVersion: z.number().int().nonnegative().nullable(), reasoningReceiptId: z.uuid().nullable(), deliveryReceiptId: z.uuid().nullable(), createdAt: timestamp, updatedAt: timestamp, review });
@@ -33,6 +33,7 @@ function verifyItem(value: AutomationReviewItem, principal: Principal): Automati
   const r = value.review;
   const current = value.reviewHistory.find(entry => entry.reviewPhase === value.reviewPhase);
   if ((value.sourceKind === 'telegram_refresh') !== (value.workflowId === 'recommendation_refresh')
+    || (value.sourceKind === 'manual_experience') !== (value.workflowId === 'customer_experience')
     || (value.sourceKind === 'telegram_refresh' ? value.attempt !== null : value.attempt === null)
     || (value.sourceKind === 'merchant_notification' && !['purchase_confirmation', 'personalized_followup'].includes(value.workflowId))
     || new Set(value.reviewHistory.map(entry => entry.reviewPhase)).size !== value.reviewHistory.length

@@ -8,7 +8,7 @@ import { TelegramFeedbackRefreshStatus } from '@/components/TelegramFeedbackRefr
 import { TelegramDeliveryPanel } from '@/components/TelegramDeliveryPanel';
 import { A2UITaskSurface } from '@/components/A2UITaskSurface';
 import { CustomerReasoningPanel } from '@/components/CustomerReasoningPanel';
-import { startCustomerExperience, type ExperiencePhase } from '@/lib/client/customer-experience';
+import { CustomerExperienceControl } from '@/components/CustomerExperienceControl';
 import type { CustomerTaskActionInput } from '@/lib/client/task-surface-action';
 import { useAgentLabRanking } from '@/lib/client/use-agent-lab-ranking';
 import { useDemoSession } from '@/components/DemoSessionProvider';
@@ -20,14 +20,9 @@ import {
   getCustomerBrain, getCustomerTaskSurface, getCustomerOutreachDraft, getCustomerTaskReasoning, generateCustomerTaskReasoning, submitCustomerTaskAction, isStaffPersona,
   type CustomerAgentTaskView, type CustomerBrainView, type CustomerTaskSurface,
 } from '@/lib/api-client';
-import type { CustomerOutreachDraft, CustomerTaskReasoning, LocalTelegramReceipt, Product } from '@/contracts';
+import type { CustomerExperience, CustomerOutreachDraft, CustomerTaskReasoning, Product } from '@/contracts';
 
 const TASK_KEY = 'ambassadors.agentTask.';
-const phaseCopy: Record<ExperiencePhase, string> = {
-  connecting: 'Opening the conversation', understanding: 'Getting to know their preferences',
-  curating: 'Curating their personal edit', writing: 'Writing a personal recommendation',
-  sending: 'Bringing the experience to Telegram', accepted: 'Ready in Telegram',
-};
 
 export default function AgentLab() {
   const { persona, selectedCustomerId, customers: workspaceCustomers, selectCustomer, busy: switching } = useDemoSession();
@@ -53,8 +48,13 @@ export default function AgentLab() {
   });
   const [drafts, setDrafts] = useState<Record<string, CustomerOutreachDraft>>({});
   const [busy, setBusy] = useState(false);
-  const [experiences, setExperiences] = useState<Record<string, { phase?: ExperiencePhase; error?: string; receipt?: LocalTelegramReceipt }>>({});
-  const experienceLock = useRef(false);
+  const [experiences, setExperiences] = useState<Record<string, CustomerExperience | null>>({});
+  const [pendingExperiences, setPendingExperiences] = useState<Record<string, boolean>>({});
+  const experiencePendingChanged = useCallback((id: string, pending: boolean) => setPendingExperiences((current) => ({ ...current, [persona + ':' + id]: pending })), [persona]);
+  const experienceChanged = useCallback((id: string, command: CustomerExperience | null) => setExperiences((current) => ({ ...current, [persona + ':' + id]: command })), [persona]);
+  const managedStatusLoaded = Boolean(customerId && Object.hasOwn(experiences, persona + ':' + customerId));
+  const managedExperience = customerId ? experiences[persona + ':' + customerId] : null;
+  const managedReadOnly = Boolean(managedExperience) || Boolean(customerId && pendingExperiences[persona + ':' + customerId]) || isStaffPersona(persona) && !managedStatusLoaded;
   const [reasoningBusy, setReasoningBusy] = useState(false);
   const [reasonings, setReasonings] = useState<Record<string, CustomerTaskReasoning>>({});
   const [reasoningError, setReasoningError] = useState<string | null>(null);
@@ -63,7 +63,8 @@ export default function AgentLab() {
   const [error, setError] = useState<string | null>(null);
   const keys = useRef(new Map<string, string>());
   const brain = customerId ? brains[customerId] : undefined;
-  const task = customerId ? tasks[customerId] : undefined;
+  const savedTask = customerId ? tasks[customerId] : undefined;
+  const task = managedExperience ? savedTask?.id === managedExperience.taskId ? savedTask : undefined : savedTask;
   const surface = customerId ? surfaces[customerId] : undefined;
   const savedReasoning = task ? reasonings[task.id] : undefined;
   const reasoning = savedReasoning?.taskVersion === task?.version ? savedReasoning : undefined;
@@ -86,7 +87,7 @@ export default function AgentLab() {
       if (brainResult.data.agent.customerId !== customerId) return;
       setBrains((current) => ({ ...current, [customerId]: brainResult.data }));
       setProducts(catalogResult.data);
-      const saved = window.localStorage.getItem(TASK_KEY + customerId);
+      const saved = managedExperience?.taskId ?? (managedExperience ? null : window.localStorage.getItem(TASK_KEY + customerId));
       if (saved) {
         try {
           const result = await getCustomerAgentTask(saved, agentScope);
@@ -102,7 +103,7 @@ export default function AgentLab() {
     } catch (reason) {
       if (!(reason instanceof ApiError && reason.code === 'NOT_FOUND')) setError(errorMessage(reason));
     } finally { setLoading(false); }
-  }, [customerId, agentScope, ranking.refresh]);
+  }, [customerId, agentScope, ranking.refresh, managedExperience?.taskId, managedExperience?.version]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -149,6 +150,7 @@ export default function AgentLab() {
   }, [customerId, task?.id, task?.version, task?.state, task?.checkpoint.step, agentScope]);
 
   async function generateReasoning(currentTask: CustomerAgentTaskView) {
+    if (managedReadOnly) return;
     setReasoningBusy(true); setReasoningError(null);
     try {
       const key = actionKey('reasoning-' + currentTask.id + '-v' + currentTask.version);
@@ -160,7 +162,7 @@ export default function AgentLab() {
   }
 
   async function run(action: 'start' | 'create' | 'advance' | 'cancel') {
-    if (!customerId || busy || reasoningBusy) return;
+    if (!customerId || busy || reasoningBusy || transportBusy || managedReadOnly) return;
     setBusy(true); setError(null);
     try {
       if (action === 'start' || action === 'create') {
@@ -197,7 +199,7 @@ export default function AgentLab() {
   }
 
   async function actOnSurface(input: CustomerTaskActionInput) {
-    if (!customerId || !task || busy || reasoningBusy || transportBusy) return;
+    if (!customerId || !task || busy || reasoningBusy || transportBusy || managedReadOnly) return;
     setBusy(true); setError(null);
     try {
       const result = await submitCustomerTaskAction(task.id, input, agentScope);
@@ -210,71 +212,31 @@ export default function AgentLab() {
     finally { setBusy(false); }
   }
 
-  async function startExperience(id: string, fresh = false) {
-    if (experienceLock.current || busy || reasoningBusy || transportBusy) return;
-    if (!fresh && experiences[id]?.receipt?.status === 'accepted') { await selectCustomer(id); return; }
-    experienceLock.current = true;
-    setBusy(true); setError(null);
-    setExperiences((current) => ({ ...current, [id]: {} }));
-    try {
-      if (fresh) {
-        const previous = window.sessionStorage.getItem('ambassadors.experienceTask.' + id);
-        if (previous) window.sessionStorage.setItem('ambassadors.previousExperienceTask.' + id, previous);
-        window.sessionStorage.removeItem('ambassadors.experienceTask.' + id);
-        window.sessionStorage.setItem('ambassadors.experienceAttempt.' + id, createIdempotencyKey('new-experience'));
-      }
-      const receipt = await startCustomerExperience(id, {
-        selectCustomer, staffMode: isStaffPersona(persona), keyFor: actionKey, storage: window.sessionStorage,
-        existingTaskId: window.sessionStorage.getItem('ambassadors.experienceTask.' + id) ?? undefined,
-        attemptId: window.sessionStorage.getItem('ambassadors.experienceAttempt.' + id) ?? undefined,
-        onUpdate: (update) => {
-          if (update.phase) setExperiences((current) => ({ ...current, [id]: { ...current[id], phase: update.phase } }));
-          if (update.brain) setBrains((current) => ({ ...current, [id]: update.brain! }));
-          if (update.products) setProducts(update.products);
-          if (update.task) {
-            setTasks((current) => ({ ...current, [id]: update.task! }));
-            window.localStorage.setItem(TASK_KEY + id, update.task.id);
-          }
-          if (update.surface) setSurfaces((current) => ({ ...current, [id]: update.surface! }));
-          if (update.reasoning) setReasonings((current) => ({ ...current, [update.reasoning!.taskId]: update.reasoning! }));
-        },
-      });
-      setExperiences((current) => ({ ...current, [id]: { phase: 'accepted', receipt } }));
-    } catch (reason) { setExperiences((current) => ({ ...current, [id]: { ...current[id], error: errorMessage(reason) } })); }
-    finally { experienceLock.current = false; setBusy(false); }
-  }
-
   const stepIndex = task?.checkpoint.step === 'proposals_ready' ? 2 : task?.checkpoint.step === 'profile_loaded' ? 1 : 0;
   const proposals = task?.checkpoint.proposals?.proposals ?? [];
 
   return <>
     <div className="customer-experience-title"><PageTitle eyebrow="CONVERSATIONS" title="An Ambassador for every customer." description="Choose a customer. Their Ambassador reads their preferences, curates a personal edit, and brings the conversation to Telegram." /></div>
     <div className="experience-grid">{customers.map((customer) => {
-      const experience = experiences[customer.id];
-      const active = experience?.phase && experience.phase !== 'accepted' && !experience.error;
       return <article key={customer.id} className={'experience-person ' + customer.color + (selectedCustomerId === customer.id ? ' selected' : '')}>
         <div className="experience-portrait">{customer.productId && productVisuals[customer.productId]?.imageUrl && <img src={productVisuals[customer.productId].imageUrl} alt={productVisuals[customer.productId].imageAlt} />}<span className="experience-initials">{customer.initials}</span><div className="experience-style">{customer.style}</div></div>
         <div className="experience-person-content"><div className="experience-person-heading"><h2>{customer.fullName}</h2><span>{customer.budget} budget</span></div><p>{customer.detail}</p>
           {customer.edit.length > 0 && <div className="experience-personal-edit"><div className="experience-edit-label">{customer.id === customerId && ranking.view && !ranking.error ? 'Current ranked edit' : 'Ranked edit snapshot'}</div><ol>{customer.edit.map((match) => { const visual = productVisuals[match.product.id]; return <li key={match.product.id}>{visual?.imageUrl && <img src={visual.imageUrl} alt={visual.imageAlt} />}<div><div><strong>{match.product.name}</strong><span>${(match.product.priceCents / 100).toFixed(2)}</span></div><p title={match.reason}>{match.reason}</p></div></li>; })}</ol>{customer.rankedContext && <p className="muted-small">Profile revision {customer.rankedContext.revision} · feedback revision {customer.rankedContext.feedbackRevision}</p>}</div>}
-          <button className="button button-primary" type="button" disabled={busy || reasoningBusy || switching || transportBusy || !customer.consented} onClick={() => void startExperience(customer.id)}>
-            {!customer.consented ? 'Customer permission needed' : active ? phaseCopy[experience.phase!] + '…' : experience?.receipt ? 'View ' + customer.name + "'s experience" : experience?.error ? 'Resume ' + customer.name + "'s experience" : 'Start ' + customer.name + "'s experience"}<ArrowRight size={14} />
-          </button>
+          <CustomerExperienceControl customerId={customer.id} customerName={customer.fullName} persona={persona} disabled={busy || reasoningBusy || switching || transportBusy} onSelect={selectCustomer} onChange={experienceChanged} onPendingChange={experiencePendingChanged} />
           {!customer.consented && <Link className="inline-link" href="/customers">Review customer context →</Link>}
-          {experience?.error && <><p className="error-text" role="alert">{experience.error}</p><button className="button button-secondary experience-new-attempt" type="button" disabled={busy || reasoningBusy || switching || transportBusy} onClick={() => void startExperience(customer.id, true)} title="Create a new task. The previous request stays recorded.">Start a new experience <ArrowRight size={13} /></button></>}
-          {experience?.receipt && <p className="experience-ready" role="status">Accepted by Telegram · continue the conversation in your connected chat.</p>}
         </div>
       </article>;
     })}</div>
     {ranking.error && <p className="error-text" role="alert">Current ranking could not refresh: {ranking.error} Any previous edit remains a snapshot.</p>}
     <p className="experience-send-note">Starting an experience sends that customer's personal edit and interactive item cards to your connected Telegram chat.</p>
-    {customerId && experiences[customerId]?.phase && !experiences[customerId]?.error && <section className="experience-progress" role="status"><div className="experience-progress-dot" /><div><strong>{phaseCopy[experiences[customerId].phase!]}</strong><p>{experiences[customerId].phase === 'accepted' ? 'Their Ambassador is ready for the next question. Open Telegram to explore the edit.' : 'The Ambassador is working with this customer’s profile and current catalog.'}</p></div></section>}
-    {customerId && experiences[customerId]?.receipt && reasoning?.status === 'ready' && reasoning.result && <section className="experience-result"><div className="section-heading"><h2>{brain?.profile.name.split(' ')[0]}'s original experience edit</h2><span className="muted-small">Prepared snapshot · task v{task?.version}</span></div><div className="experience-item-grid">{reasoning.result.candidateRationales.slice(0, 3).map((candidate) => {
+    {customerId && managedExperience?.effectiveOutcome === 'accepted' && reasoning?.id === managedExperience.reasoningReceiptId && reasoning?.taskVersion === managedExperience.taskVersion && reasoning?.status === 'ready' && reasoning.result && <section className="experience-result"><div className="section-heading"><h2>{brain?.profile.name.split(' ')[0]}'s original experience edit</h2><span className="muted-small">Prepared snapshot · task v{task?.version}</span></div><div className="experience-item-grid">{reasoning.result.candidateRationales.slice(0, 3).map((candidate) => {
       const product = products.find((item) => item.id === candidate.productId);
       const visual = productVisuals[candidate.productId];
       return <article className="experience-item" key={candidate.productId}>{visual?.imageUrl && <img src={visual.imageUrl} alt={visual.imageAlt} />}<div><h3>{product?.name ?? candidate.productId}</h3><strong>${(candidate.priceCents / 100).toFixed(2)}</strong><p>{candidate.rationale}</p></div></article>;
     })}</div><p className="experience-next-action">In Telegram, ask why an item fits, see more options, or choose a favorite.</p></section>}
     {customerId && <TelegramFeedbackRefreshStatus customerId={customerId} persona={persona} />}
     <details className="workflow-inspector"><summary>Inspect workflow</summary>
+    {managedReadOnly && <p className="muted-small">{managedStatusLoaded ? 'This saved experience is managed by the worker. Its task and reasoning are read-only here.' : 'Checking saved experience status before enabling workflow controls.'}</p>}
     <section className="panel"><div className="eyebrow">PUBLISHED AGENT CARD</div><h2>{agentCard?.name ?? 'Agent Card'}</h2>{agentCardError && <p className="error-text" role="alert">{agentCardError}</p>}{agentCard && <><p>{agentCard.description}</p><dl className="scope-list"><div><dt>Endpoint</dt><dd>{agentCard.interfaceUrl ?? 'Not declared'}</dd></div><div><dt>Protocol</dt><dd>A2A {agentCard.protocolVersion ?? '—'}</dd></div><div><dt>Card version</dt><dd>{agentCard.version}</dd></div></dl><p className="muted-small">Public discovery information. Customer delegation remains server-verified.</p></>}</section>
     {error && <div className="error-banner" role="alert">{error}</div>}
     {!customerId && <p className="muted-small">Choose a customer from the Customer selector to inspect their workflow.</p>}
@@ -292,16 +254,16 @@ export default function AgentLab() {
         <section className="panel agent-execution"><div className="panel-heading"><div><div className="eyebrow">PERSISTED EXECUTION</div><h2>Recommendation workflow</h2></div>{task && <span className="tag">{task.state.replaceAll('_', ' ')} · v{task.version}</span>}</div>
           <ol className="agent-checkpoints">{['Task queued', 'Profile loaded', 'Recommendations ready'].map((label, index) => <li key={label} className={task && index <= stepIndex ? 'complete' : ''}><span>{task && index <= stepIndex ? <Check size={13} /> : index + 1}</span><strong>{label}</strong></li>)}</ol>
           <div className="launch-row">
-            {(!task || task.state === 'input_required' || task.state === 'canceled') && <button className="button button-primary" type="button" disabled={busy || reasoningBusy || loading || transportBusy} onClick={() => void run('start')}><Play size={14} />{busy ? 'Running agent…' : task ? 'Run agent again' : 'Run agent'}</button>}
-            {task && ['queued', 'running'].includes(task.state) && <button className="button button-primary" type="button" disabled={busy || reasoningBusy || transportBusy} onClick={() => void run('advance')}><Play size={14} />{busy ? 'Running agent…' : 'Resume agent'}</button>}
-            <button className="button button-secondary" type="button" disabled={busy || reasoningBusy || transportBusy || loading} onClick={() => void run('create')}>Step through with A2UI</button>
+            {(!task || task.state === 'input_required' || task.state === 'canceled') && <button className="button button-primary" type="button" disabled={managedReadOnly || busy || reasoningBusy || loading || transportBusy} onClick={() => void run('start')}><Play size={14} />{busy ? 'Running agent…' : task ? 'Run agent again' : 'Run agent'}</button>}
+            {task && ['queued', 'running'].includes(task.state) && <button className="button button-primary" type="button" disabled={managedReadOnly || busy || reasoningBusy || transportBusy} onClick={() => void run('advance')}><Play size={14} />{busy ? 'Running agent…' : 'Resume agent'}</button>}
+            <button className="button button-secondary" type="button" disabled={managedReadOnly || busy || reasoningBusy || transportBusy || loading} onClick={() => void run('create')}>Step through with A2UI</button>
           </div>
-          {surface && surface.expectedVersion === task?.version && <A2UITaskSurface surface={surface} disabled={busy || reasoningBusy || transportBusy || switching} onAction={actOnSurface} />}
+          {surface && surface.expectedVersion === task?.version && <A2UITaskSurface surface={surface} disabled={managedReadOnly || busy || reasoningBusy || transportBusy || switching} onAction={actOnSurface} />}
           {task && <div className="trace-panel"><h3>Task checkpoint trace</h3><ol className="event-list"><li><span>Task created</span><strong>{task.kind.replaceAll('_', ' ')}</strong><small>{new Date(task.createdAt).toLocaleString()}</small></li>{stepIndex > 0 && <li><span>Profile validated</span><strong>Consented customer brain revision {task.checkpoint.brainRevision}</strong></li>}{stepIndex === 2 && <li><span>Proposals prepared</span><strong>{proposals.length} ranked product proposals; awaiting customer action</strong></li>}<li><span>Latest persisted checkpoint · version {task.version}</span><strong>{task.checkpoint.step.replaceAll('_', ' ')}</strong><small>{new Date(task.updatedAt).toLocaleString()}</small></li></ol></div>}
         </section>
       </div>
-      {task && reasoningRequired && <CustomerReasoningPanel reasoning={reasoning} products={products} busy={reasoningBusy} disabled={busy || transportBusy || switching} error={reasoningError} onGenerate={() => generateReasoning(task)} />}
-      {task && (!reasoningRequired || reasoning?.status === 'ready') && <TelegramDeliveryPanel key={task.id + '-v' + task.version + '-ai-' + (reasoning?.id ?? 'none') + '-' + (reasoning?.status ?? 'none')} task={task} sessionScope={persona ?? undefined} customerScope={agentScope} customerName={brain?.profile.name.split(' ')[0] ?? customerId} disabled={busy || reasoningBusy || loading || switching} onBusyChange={setTransportBusy} />}
+      {task && reasoningRequired && <CustomerReasoningPanel reasoning={reasoning} products={products} busy={reasoningBusy} disabled={managedReadOnly || busy || transportBusy || switching} error={reasoningError} onGenerate={() => generateReasoning(task)} />}
+      {task && !managedReadOnly && (!reasoningRequired || reasoning?.status === 'ready') && <TelegramDeliveryPanel key={task.id + '-v' + task.version + '-ai-' + (reasoning?.id ?? 'none') + '-' + (reasoning?.status ?? 'none')} task={task} sessionScope={persona ?? undefined} customerScope={agentScope} customerName={brain?.profile.name.split(' ')[0] ?? customerId} disabled={busy || reasoningBusy || loading || switching} onBusyChange={setTransportBusy} />}
       {draft && <section className="panel outreach-panel"><div className="panel-heading"><div><div className="eyebrow">PERSONALIZED OUTREACH</div><h2>A message for {brain?.profile.name.split(' ')[0]}</h2></div><span className="tag">Personalized message</span></div>
 
         <div className="outreach-analysis"><div><strong>Why this customer</strong><p>Style: {draft.analysis.preferredStyles.join(', ')}. Colors: {draft.analysis.preferredColors.join(', ')}. Budget: ${(draft.analysis.budgetCents / 100).toFixed(0)}.</p></div><div><strong>Why this product</strong><p>{draft.analysis.productName} · ${(draft.analysis.priceCents / 100).toFixed(2)}. {draft.analysis.rationale}</p></div></div>

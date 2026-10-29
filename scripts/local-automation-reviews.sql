@@ -18,6 +18,15 @@ create table if not exists ambassadors_local_automation_reviews.reviews(
  check(num_nonnulls(purchase_workflow_id,telegram_refresh_id,merchant_notification_id)=1),
  check((source_kind='purchase_workflow' and purchase_workflow_id is not null) or (source_kind='telegram_refresh' and telegram_refresh_id is not null) or (source_kind='merchant_notification' and merchant_notification_id is not null))
 );
+-- Add the fourth closed source family without rewriting historical investigations.
+alter table ambassadors_local_automation_reviews.reviews add column if not exists manual_experience_id uuid references ambassadors_local_customer_experiences.commands(id) on delete cascade;
+alter table ambassadors_local_automation_reviews.reviews drop constraint if exists reviews_check;
+alter table ambassadors_local_automation_reviews.reviews drop constraint if exists reviews_check1;
+alter table ambassadors_local_automation_reviews.reviews drop constraint if exists reviews_source_identity_check;
+alter table ambassadors_local_automation_reviews.reviews add constraint reviews_source_identity_check check(
+ num_nonnulls(purchase_workflow_id,telegram_refresh_id,merchant_notification_id,manual_experience_id)=1 and
+ ((source_kind='purchase_workflow' and purchase_workflow_id is not null) or (source_kind='telegram_refresh' and telegram_refresh_id is not null)
+ or (source_kind='merchant_notification' and merchant_notification_id is not null) or (source_kind='manual_experience' and manual_experience_id is not null)));
 -- The initial local installer had one review per source. No live review existed
 -- before this upgrade; never guess or rewrite the phase of an immutable record.
 alter table ambassadors_local_automation_reviews.reviews add column if not exists review_phase text;
@@ -31,6 +40,7 @@ do $$ begin
   alter table ambassadors_local_automation_reviews.reviews add constraint reviews_review_phase_check check(review_phase in ('preparing','reasoning','delivery'));
  end if;
 end $$;
+create unique index if not exists automation_review_experience_phase on ambassadors_local_automation_reviews.reviews(manual_experience_id,review_phase);
 create unique index if not exists automation_review_purchase_phase on ambassadors_local_automation_reviews.reviews(purchase_workflow_id,review_phase);
 create unique index if not exists automation_review_refresh_phase on ambassadors_local_automation_reviews.reviews(telegram_refresh_id,review_phase);
 create unique index if not exists automation_review_merchant_phase on ambassadors_local_automation_reviews.reviews(merchant_notification_id,review_phase);
@@ -91,7 +101,11 @@ language sql stable security invoker set search_path=pg_catalog as $$
    when r.workflow_id='purchase_confirmation' and exists(select 1 from ambassadors_local_merchant.reservations q join ambassadors_local_merchant.evidence e on e.reservation_id=q.id where q.notification_id=r.id and e.status='failed') then 'failed'
    when r.workflow_id='personalized_followup' and (ambassadors_local_automation_reviews.model_failed(r.org_id,r.customer_id,r.task_id,r.task_version,'merchant-order-model-'||r.id,coalesce((r.checkpoint->>'deliveryStarted')::boolean,false))
     or (r.reasoning_receipt_id=ambassadors_local_merchant.ready_reasoning(r) and ambassadors_local_automation_reviews.cards_failed(r.org_id,r.customer_id,r.task_id,r.task_version,'merchant-order-send-'||r.id,r.contact_id,r.contact_revision,r.contact_purpose,r.checkpoint->'requiredProductIds'))) then 'failed' else null end
- from ambassadors_local_merchant.notifications r where r.org_id=p_org and (p_customer is null or r.customer_id=p_customer);
+ from ambassadors_local_merchant.notifications r where r.org_id=p_org and (p_customer is null or r.customer_id=p_customer)
+ union all
+ select 'manual_experience',r.id,r.version,r.customer_id,'customer_experience',r.state,r.step,r.attempt,r.reason_code,r.task_id,r.task_version,r.reasoning_receipt_id,r.delivery_receipt_id,r.created_at,r.updated_at,
+  ambassadors_local_customer_experiences.effective_outcome(r)
+ from ambassadors_local_customer_experiences.commands r where r.org_id=p_org and (p_customer is null or r.customer_id=p_customer);
 $$;
 create or replace function ambassadors_local_automation_reviews.phase(p_kind text,p_id uuid)
 returns text language sql stable security invoker set search_path=pg_catalog as $$
@@ -102,17 +116,20 @@ returns text language sql stable security invoker set search_path=pg_catalog as 
  from ambassadors_local_telegram_feedback.refreshes where p_kind='telegram_refresh' and id=p_id
  union all
  select case when coalesce((checkpoint->>'deliveryStarted')::boolean,false) then 'delivery' when coalesce((checkpoint->>'modelStarted')::boolean,false) then 'reasoning' else 'preparing' end
- from ambassadors_local_merchant.notifications where p_kind='merchant_notification' and id=p_id;
+ from ambassadors_local_merchant.notifications where p_kind='merchant_notification' and id=p_id
+ union all
+ select case when coalesce((checkpoint->>'deliveryStarted')::boolean,false) then 'delivery' when coalesce((checkpoint->>'modelStarted')::boolean,false) then 'reasoning' else 'preparing' end
+ from ambassadors_local_customer_experiences.commands where p_kind='manual_experience' and id=p_id;
 $$;
 create or replace function ambassadors_local_automation_reviews.receipt(v ambassadors_local_automation_reviews.reviews)
 returns jsonb language sql stable security invoker set search_path=pg_catalog as $$
- select jsonb_build_object('id',v.id,'sourceKind',v.source_kind,'sourceId',coalesce(v.purchase_workflow_id,v.telegram_refresh_id,v.merchant_notification_id),
+ select jsonb_build_object('id',v.id,'sourceKind',v.source_kind,'sourceId',coalesce(v.purchase_workflow_id,v.telegram_refresh_id,v.merchant_notification_id,v.manual_experience_id),
   'sourceVersion',v.source_version,'customerId',v.customer_id,'reviewPhase',v.review_phase,'reviewVersion',1,'notes',v.notes,'reviewedBy',v.actor_id,'reviewedAt',v.created_at);
 $$;
 create or replace function ambassadors_local_automation_reviews.items(p_org text,p_actor text,p_customer text default null)
 returns setof jsonb language sql stable security invoker set search_path=pg_catalog as $$
  select jsonb_build_object('sourceKind',s.source_kind,'sourceId',s.source_id,'sourceVersion',s.source_version,'customerId',s.customer_id,'customerName',c.name,
-  'reviewPhase',phase.value,'reviewHistory',coalesce((select jsonb_agg(ambassadors_local_automation_reviews.receipt(h) order by h.created_at,h.id) from ambassadors_local_automation_reviews.reviews h where h.org_id=p_org and h.source_kind=s.source_kind and coalesce(h.purchase_workflow_id,h.telegram_refresh_id,h.merchant_notification_id)=s.source_id),'[]'::jsonb),
+  'reviewPhase',phase.value,'reviewHistory',coalesce((select jsonb_agg(ambassadors_local_automation_reviews.receipt(h) order by h.created_at,h.id) from ambassadors_local_automation_reviews.reviews h where h.org_id=p_org and h.source_kind=s.source_kind and coalesce(h.purchase_workflow_id,h.telegram_refresh_id,h.merchant_notification_id,h.manual_experience_id)=s.source_id),'[]'::jsonb),
   'workflowId',s.workflow_id,'state',s.state,'effectiveOutcome',s.effective_outcome,'step',s.step,'attempt',s.attempt,
   'reasonCode',case when s.reason_code ~ '^[A-Z][A-Z0-9_]{0,79}$' then s.reason_code else null end,
   'taskId',s.task_id,'taskVersion',s.task_version,'reasoningReceiptId',s.reasoning_receipt_id,'deliveryReceiptId',s.delivery_receipt_id,'createdAt',s.created_at,'updatedAt',s.updated_at,
@@ -120,7 +137,7 @@ returns setof jsonb language sql stable security invoker set search_path=pg_cata
    'receiptId',v.id,'notes',v.notes,'reviewedBy',v.actor_id,'reviewedAt',v.created_at,'canAcknowledge',permission.reason is null,'blockedReason',permission.reason))
  from ambassadors_local_automation_reviews.sources(p_org,p_customer) s join public.customers c on c.id=s.customer_id and c.org_id=p_org
  cross join lateral(select ambassadors_local_automation_reviews.phase(s.source_kind,s.source_id) value) phase
- left join ambassadors_local_automation_reviews.reviews v on v.review_phase=phase.value and v.org_id=p_org and v.source_kind=s.source_kind and coalesce(v.purchase_workflow_id,v.telegram_refresh_id,v.merchant_notification_id)=s.source_id
+ left join ambassadors_local_automation_reviews.reviews v on v.review_phase=phase.value and v.org_id=p_org and v.source_kind=s.source_kind and coalesce(v.purchase_workflow_id,v.telegram_refresh_id,v.merchant_notification_id,v.manual_experience_id)=s.source_id
  cross join lateral(select case when p_actor<>'manager_demo' then 'MANAGER_REQUIRED' when s.effective_outcome is not null then 'OUTCOME_KNOWN'
   when v.id is not null then 'ALREADY_ACKNOWLEDGED' when s.state<>'needs_attention' then 'NOT_UNCERTAIN' else null end reason) permission;
 $$;
@@ -141,7 +158,7 @@ create or replace function public.ambassadors_local_automation_reviews_get(p_org
 returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
 declare v_result jsonb;begin
  if p_org is distinct from 'northline' or p_actor is null or p_actor not in ('operator_demo','manager_demo') then raise exception 'UNAUTHORIZED';end if;
- if p_source_kind is null or p_source_kind not in ('purchase_workflow','telegram_refresh','merchant_notification') or p_source_id is null then raise exception 'INVALID_INPUT';end if;
+ if p_source_kind is null or p_source_kind not in ('purchase_workflow','telegram_refresh','merchant_notification','manual_experience') or p_source_id is null then raise exception 'INVALID_INPUT';end if;
  select x into v_result from ambassadors_local_automation_reviews.items(p_org,p_actor) x where x->>'sourceKind'=p_source_kind and x->>'sourceId'=p_source_id::text;
  if v_result is null then raise exception 'NOT_FOUND';end if;return v_result;
 end $$;
@@ -151,7 +168,7 @@ declare v_notes text:=trim(p_notes);v_fingerprint text;v_saved text;v_result jso
  v_task uuid;v_task_version integer;v_model_key text;v_send_key text;v_parent uuid;v_workflow text;v_source_receipt uuid;v_review ambassadors_local_automation_reviews.reviews%rowtype;
 begin
  if p_org is distinct from 'northline' or p_actor is distinct from 'manager_demo' then raise exception 'UNAUTHORIZED';end if;
- if p_source_kind is null or p_source_kind not in ('purchase_workflow','telegram_refresh','merchant_notification') or p_source_id is null
+ if p_source_kind is null or p_source_kind not in ('purchase_workflow','telegram_refresh','merchant_notification','manual_experience') or p_source_id is null
   or p_expected_source_version is null or p_expected_source_version<1 or p_expected_review_version is null or p_expected_review_version<>0
   or v_notes is null or length(v_notes) not between 10 and 2000 or p_key is null or length(p_key) not between 8 and 160 then raise exception 'INVALID_INPUT';end if;
  v_fingerprint:=encode(public.digest(jsonb_build_object('sourceKind',p_source_kind,'sourceId',p_source_id,'sourceVersion',p_expected_source_version,'reviewVersion',p_expected_review_version,'notes',v_notes)::text,'sha256'),'hex');
@@ -165,6 +182,9 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('merchant-confirmation-evidence:'||p_source_id::text,0));
   select customer_id,workflow_id,task_id,task_version into v_customer,v_workflow,v_task,v_task_version from ambassadors_local_merchant.notifications where id=p_source_id and org_id=p_org for share;
   v_model_key:='merchant-order-model-'||p_source_id;v_send_key:='merchant-order-send-'||p_source_id;
+ elsif p_source_kind='manual_experience' then
+  select customer_id,task_id,task_version into v_customer,v_task,v_task_version from ambassadors_local_customer_experiences.commands where id=p_source_id and org_id=p_org for share;
+  v_model_key:='customer-experience-model-'||p_source_id;v_send_key:='customer-experience-send-'||p_source_id;
  elsif p_source_kind='telegram_refresh' then
   select customer_id,task_id,task_version into v_customer,v_task,v_task_version from ambassadors_local_telegram_feedback.refreshes where id=p_source_id and org_id=p_org for share;
   v_model_key:='telegram-feedback-model-'||p_source_id;v_send_key:='telegram-feedback-send-'||p_source_id;
@@ -188,8 +208,8 @@ begin
  v_item:=public.ambassadors_local_automation_reviews_get(p_org,p_actor,p_source_kind,p_source_id);
  v_phase:=v_item->>'reviewPhase';
  if (v_item->>'sourceVersion')::integer<>p_expected_source_version or v_item->'review'->>'canAcknowledge'<>'true' then raise exception 'CONFLICT';end if;
- insert into ambassadors_local_automation_reviews.reviews(org_id,customer_id,source_kind,source_version,review_phase,purchase_workflow_id,telegram_refresh_id,merchant_notification_id,actor_id,notes)
- values(p_org,v_customer,p_source_kind,p_expected_source_version,v_phase,case when p_source_kind='purchase_workflow' then p_source_id end,case when p_source_kind='telegram_refresh' then p_source_id end,case when p_source_kind='merchant_notification' then p_source_id end,p_actor,v_notes) returning * into v_review;
+ insert into ambassadors_local_automation_reviews.reviews(org_id,customer_id,source_kind,source_version,review_phase,purchase_workflow_id,telegram_refresh_id,merchant_notification_id,manual_experience_id,actor_id,notes)
+ values(p_org,v_customer,p_source_kind,p_expected_source_version,v_phase,case when p_source_kind='purchase_workflow' then p_source_id end,case when p_source_kind='telegram_refresh' then p_source_id end,case when p_source_kind='merchant_notification' then p_source_id end,case when p_source_kind='manual_experience' then p_source_id end,p_actor,v_notes) returning * into v_review;
  v_result:=ambassadors_local_automation_reviews.receipt(v_review);
  insert into ambassadors_local_automation_reviews.commands(org_id,actor_id,key,fingerprint,review_id,response_json) values(p_org,p_actor,p_key,v_fingerprint,v_review.id,v_result);
  perform public.ambassadors_emit_event(p_org,null,'automation_investigation_acknowledged','manager','ok','automation.review',null,null,
