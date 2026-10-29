@@ -13,14 +13,13 @@ import { useDemoSession } from '@/components/DemoSessionProvider';
 import { productVisuals } from '@/fixtures/product-visuals';
 import {
   ApiError, advanceCustomerAgentTask, bootstrapCustomerAgent, cancelCustomerAgentTask,
-  createCustomerAgentTask, createIdempotencyKey, errorMessage, getCatalog, getCustomerAgentTask,
+  createCustomerAgentTask, createIdempotencyKey, errorMessage, getCatalog, getCustomerAgentTask, getCustomerContext,
   getCustomerBrain, getCustomerTaskSurface, getCustomerOutreachDraft, getCustomerTaskReasoning, generateCustomerTaskReasoning, submitCustomerTaskAction, isStaffPersona,
   type CustomerAgentTaskView, type CustomerBrainView, type CustomerTaskSurface,
 } from '@/lib/api-client';
 import type { CustomerOutreachDraft, CustomerTaskReasoning, LocalTelegramReceipt, Product } from '@/contracts';
 
 const TASK_KEY = 'ambassadors.agentTask.';
-const seedVisuals: Record<string, string> = { maya: 'denim-wide-01', jordan: 'hoodie-charcoal-01', priya: 'dress-burgundy-01' };
 const phaseCopy: Record<ExperiencePhase, string> = {
   connecting: 'Opening the conversation', understanding: 'Getting to know their preferences',
   curating: 'Curating their personal edit', writing: 'Writing a personal recommendation',
@@ -35,10 +34,11 @@ export default function AgentLab() {
   const [tasks, setTasks] = useState<Record<string, CustomerAgentTaskView>>({});
   const [surfaces, setSurfaces] = useState<Record<string, CustomerTaskSurface>>({});
   const [products, setProducts] = useState<Product[]>([]);
+  const [topProducts, setTopProducts] = useState<Record<string, string | undefined>>({});
   const customers = workspaceCustomers.map((profile) => ({ id: profile.id, name: profile.name.split(' ')[0], fullName: profile.name,
     initials: profile.name.split(' ').map((part) => part[0]).join('').slice(0, 2), consented: profile.consented, style: profile.preferredStyles.slice(0, 2).join(' · '),
     detail: 'Size ' + profile.size + ' · ' + profile.preferredColors.join(', '), budget: '$' + (profile.budgetCents / 100).toFixed(0), color: 'cream',
-    productId: seedVisuals[profile.id] ?? products.find((product) => product.tags.some((tag) => profile.preferredStyles.includes(tag)) && productVisuals[product.id])?.id,
+    productId: topProducts[profile.id],
   }));
   const [drafts, setDrafts] = useState<Record<string, CustomerOutreachDraft>>({});
   const [busy, setBusy] = useState(false);
@@ -92,6 +92,18 @@ export default function AgentLab() {
       if (!(reason instanceof ApiError && reason.code === 'NOT_FOUND')) setError(errorMessage(reason));
     } finally { setLoading(false); }
   }, [customerId, agentScope]);
+
+  useEffect(() => {
+    if (!persona || !workspaceCustomers.length) return;
+    let active = true;
+    void Promise.allSettled(workspaceCustomers.map(async (profile) => {
+      const view = (await getCustomerContext(profile.id)).data;
+      return [profile.id, view.recommendations[0]?.product.id] as const;
+    })).then((results) => {
+      if (active) setTopProducts(Object.fromEntries(results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : [])));
+    });
+    return () => { active = false; };
+  }, [persona, workspaceCustomers]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -255,7 +267,7 @@ export default function AgentLab() {
     })}</div><p className="experience-next-action">In Telegram, ask why an item fits, see more options, or choose a favorite.</p></section>}
     <details className="workflow-inspector"><summary>Inspect workflow</summary>
     {error && <div className="error-banner" role="alert">{error}</div>}
-    {!customerId && <p className="muted-small">Choose a customer under View as to inspect their workflow.</p>}
+    {!customerId && <p className="muted-small">Choose a customer from the Customer selector to inspect their workflow.</p>}
     {customerId && <>
       <div className="data-toolbar"><span className="muted-small">{task ? 'Task ' + task.id : 'Ready to start a customer task'}</span>
         <button className="button button-secondary" type="button" disabled={busy || reasoningBusy || loading || transportBusy} onClick={() => void load()}><RefreshCw size={14} /> Refresh state</button></div>
@@ -284,7 +296,7 @@ export default function AgentLab() {
 
         <div className="outreach-analysis"><div><strong>Why this customer</strong><p>Style: {draft.analysis.preferredStyles.join(', ')}. Colors: {draft.analysis.preferredColors.join(', ')}. Budget: ${(draft.analysis.budgetCents / 100).toFixed(0)}.</p></div><div><strong>Why this product</strong><p>{draft.analysis.productName} · ${(draft.analysis.priceCents / 100).toFixed(2)}. {draft.analysis.rationale}</p></div></div>
       </section>}
-      {proposals.length > 0 && <section className="panel agent-proposals"><div className="eyebrow">PERSONALIZED OUTPUT</div><h2>{brain?.profile.name.split(' ')[0]}'s recommendations</h2><ol className="recommendation-list">{proposals.map((proposal) => <li key={proposal.productId}><div><strong>{products.find((item) => item.id === proposal.productId)?.name ?? proposal.productId}</strong><small>{proposal.rationale}</small></div><span>${(proposal.priceCents / 100).toFixed(2)}</span></li>)}</ol><Link className="button button-primary" href={'/customers/' + customerId}>Review products and approve a purchase <ArrowRight size={14} /></Link></section>}
+      {proposals.length > 0 && <section className="panel agent-proposals"><div className="eyebrow">PERSONALIZED OUTPUT</div><h2>{brain?.profile.name.split(' ')[0]}'s recommendations</h2><ol className="recommendation-list">{proposals.map((proposal) => <li key={proposal.productId}><div><strong>{products.find((item) => item.id === proposal.productId)?.name ?? proposal.productId}</strong><small>{proposal.rationale}</small></div><span>${(proposal.priceCents / 100).toFixed(2)}</span></li>)}</ol><Link className="button button-primary" href={'/customers/' + customerId}>Review customer context <ArrowRight size={14} /></Link></section>}
     </>}
     </details>
   </>;

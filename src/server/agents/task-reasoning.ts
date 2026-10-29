@@ -16,6 +16,19 @@ const resultSchema = z.object({
 const receiptSchema = z.object({ id: z.uuid(), taskId: z.uuid(), customerId: z.string(), taskVersion: z.number().int().nonnegative(),
   status: z.enum(['generating', 'ready', 'failed', 'unknown']), result: resultSchema.optional(), errorCode: z.string().optional(),
   createdAt: z.string(), updatedAt: z.string(), newlyReserved: z.boolean().optional() }).strict();
+const outputErrorCodes: Record<string, string> = {
+  invalid_structured_output: 'OPENAI_INVALID_STRUCTURED_OUTPUT',
+  unsafe_generated_prose: 'OPENAI_UNSAFE_GENERATED_PROSE',
+  incomplete_provider_response: 'OPENAI_INCOMPLETE_RESPONSE',
+  incomplete_provider_metadata: 'OPENAI_INCOMPLETE_METADATA',
+  message_too_long: 'OPENAI_MESSAGE_TOO_LONG',
+};
+
+function outputErrorCode(error: unknown): string | undefined {
+  if (!(error instanceof AppError) || error.code !== 'INVALID_INPUT' || !error.details || typeof error.details !== 'object') return undefined;
+  const reason = 'reason' in error.details ? error.details.reason : undefined;
+  return typeof reason === 'string' ? outputErrorCodes[reason] : undefined;
+}
 
 function view(value: unknown): CustomerTaskReasoning {
   const parsed = receiptSchema.safeParse(value);
@@ -87,7 +100,8 @@ export async function generateTaskReasoning(principal: Principal, taskId: string
   } catch (error) {
     const changed = error instanceof AppError && ['CONFLICT', 'UNAUTHORIZED', 'NOT_FOUND', 'CONSENT_REQUIRED'].includes(error.code);
     const failed = changed || error instanceof z.ZodError || (error instanceof AppError && ['INVALID_INPUT', 'NOT_CONFIGURED'].includes(error.code));
+    const validationCode = outputErrorCode(error);
     return view(await rpc('ambassadors_local_reasoning_settle', { ...scope, p_status: failed ? 'failed' : 'unknown', p_result: null,
-      p_error_code: changed ? 'TASK_CHANGED' : failed ? 'OPENAI_OUTPUT_INVALID' : 'OPENAI_RESULT_UNKNOWN' }));
+      p_error_code: changed ? 'TASK_CHANGED' : validationCode ?? (failed ? 'OPENAI_OUTPUT_INVALID' : 'OPENAI_RESULT_UNKNOWN') }));
   }
 }

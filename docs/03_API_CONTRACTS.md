@@ -397,6 +397,21 @@ Revisions and receipts prevent stale or duplicate updates. Proposals use saved
 signals and do not activate themselves. These rules govern actual post-purchase
 behavior in the local storefront; they do not claim hosted automation support.
 
+`POST /api/v1/workflows/promotion_recommendations/run` accepts
+`{ customerId, idempotencyKey }` from authenticated staff and returns
+`Result<WorkflowRunResult>`. It checks the selected customer and proactive contact
+permission, creates a bounded recommendation task, and sends its saved analysis
+and product cards through the same Telegram service. Durable trigger and send
+receipts prevent a replay from duplicating the promotion.
+
+`GET /api/v1/workflows/shipment_recovery/preview?customerId=:id` returns
+`Result<ShipmentRecoveryPreview>` for staff. It uses the customer's actual latest
+completed order and current eligible recommendations, prioritizing the bought
+item's color and shared styles. Suggested goodwill prices are computed server-side
+as a proposed ten-percent reduction. This explicit shipment-delay scenario does
+not claim a live carrier event, send a message, issue a coupon or alter checkout
+prices. A missing purchase returns `state: 'needs_purchase'`.
+
 ### Commerce read endpoint table
 
 | Endpoint | Returns | Owner |

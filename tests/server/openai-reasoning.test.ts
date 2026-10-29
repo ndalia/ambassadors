@@ -51,6 +51,8 @@ describe('OpenAI recommendation reasoning', () => {
     const params = fake.create.mock.calls[0]?.[0] as Record<string, any>;
     expect(params).toMatchObject({ model: 'gpt-5.4-mini', store: false, max_output_tokens: 1200, reasoning: { effort: 'low' } });
     expect(params.text.format).toMatchObject({ type: 'json_schema', strict: true });
+    expect(params.text.format.schema.properties.summary).toMatchObject({ minLength: 1, maxLength: 180 });
+    expect(params.text.format.schema.properties.candidateRationales.items).toMatchObject({ minLength: 1, maxLength: 180 });
     expect(params).not.toHaveProperty('tools');
     const promptData = JSON.parse(params.input[1].content[0].text);
     expect(promptData.customer).toEqual({ preferredStyles: ['wide-leg', 'relaxed'], preferredColors: ['cream'], budgetCents: 15_000 });
@@ -72,14 +74,21 @@ describe('OpenAI recommendation reasoning', () => {
   it('rejects model prose that attempts to make a price or purchase claim', async () => {
     const fake = fakeClient({ ...modelOutput, topProductRationale: 'It is only $20 and ready to buy.' });
     await expect(generateOpenAIReasoning(input, { client: fake.client })).rejects.toMatchObject({
-      code: 'INTERNAL_ERROR', details: { reason: 'unsafe_generated_prose' },
+      code: 'INVALID_INPUT', details: { reason: 'unsafe_generated_prose' },
     });
   });
 
   it('rejects a model response that omits a candidate rationale rather than misaligning IDs', async () => {
     const fake = fakeClient({ ...modelOutput, candidateRationales: modelOutput.candidateRationales.slice(0, 2) });
     await expect(generateOpenAIReasoning(input, { client: fake.client })).rejects.toMatchObject({
-      code: 'INTERNAL_ERROR', details: { reason: 'invalid_structured_output' },
+      code: 'INVALID_INPUT', details: { reason: 'invalid_structured_output' },
+    });
+  });
+
+  it('rejects overlong model prose as known invalid output', async () => {
+    const fake = fakeClient({ ...modelOutput, summary: 'x'.repeat(181) });
+    await expect(generateOpenAIReasoning(input, { client: fake.client })).rejects.toMatchObject({
+      code: 'INVALID_INPUT', details: { reason: 'invalid_structured_output' },
     });
   });
 

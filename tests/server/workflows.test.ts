@@ -1,0 +1,83 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+const mocks = vi.hoisted(() => ({ rpc: vi.fn(), fetch: vi.fn(), principal: vi.fn(), bootstrap: vi.fn(), create: vi.fn(), advance: vi.fn(), generate: vi.fn(), send: vi.fn() }));
+vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', rpc: mocks.rpc }));
+vi.mock('../../src/server/agents/staff-agent', () => ({ staffCustomerPrincipal: mocks.principal }));
+vi.mock('../../src/server/agents/customer-agent', () => ({ bootstrap: mocks.bootstrap, createTask: mocks.create, advanceTask: mocks.advance }));
+vi.mock('../../src/server/agents/task-reasoning', () => ({ generateTaskReasoning: mocks.generate }));
+vi.mock('../../src/server/notifications/local-outreach-telegram', () => ({ createLocalOutreachTelegramService: () => ({ send: mocks.send }) }));
+import { proposeWorkflowChanges, runPromotionWorkflow, sendPurchaseConfirmation, updateWorkflow } from '../../src/server/workflows';
+import type { WorkflowDefinition, WorkflowWorkspace } from '../../src/contracts';
+const principal = { actorId: 'maya', customerId: 'maya', role: 'customer' as const, orgId: 'northline' as const, expiresAt: Date.now() + 60000 };
+const run = { id: 'workflow-receipt', workflowId: 'purchase_confirmation', orderId: 'canonical-order-id', status: 'sending', newlyReserved: true,
+  customerName: 'Maya Chen', productName: 'Ribbed Tank', productId: 'tank', quantity: 2, totalCents: 5600 };
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubEnv('AMBASSADORS_AUTH_MODE', 'local'); vi.stubEnv('AMBASSADORS_LOCAL_DEMO', 'true'); vi.stubEnv('AMBASSADORS_LOCAL_TELEGRAM_ENABLED', 'true');
+  vi.stubEnv('TELEGRAM_BOT_TOKEN', 'test-token-never-used'); vi.stubEnv('TELEGRAM_CHAT_ID', '1234');
+  mocks.rpc.mockImplementation(async (name: string) => name.endsWith('_reserve') ? run : name.endsWith('_authorize') ? true : undefined);
+  mocks.fetch.mockResolvedValue(new Response(JSON.stringify({ ok: true, result: { message_id: 99, chat: { id: 1234 } } }), { status: 200 }));
+  mocks.principal.mockResolvedValue(principal);
+  mocks.create.mockResolvedValue({ id: 'task-id', version: 2, state: 'input_required' });
+  mocks.generate.mockResolvedValue({ status: 'ready' });
+  mocks.send.mockResolvedValue({ id: 'telegram-receipt', status: 'accepted' });
+});
+afterEach(() => vi.unstubAllEnvs());
+describe('persisted event workflows', () => {
+  it('reserves before sending a canonical simulated purchase confirmation', async () => {
+    const result = await sendPurchaseConfirmation(principal, 'purchase-receipt', mocks.fetch);
+    expect(result).toMatchObject({ status: 'accepted', receiptId: run.id });
+    expect(mocks.rpc.mock.invocationCallOrder[0]).toBeLessThan(mocks.fetch.mock.invocationCallOrder[0]);
+    const sent = JSON.parse(mocks.fetch.mock.calls[0][1].body);
+    expect(sent.chat_id).toBe('1234');
+    expect(sent.text).toContain('2 × Ribbed Tank, $56.00 total');
+    expect(sent.text).toContain('your Northline order is recorded');
+    expect(mocks.rpc).toHaveBeenLastCalledWith('ambassadors_local_workflow_settle', expect.objectContaining({ p_status: 'accepted', p_message_id: '99' }));
+  });
+  it('honors disabled/contact-policy skips and replays without another send', async () => {
+    for (const existing of [{ ...run, status: 'skipped', reason: 'The customer has disabled messages.' },
+      { ...run, status: 'accepted', newlyReserved: false }, { ...run, status: 'sending', newlyReserved: false }]) {
+      mocks.rpc.mockResolvedValue(existing);
+      await sendPurchaseConfirmation(principal, 'purchase-receipt', mocks.fetch);
+    }
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+  it('rechecks manager/contact policy immediately before provider I/O', async () => {
+    mocks.rpc.mockImplementation(async (name: string) => name.endsWith('_reserve') ? run : false);
+    expect((await sendPurchaseConfirmation(principal, 'purchase-receipt', mocks.fetch)).status).toBe('skipped');
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+  it('persists ambiguous delivery and never reports it accepted', async () => {
+    mocks.fetch.mockRejectedValue(new Error('network fixture'));
+    expect((await sendPurchaseConfirmation(principal, 'purchase-receipt', mocks.fetch)).status).toBe('failed');
+    expect(mocks.rpc).toHaveBeenLastCalledWith('ambassadors_local_workflow_settle', expect.objectContaining({ p_status: 'unknown' }));
+  });
+  it('allows only explicit manager transitions', async () => {
+    await expect(updateWorkflow({ ...principal, actorId: 'operator_demo', role: 'operator' }, 'purchase_confirmation', { enabled: false, expectedRevision: 1, idempotencyKey: 'workflow-test-001' })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+  it('proposes changes only from actual supplied signals', () => {
+    const definitions: WorkflowDefinition[] = [{ id: 'personalized_followup', name: 'Personalized follow-up', description: '', enabled: true, revision: 2,
+      trigger: 'purchase_completed', contactPolicy: 'proactive_only', updatedAt: '2026-10-28T00:00:00Z' }];
+    const signals: WorkflowWorkspace['signals'] = { periodHours: 24, completedPurchases: 0, proactiveCustomers: 0, transactionalCustomers: 0, optedOutCustomers: 0, confirmationsAccepted: 0, followupsAccepted: 0, failedDeliveries: 0 };
+    expect(proposeWorkflowChanges(definitions, signals)).toEqual([]);
+    const proposals = proposeWorkflowChanges(definitions, { ...signals, optedOutCustomers: 2 });
+    expect(proposals[0]).toMatchObject({ workflowId: 'personalized_followup', enabled: false, expectedRevision: 2 });
+    expect(proposals[0].evidence).toContainEqual({ label: 'Customers with messaging disabled', count: 2 });
+  });
+  it('reserves a staff promotion before model generation and returns actual acceptance', async () => {
+    mocks.rpc.mockImplementation(async (name: string) => name.endsWith('_promotion_reserve') ? { id: 'promotion-run', status: 'running', newlyReserved: true } : undefined);
+    const result = await runPromotionWorkflow(new Request('http://127.0.0.1:3000'), { ...principal, actorId: 'operator_demo', role: 'operator' }, { customerId: 'maya', idempotencyKey: 'promotion-test-001' });
+    expect(result).toMatchObject({ workflowId: 'promotion_recommendations', customerId: 'maya', taskId: 'task-id', status: 'accepted', receiptId: 'telegram-receipt' });
+    expect(mocks.rpc.mock.invocationCallOrder[0]).toBeLessThan(mocks.generate.mock.invocationCallOrder[0]);
+    expect(mocks.send).toHaveBeenCalledOnce();
+  });
+  it('replays or skips promotions without model or provider calls', async () => {
+    for (const state of [{ id: 'promotion-run', status: 'accepted', newlyReserved: false, taskId: 'task-id', receiptId: 'telegram-receipt' },
+      { id: 'promotion-run', status: 'skipped', newlyReserved: true, reason: 'Contact preference prevents proactive messages.' }]) {
+      mocks.rpc.mockResolvedValue(state);
+      await runPromotionWorkflow(new Request('http://127.0.0.1:3000'), { ...principal, actorId: 'operator_demo', role: 'operator' }, { customerId: 'maya', idempotencyKey: 'promotion-test-001' });
+    }
+    expect(mocks.generate).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+});

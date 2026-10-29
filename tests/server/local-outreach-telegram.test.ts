@@ -132,12 +132,13 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
     result: { summary: 'These match the customer profile.', topProductId: shoppingCandidates[0]!.productId,
       message: 'Maya, these five picks match the styles and colors you saved.', candidateRationales: shoppingCandidates,
       metadata: { model: 'gpt-5.4-mini', responseId: 'resp_mock', inputTokens: 100, outputTokens: 80 } } };
+  const getCustomerContext = vi.fn(async () => ({ messagePreference }));
   const service = createLocalOutreachTelegramService({
     env: () => ({ ...env, ...(withShopping ? { OPENAI_API_KEY: 'test-key-present' } : {}) }), now: () => now, assertLocalRequest: vi.fn(), assertSameOrigin: vi.fn(),
     resolvePrincipal: async () => principal, getTask: async () => activeTask, getDraft: async () => draft,
     getOptionalReasoning: (async () => withShopping ? reasoning : null) as never,
     getReasoning: (async () => reasoning) as never,
-    getCustomerContext: (async () => ({ messagePreference })) as never,
+    getCustomerContext: getCustomerContext as never,
     getCustomer: (async () => ({ id: 'maya', name: 'Maya', consented: true, budgetCents: 15000 })) as never,
     getInventory: (async () => catalog) as never,
     recordSelection: (async (_principal: unknown, id: string, input: { expectedVersion: number; productId: string }) => ({ id: 'selection-1',
@@ -148,7 +149,7 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
   });
   return { service, store, api, advanceTask, cancelTask, callbacks, productCallbacks, childRows,
     get rows() { return rows; }, setTask(value: any) { activeTask = value; },
-    setMessagePreference(value: 'proactive' | 'transactional' | 'none') { messagePreference = value; } };
+    setMessagePreference(value: 'proactive' | 'transactional' | 'none') { messagePreference = value; }, getCustomerContext };
 }
 
 describe('local Telegram outreach', () => {
@@ -316,6 +317,16 @@ describe('local Telegram outreach', () => {
     await expect(f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: `telegram-preference-${preference}` }))
       .rejects.toMatchObject({ code: 'CONSENT_REQUIRED' });
     expect(f.store.reserve).not.toHaveBeenCalled();
+    expect(f.api.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('rechecks preference after reservation and closes the receipt without calling Telegram', async () => {
+    const f = fixture();
+    f.getCustomerContext.mockResolvedValueOnce({ messagePreference: 'proactive' }).mockResolvedValueOnce({ messagePreference: 'none' });
+    await expect(f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-preference-race' }))
+      .rejects.toMatchObject({ code: 'CONSENT_REQUIRED' });
+    expect(f.store.reserve).toHaveBeenCalledOnce();
+    expect(f.rows.get('telegram-preference-race')).toMatchObject({ status: 'failed', errorCode: 'CONSENT_REQUIRED' });
     expect(f.api.sendMessage).not.toHaveBeenCalled();
   });
 

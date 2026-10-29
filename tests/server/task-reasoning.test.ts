@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AppError } from '../../src/server/errors';
 const mocks = vi.hoisted(() => ({ rpc: vi.fn(), task: vi.fn(), brain: vi.fn(), customer: vi.fn(), catalog: vi.fn(), generate: vi.fn() }));
 vi.mock('../../src/server/db', () => ({ rpc: mocks.rpc, ORG_ID: 'northline' }));
 vi.mock('../../src/server/agents/customer-agent', () => ({ getTask: mocks.task, getBrain: mocks.brain }));
@@ -44,6 +45,18 @@ describe('bounded persisted task reasoning', () => {
     mocks.generate.mockResolvedValue({ ...result, candidateRationales: [{ ...result.candidateRationales[0], priceCents: 1 }] });
     expect((await generateTaskReasoning(principal, taskId, input)).status).toBe('failed');
     expect(mocks.rpc).toHaveBeenLastCalledWith('ambassadors_local_reasoning_settle', expect.objectContaining({ p_result: null, p_status: 'failed' }));
+  });
+  it('settles known unsafe model output as failed with its safe category', async () => {
+    mocks.generate.mockRejectedValue(new AppError('INVALID_INPUT', 'OpenAI reasoning could not be completed.', { reason: 'unsafe_generated_prose' }));
+    const outcome = await generateTaskReasoning(principal, taskId, input);
+    expect(outcome).toMatchObject({ status: 'failed', errorCode: 'OPENAI_UNSAFE_GENERATED_PROSE' });
+    expect(mocks.rpc).toHaveBeenLastCalledWith('ambassadors_local_reasoning_settle', expect.objectContaining({ p_status: 'failed',
+      p_error_code: 'OPENAI_UNSAFE_GENERATED_PROSE', p_result: null }));
+  });
+  it('keeps a provider transport failure unknown', async () => {
+    mocks.generate.mockRejectedValue(new AppError('INTERNAL_ERROR', 'OpenAI reasoning could not be completed.', { reason: 'provider_request_failed' }));
+    const outcome = await generateTaskReasoning(principal, taskId, input);
+    expect(outcome).toMatchObject({ status: 'unknown', errorCode: 'OPENAI_RESULT_UNKNOWN' });
   });
   it('rechecks the task before commit and performs no fallback on changed state', async () => {
     mocks.task.mockResolvedValueOnce(task).mockResolvedValue({ ...task, version: 3 });

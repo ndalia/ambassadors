@@ -67,6 +67,7 @@ try {
   }
   sql(readFileSync(`${root}/scripts/local-customer-context.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-staff-agent.sql`, 'utf8'));
+  sql(readFileSync(`${root}/scripts/local-workflows.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-task-reasoning.sql`, 'utf8'));
   if (localEnv.AMBASSADORS_LOCAL_TELEGRAM_ENABLED === 'true') {
     sql(readFileSync(`${root}/scripts/local-outreach-telegram.sql`, 'utf8'));

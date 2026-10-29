@@ -64,3 +64,9 @@ After a full database reset, clear localStorage for the demo origin before repea
 - Conversations uses first-party customer-agent APIs; verify external A2A/MCP separately with the official-client scripts documented in `src/server/README.md`.
 - A2UI v0.9.1 covers the implemented Text, Column and Button catalog; it does not imply support for every A2UI component.
 - Human learning means narrow approved playbooks, not live fine-tuning.
+
+Workflows provides two runnable examples: a completed purchase triggers its
+confirmation/follow-up policies, and staff can send a personalized promotional
+edit for the selected customer. A third support scenario previews a shipment-delay
+response using an actual completed order and matching colors/styles. Its goodwill
+offer requires review; carrier events and discount redemption are not implemented.

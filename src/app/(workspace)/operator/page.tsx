@@ -124,8 +124,8 @@ export default function Operator() {
         title="When automation stops, the work doesn't."
         description="Review the persisted failure trace, complete the simulated fulfillment, and record evidence for manager review."
       />
-      {!persona && <div className="notice" role="status">Choose Operator under View as to load the case queue.</div>}
-      {persona && persona !== 'operator_demo' && <div className="notice" role="status">Choose Operator under View as to resolve a case.</div>}
+      {!persona && <div className="notice" role="status">Choose Operator under Role to load the case queue.</div>}
+      {persona && persona !== 'operator_demo' && <div className="notice" role="status">Choose Operator under Role to resolve a case.</div>}
       {error && <div className="error-banner" role="alert">{error}</div>}
       {persona === 'operator_demo' && (
         <>

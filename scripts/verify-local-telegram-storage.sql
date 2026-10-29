@@ -7,11 +7,17 @@ set local role service_role;
 do $$
 declare t record; r jsonb; again jsonb; cb jsonb; mapped jsonb;
   k text := 'telegram-storage-check-'||gen_random_uuid()::text;
+  denied_parent_key text := 'telegram-preference-denial-'||gen_random_uuid()::text;
+  denied_child_key text := 'telegram-child-preference-denial-'||gen_random_uuid()::text;
+  blocked boolean;
 begin
   select x.id,x.customer_id,x.version into t from public.agent_tasks x
     join public.customer_agents a on a.id=x.customer_agent_id
     where x.state='input_required' and x.brain_revision=a.brain_revision order by x.created_at limit 1;
   if not found then raise exception 'Prepare one local recommendation task before running storage checks'; end if;
+  insert into ambassadors_local_context.profiles(customer_id,org_id,notes,revision,source,message_preference)
+    values(t.customer_id,'northline','',1,'verification','proactive')
+    on conflict(customer_id) do update set message_preference='proactive';
   cb:=jsonb_build_array(jsonb_build_object('handleHash',repeat('c',64),'sourceComponentId','cancel-task',
     'actionName','cancel_task','expiresAt',clock_timestamp()+interval '10 minutes'));
   r:=public.ambassadors_local_telegram_reserve('northline',t.customer_id,t.id,t.version,k,repeat('a',64),repeat('b',64),cb);
@@ -39,8 +45,20 @@ begin
   perform public.ambassadors_local_telegram_set_offset(repeat('f',64),10);
   perform public.ambassadors_local_telegram_set_offset(repeat('f',64),3);
   assert public.ambassadors_local_telegram_get_offset(repeat('f',64))=10;
+  update ambassadors_local_context.profiles set message_preference='none' where customer_id=t.customer_id and org_id='northline';
+  blocked:=false;
+  begin
+    perform public.ambassadors_local_telegram_reserve('northline',t.customer_id,t.id,t.version,denied_parent_key,repeat('a',64),repeat('b',64),'[]'::jsonb);
+  exception when raise_exception then if sqlerrm='CONSENT_REQUIRED' then blocked:=true; else raise; end if; end;
+  assert blocked and not exists(select 1 from ambassadors_local_telegram.receipts where idempotency_key=denied_parent_key);
+  blocked:=false;
+  begin
+    perform public.ambassadors_local_telegram_child_reserve('northline',t.customer_id,t.id,(r->>'id')::uuid,t.version,
+      'denim-wide-01',denied_child_key,repeat('c',64),repeat('d',64),'[]'::jsonb);
+  exception when raise_exception then if sqlerrm='CONSENT_REQUIRED' then blocked:=true; else raise; end if; end;
+  assert blocked and not exists(select 1 from ambassadors_local_telegram.children where idempotency_key=denied_child_key);
   assert not has_function_privilege('anon','public.ambassadors_local_telegram_get_offset(text)','execute');
   assert not has_table_privilege('authenticated','ambassadors_local_telegram.receipts','select');
 end $$;
 rollback;
-select 'PASSED: local reservation, replay/conflict, callback ownership, monotonic cursor, ACL; all changes rolled back' as verification;
+select 'PASSED: local reservation, replay/conflict, preference denial, callback ownership, monotonic cursor, ACL; all changes rolled back' as verification;

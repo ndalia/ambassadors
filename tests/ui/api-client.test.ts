@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, getWorkflowWorkspace, updateWorkflowDefinition, createCustomerContext, updateCustomerContext, getCustomerBrain, advanceCustomerAgentTask, createCustomerAgentTask, getCustomerOutreachDraft, getCustomerTaskReasoning, generateCustomerTaskReasoning, sendTelegramOutreach, createConsent, getCampaignRecommendations, getDashboard, isSentCampaignConflict, launchCampaign, selectDemoPersona } from '../../src/lib/api-client';
+import { ApiError, getShipmentRecoveryPreview, runPromotionWorkflow, getWorkflowWorkspace, updateWorkflowDefinition, createCustomerContext, updateCustomerContext, getCustomerBrain, advanceCustomerAgentTask, createCustomerAgentTask, getCustomerOutreachDraft, getCustomerTaskReasoning, generateCustomerTaskReasoning, sendTelegramOutreach, createConsent, getCampaignRecommendations, getDashboard, isSentCampaignConflict, launchCampaign, selectDemoPersona } from '../../src/lib/api-client';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -207,4 +207,26 @@ it('reads workflow activity from the server and applies only an explicitly versi
 it('surfaces a server role rejection instead of reporting a workflow as applied', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: false, error: { code: 'UNAUTHORIZED', message: 'Only managers can apply workflow changes.' } }), { status: 403 })));
   await expect(updateWorkflowDefinition('personalized_followup', { expectedRevision: 2, enabled: true, idempotencyKey: 'workflow-operator-001' })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+});
+
+
+it('triggers promotion for the independently selected customer through the staff workflow endpoint', async () => {
+  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, data: { workflowId: 'promotion_recommendations', customerId: 'alex', status: 'skipped', reason: 'No messages.' } })));
+  vi.stubGlobal('fetch', fetchMock);
+  const result = await runPromotionWorkflow({ customerId: 'alex', idempotencyKey: 'promotion-stable-001' });
+  expect(result.data.status).toBe('skipped');
+  expect(fetchMock).toHaveBeenCalledWith('/api/v1/workflows/promotion_recommendations/run', expect.objectContaining({ method: 'POST', credentials: 'same-origin', body: JSON.stringify({ customerId: 'alex', idempotencyKey: 'promotion-stable-001' }) }));
+});
+
+
+it('loads shipment recovery as a read-only preview with manager approval required', async () => {
+  const preview = { customerId: 'priya', customerName: 'Priya Shah', state: 'proposed', scenario: 'shipment_delay', order: { orderId: 'order-1', productId: 'dress-burgundy-01', productName: 'Satin Midi Dress', totalCents: 11800, purchasedAt: '2026-10-28T20:00:00.000Z', color: 'burgundy' }, message: 'A matching alternative is available for review.', matches: [], requiresManagerApproval: true };
+  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, data: preview })));
+  vi.stubGlobal('fetch', fetchMock);
+  const result = await getShipmentRecoveryPreview('priya');
+  expect(result.data.order?.orderId).toBe('order-1');
+  expect(result.data.requiresManagerApproval).toBe(true);
+  expect(result.data.state).toBe('proposed');
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledWith('/api/v1/workflows/shipment_recovery/preview?customerId=priya', expect.objectContaining({ method: 'GET', credentials: 'same-origin' }));
 });

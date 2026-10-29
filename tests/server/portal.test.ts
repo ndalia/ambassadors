@@ -6,6 +6,8 @@ vi.mock('../../src/server/tools/commerce', () => ({ createSimulatedOrder: mocks.
 vi.mock('../../src/server/agents/customer-context', () => ({ getCustomerContext: mocks.context }));
 vi.mock('../../src/server/agents/task-reasoning', () => ({ generateTaskReasoning: mocks.generate }));
 vi.mock('../../src/server/notifications/local-outreach-telegram', () => ({ createLocalOutreachTelegramService: vi.fn() }));
+vi.mock('../../src/server/workflows', () => ({ sendPurchaseConfirmation: async () => ({ status: 'skipped', reason: 'Customer opted out.' }),
+  reservePurchaseWorkflow: vi.fn(), authorizePurchaseWorkflow: vi.fn(), settlePurchaseWorkflow: vi.fn() }));
 import { getPrincipal, issueSession } from '../../src/server/auth';
 import { issuePortalSession, resolvePortalPrincipal, PORTAL_COOKIE } from '../../src/server/portal';
 import { POST as consent } from '../../src/app/api/portal/consents/route';

@@ -194,3 +194,21 @@ export type WorkflowWorkspace = {
   };
   proposals: WorkflowProposal[];
 };
+export type WorkflowRunResult = {
+  workflowId: 'promotion_recommendations';
+  customerId: ID;
+  taskId?: ID;
+  status: 'accepted' | 'skipped' | 'failed';
+  receiptId?: ID;
+  reason?: string;
+};
+export type ShipmentRecoveryPreview = {
+  customerId: ID;
+  customerName: string;
+  state: 'proposed' | 'needs_purchase';
+  scenario: 'shipment_delay';
+  order?: { orderId: ID; productId: ID; productName: string; totalCents: number; purchasedAt: string; color: string };
+  message: string;
+  matches: { product: Product; reason: string; score: number; suggestedDiscountPercent: number; suggestedPriceCents: number }[];
+  requiresManagerApproval: true;
+};
