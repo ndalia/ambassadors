@@ -417,3 +417,36 @@ Cross-customer rows and reviewed counts therefore use mounted fixtures. The actu
 browser navigated from a Maya-selected queue to Alex's exact reply and retained
 resolved history. The queue fit at 375px. No synthetic primary replies, review,
 context, phone, provider, database or process mutations were performed.
+
+## Cycle 28 — campaign previews respect explicit feedback
+
+Fresh local campaign previews now use the authenticated staff principal to read
+the customer's saved product feedback. Exact rejected items stay out; likes use
+the shared maximum twelve-point transform and saved explanation. Existing
+campaign candidate eligibility stays unchanged. Local feedback failures block
+persistence rather than silently returning baseline recommendations. Supabase
+authentication keeps its existing behavior because this feedback store is local.
+
+Rejecting every candidate yields a valid empty saved preview with a visible
+no-matches state. Historical reads retain the original ranking, including an
+empty snapshot. A later feedback change takes effect on the next explicit
+preview; draft snapshots, sent campaigns, launch and purchase authorization are
+not silently rewritten.
+
+Nine failing regressions reproduced the omissions before repair. Thirty focused
+Node 24 tests and typecheck passed afterward, covering the actual campaign
+service, real ranker and feedback validation, staff/customer boundaries,
+malformed or foreign snapshots, unavailable local storage, hosted compatibility
+and empty historical readback. No SQL, database mutation or provider call was
+needed for this slice.
+
+Integrated with the merged all-customer queue, verification passed 1,393 Node 24
+tests with 108 environment skips, production build and typecheck. The worker
+runtime fixture required loopback access; the sandbox-only attempt was denied
+before that fixture could bind. Independent Astra source review found no material
+blocker. GitHub CI remained blocked before startup by account billing.
+
+External A2A feedback remains a separate lifecycle change. Independent Astra
+review identified the required delegated-feedback privacy boundary, bounded
+explanations and a current negative-vote check at checkpoint settlement; historical
+terminal replay must retain its original result.

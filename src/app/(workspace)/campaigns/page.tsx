@@ -211,7 +211,8 @@ export default function Campaigns() {
                       {!preview?.result && !preview?.error && <p className="muted-small campaign-placeholder">{canWrite ? 'Not previewed yet. Previews are ranked and saved by the server.' : 'Preview unavailable until the isolated demo database is connected.'}</p>}
                       {preview?.result && (
                         <>
-                          <p className="muted-small">Generated {new Date(preview.result.generatedAt).toLocaleString()} · showing the top three of {preview.result.recommendations.length} API-ranked items.</p>
+                          <p className="muted-small">Generated {new Date(preview.result.generatedAt).toLocaleString()} · showing {Math.min(3, preview.result.recommendations.length)} of {preview.result.recommendations.length} saved recommendations.</p>
+                          {!preview.result.recommendations.length && <p className="empty-state">No recommendations matched this preview.</p>}
                           <ol className="recommendation-list">
                             {preview.result.recommendations.slice(0, 3).map((item) => {
                               const product = products.find((candidate) => candidate.id === item.productId);
