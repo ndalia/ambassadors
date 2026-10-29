@@ -454,7 +454,66 @@ regressions rather than claimed as a live-vote test. The browser also exposed a
 hardcoded three-customer instruction beside four customers; it now says to
 preview every customer.
 
-External A2A feedback remains a separate lifecycle change. Independent Astra
-review identified the required delegated-feedback privacy boundary, bounded
-explanations and a current negative-vote check at checkpoint settlement; historical
-terminal replay must retain its original result.
+External A2A feedback is covered separately in C29 below, preserving delegated
+privacy, bounded explanations and historical terminal replay.
+
+## Cycle 29 — external agents respect saved feedback
+
+Fresh local A2A proposals use a service-only, customer-scoped feedback read and
+check current exact rejections at canonical checkpoint settlement. Public proposal
+reasons describe the candidate without exposing liked-item names, raw votes or
+feedback revisions. Existing budget, stock, delegation and lease checks remain;
+hosted behavior and historical terminal replay are unchanged. Positive weights
+are generation-snapshot inputs, not a claim of latest-revision settlement.
+
+Verification passed 1,410 Node 24 tests with 109 environment skips, build and
+typecheck. A separate actual HTTP/PostgREST/SQL/official-SDK test passed, plus
+canonical two-connection races and a removed-guard counterexample for an old
+REPEATABLE READ snapshot. Disposable databases were removed. Independent Sol and
+Astra reviews cleared the exact feature commit. The guarded local install used
+one transaction; protected counts/fingerprints and retained evidence stayed
+unchanged. Service-only permissions and scoped reads passed. PR76 is merged.
+
+## Cycle 30 — repeatable named campaigns
+
+Staff can name a campaign, explicitly select one to ten customers, and queue the
+audience atomically through the existing durable customer-experience worker.
+Internal names organize the work without becoming message or model instructions.
+Immutable creation receipts preserve the original customer-to-command mapping;
+current member outcomes use verified command/provider evidence. Policy skips stay
+visible. No model/provider call occurs in the creation HTTP action, while eligible
+work proceeds independently of the browser. Legacy Fall Edit behavior is intact.
+
+The client retains the exact launch and initiating actor across reloads and
+unknown responses. A real mounted client/POST/cookie regression reproduced a
+duplicate parent after another tab changed the shared session. The repaired
+expected-actor precondition rejects the mismatch before transport inspection or
+RPC work, retains the journal and supports original-role recovery. Storage and
+malformed-proof failures stay blocked. Member rows have no resend controls.
+
+Final combined verification passed 1,443 Node 24 tests with 109 environment skips,
+production build and typecheck. A guarded disposable database passed rollback
+regressions and five actual two-connection races: equivalent replay, overlapping
+audiences, late active/deleted-member rollback and canonical worker lock ordering.
+Restrictive history, foreign audience, reinstall and canonical reset checks also
+passed; the database was removed. Independent Astra reviews cleared the exact
+implementation and actor repair. The unchanged local SQL installed twice with
+service-only permissions and no initial business-data changes.
+
+In the actual browser, a two-tab role mismatch created no campaign; restoring the
+original role recovered the same saved request. Two explicit Alex-only campaigns
+then persisted as skipped for his order-updates-only preference. Their IDs and
+outcomes survived reload, both staff views and the final 375px layout (document
+and body 375px, panels 339px). Exactly two parents, memberships and new skipped
+commands are intentionally retained. Both commands have zero attempts and no
+task, model or delivery references. Orders (11), model receipts (24), workflow
+jobs (8), feedback/profile data and the Fall Edit preview stayed unchanged.
+
+Seven additional audit events are accounted for: four campaign/command events and
+three earlier canonical task invalidations observed when the role landing opened
+Conversations. The previous 393 event rows retain their original fingerprint;
+these new events and the C22 evidence remain intact. No catalog fingerprint was
+captured for this browser proof, so no catalog hash comparison is claimed.
+Positive queued-worker behavior uses canonical SQL and controlled worker tests;
+this cycle did not initiate a new live phone delivery. Desktop/mobile screenshots
+were saved, temporary viewports/tabs removed and the original Manager role restored.
