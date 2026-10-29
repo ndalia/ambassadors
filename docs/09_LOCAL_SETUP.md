@@ -102,3 +102,8 @@ An Operator records review or resolution notes; a Manager can inspect. Copying a
 reply and opening customer context does not save preferences automatically. The
 launcher enables this private local feature unless
 `AMBASSADORS_CUSTOMER_REPLIES_ENABLED=false` is set.
+
+The Zapier preference adapter requires explicit enablement and a separate private
+Bearer token. Its setup and event-recovery contract are in
+[Zapier customer updates](16_ZAPIER_CUSTOMER_UPDATES.md). It updates existing
+customer preferences without changing channel permission or sending messages.

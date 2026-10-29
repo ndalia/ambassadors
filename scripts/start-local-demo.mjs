@@ -116,6 +116,10 @@ try {
     console.log('Initialized isolated local demo database.');
   }
   sql(readFileSync(`${root}/scripts/local-customer-context.sql`, 'utf8'));
+  sql(readFileSync(`${root}/scripts/local-zapier-customer-updates.sql`, 'utf8'));
+  const zapierCustomerUpdatesEnabled = localEnv.AMBASSADORS_ZAPIER_CUSTOMER_UPDATES_ENABLED === 'true'
+    && typeof localEnv.AMBASSADORS_ZAPIER_TOKEN === 'string' && localEnv.AMBASSADORS_ZAPIER_TOKEN.length >= 32
+    && localEnv.AMBASSADORS_ZAPIER_TOKEN.trim() === localEnv.AMBASSADORS_ZAPIER_TOKEN;
   sql(readFileSync(`${root}/scripts/local-staff-agent.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-telegram-contacts.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-workflows.sql`, 'utf8'));
@@ -148,7 +152,7 @@ try {
     const payload = Buffer.from(JSON.stringify({ role: 'service_role', exp: Math.floor(Date.now() / 1000) + 86400 })).toString('base64url');
     const unsigned = `${header}.${payload}`;
     const serviceToken = `${unsigned}.${createHmac('sha256', secret).update(unsigned).digest('base64url')}`;
-    const env = { ...localEnv, AMBASSADORS_AUTH_MODE: 'local', AMBASSADORS_LOCAL_DEMO: 'true', AMBASSADORS_CONTEXT_LAYER_ENABLED: 'true', AMBASSADORS_DURABLE_WORKFLOWS_ENABLED: String(durableWorkflowsEnabled), AMBASSADORS_RECOVERY_OFFERS_ENABLED: String(recoveryOffersEnabled), AMBASSADORS_CUSTOMER_REPLIES_ENABLED: String(customerRepliesEnabled), AMBASSADORS_APP_ORIGIN: `http://127.0.0.1:${port}`, AMBASSADORS_SESSION_SECRET: randomBytes(48).toString('hex'), SUPABASE_URL: 'http://127.0.0.1:55433', SUPABASE_SERVICE_ROLE_KEY: serviceToken, AMBASSADORS_AGENT_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_AGENT_CUSTOMER_ID: 'maya', AMBASSADORS_AGENT_EXPIRES_AT: new Date(Date.now() + 86400000).toISOString(), AMBASSADORS_AGENT_ALLOW_PURCHASES: 'false', AMBASSADORS_POSTGREST_PORT: '55432', AMBASSADORS_PROXY_PORT: '55433', AMBASSADORS_TELEGRAM_WORKER_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_WORKFLOW_WORKER_TOKEN: randomBytes(48).toString('hex') };
+    const env = { ...localEnv, AMBASSADORS_AUTH_MODE: 'local', AMBASSADORS_LOCAL_DEMO: 'true', AMBASSADORS_CONTEXT_LAYER_ENABLED: 'true', AMBASSADORS_ZAPIER_CUSTOMER_UPDATES_ENABLED: String(zapierCustomerUpdatesEnabled), AMBASSADORS_DURABLE_WORKFLOWS_ENABLED: String(durableWorkflowsEnabled), AMBASSADORS_RECOVERY_OFFERS_ENABLED: String(recoveryOffersEnabled), AMBASSADORS_CUSTOMER_REPLIES_ENABLED: String(customerRepliesEnabled), AMBASSADORS_APP_ORIGIN: `http://127.0.0.1:${port}`, AMBASSADORS_SESSION_SECRET: randomBytes(48).toString('hex'), SUPABASE_URL: 'http://127.0.0.1:55433', SUPABASE_SERVICE_ROLE_KEY: serviceToken, AMBASSADORS_AGENT_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_AGENT_CUSTOMER_ID: 'maya', AMBASSADORS_AGENT_EXPIRES_AT: new Date(Date.now() + 86400000).toISOString(), AMBASSADORS_AGENT_ALLOW_PURCHASES: 'false', AMBASSADORS_POSTGREST_PORT: '55432', AMBASSADORS_PROXY_PORT: '55433', AMBASSADORS_TELEGRAM_WORKER_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_WORKFLOW_WORKER_TOKEN: randomBytes(48).toString('hex') };
     delete env.TELEGRAM_BOT_USERNAME;
     delete env.TELEGRAM_BOT_ID;
     if (telegramBot) Object.assign(env, { TELEGRAM_BOT_USERNAME: telegramBot.username, TELEGRAM_BOT_ID: telegramBot.botId });

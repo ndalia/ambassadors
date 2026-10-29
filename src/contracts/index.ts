@@ -336,3 +336,28 @@ export type CustomerReply = {
   reviewedAt: string | null;
 };
 export type CustomerReplyList = { replies: CustomerReply[] };
+
+export type ZapierCustomerPreferencePatch = Partial<Pick<Customer, 'preferredStyles' | 'preferredColors' | 'size' | 'budgetCents'>>;
+export type ZapierCustomerRevision = { customerId: ID; revision: number };
+export type ZapierCustomerUpdateReceipt = {
+  id: ID;
+  eventId: string;
+  customerId: ID;
+  status: 'applied' | 'ignored_stale' | 'conflict';
+  reason: null | 'SOURCE_EVENT_NOT_NEWER' | 'REVISION_MISMATCH' | 'CONTEXT_CHANGED_AFTER_EVENT' | 'EVENT_TIME_IN_FUTURE';
+  expectedRevision: number;
+  revision: number;
+  appliedFields: (keyof ZapierCustomerPreferencePatch)[];
+  occurredAt: string;
+  receivedAt: string;
+  appliedAt: string | null;
+};
+export type ZapierCustomerSource = {
+  enabled: boolean;
+  configured: boolean;
+  endpoint: string;
+  revisionEndpoint: string;
+  customerId: ID;
+  revision: number;
+  receipts: ZapierCustomerUpdateReceipt[];
+};

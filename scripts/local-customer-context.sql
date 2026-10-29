@@ -104,6 +104,8 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('context:'||p_org||':'||p_actor||':'||p_key,0));
   select * into m from ambassadors_local_context.mutations where org_id=p_org and actor_id=p_actor and key=p_key;
   if found then if m.fingerprint<>fingerprint then raise exception 'CONFLICT'; end if; return p_actor; end if;
+  perform 1 from public.customers where id=p_actor and org_id=p_org for update;
+  if not found then raise exception 'UNAUTHORIZED'; end if;
   insert into ambassadors_local_context.profiles(customer_id,org_id,notes,revision,source,message_preference)
     values(p_actor,p_org,'',1,p_actor,p_preference)
     on conflict(customer_id) do update set message_preference=excluded.message_preference,revision=ambassadors_local_context.profiles.revision+1,

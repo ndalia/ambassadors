@@ -210,6 +210,7 @@ export const getTelegramOutreachPreview = (taskId: string, customerId?: string) 
 export const getCustomerTaskReasoning = (taskId: string, customerId?: string) => request<import('../contracts').CustomerTaskReasoning>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/reasoning', customerId));
 export const generateCustomerTaskReasoning = (taskId: string, expectedVersion: number, idempotencyKey: string, customerId?: string) => request<import('../contracts').CustomerTaskReasoning>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/reasoning', customerId), { expectedVersion, idempotencyKey });
 export const getCustomerContext = (id: string) => request<import('../contracts').CustomerContextView>('/customers/' + encodeURIComponent(id) + '/context');
+export const getZapierCustomerSource = (customerId: string) => request<import('../contracts').ZapierCustomerSource>('/integrations/zapier?customerId=' + encodeURIComponent(customerId));
 export const createCustomerContext = (input: import('../contracts').CustomerContextInput) => request<import('../contracts').CustomerContextView>('/customers', input);
 export const updateCustomerContext = (id: string, input: import('../contracts').CustomerContextInput & { expectedRevision: number }) => request<import('../contracts').CustomerContextView>('/customers/' + encodeURIComponent(id) + '/context', input, 'PUT');
 
