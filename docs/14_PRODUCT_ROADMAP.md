@@ -659,6 +659,21 @@ production build, sequential typecheck and diff check. Astra cleared the frozen
 backend/contract patch. The guarded local reader installed twice with the same
 function identity/definition; seventeen relevant table counts and fingerprints
 stayed unchanged. Actual primary READ ONLY execution and service-only grants
-passed. Combined UI re-review and actual read-only HTTP/browser verification are
-pending. No provider call or new live customer workflow has been initiated for
-this cycle.
+passed. Astra cleared combined UI and held-send repair, then the final origin
+repair at 1887d84.
+
+Actual HTTP returned the Operator preview with bounded private projection and
+denied Manager/customer/anonymous access, extra query, foreign Origin and missing
+customer. Alex's existing profile fallback exactly matched generic context
+ranking; no live confirmation or memory grant was added to manufacture an
+override. Confirmed-memory parity is covered by the service/canonical SQL fixtures.
+Actual Manager/Operator and Alex/Jordan browsing kept the inspector closed and
+showed the correct selected source fields. Desktop 1280px and mobile 375px had no
+horizontal overflow; the mobile selected card was 339px. Screenshots were saved,
+the viewport and Manager/Alex restored, and the temporary tab closed.
+
+All seventeen relevant table counts and fingerprints remained unchanged across
+the HTTP and browser proof, including agent, consent, memory, task, mutation and
+provider evidence tables. No provider call, memory grant or new live customer
+workflow was initiated. This verifies the local implementation, not a hosted
+rollout or a new live Telegram delivery.
