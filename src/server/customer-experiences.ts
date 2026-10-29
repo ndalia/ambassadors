@@ -19,6 +19,7 @@ const commandSchema = z.object({ id: z.uuid(), customerId: id, customerName: z.s
   step: z.enum(['queued', 'preparing', 'reasoning', 'delivery', 'done']), version: z.number().int().nonnegative().safe(), attempt: z.number().int().nonnegative().safe(),
   reasonCode: reason.nullable(), effectiveOutcome: z.enum(['accepted', 'failed']).nullable(), taskId: z.uuid().nullable(), taskVersion: z.number().int().nonnegative().nullable(),
   reasoningReceiptId: z.uuid().nullable(), deliveryReceiptId: z.uuid().nullable(), createdAt: timestamp, updatedAt: timestamp, expiresAt: timestamp });
+export { commandSchema as customerExperienceSchema };
 const listSchema = z.object({ customerId: id.nullable(), commands: z.array(commandSchema).max(50), total: z.number().int().nonnegative().safe(), limit: z.literal(50) });
 const claimSchema = z.object({ command: commandSchema, owner: z.uuid(), fence: z.number().int().positive().safe(), leaseExpiresAt: timestamp.nullable(),
   contactId: z.uuid(), contactRevision: z.number().int().positive(), contactPurpose: z.literal('transactional_and_proactive'), botDigest: z.string().regex(/^[a-f0-9]{64}$/),
