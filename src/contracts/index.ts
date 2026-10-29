@@ -327,7 +327,7 @@ export type CustomerReply = {
   customerId: ID;
   customerName: string;
   text: string;
-  source: { kind: 'recommendation' | 'product_card' | 'order_confirmation' | 'recovery_offer'; id: ID; referenceId: ID | null };
+  source: { kind: 'recommendation' | 'product_card' | 'order_confirmation' | 'recovery_offer' | 'operator_reply'; id: ID; referenceId: ID | null };
   status: 'open' | 'reviewed' | 'resolved';
   version: number;
   receivedAt: string;
@@ -336,6 +336,27 @@ export type CustomerReply = {
   reviewedAt: string | null;
 };
 export type CustomerReplyList = { replies: CustomerReply[] };
+
+export type CustomerReplyResponse = {
+  id: ID;
+  replyId: ID;
+  customerId: ID;
+  text: string;
+  status: 'queued' | 'running' | 'accepted' | 'failed' | 'skipped' | 'needs_attention';
+  createdBy: ID;
+  createdAt: string;
+  updatedAt: string;
+  acceptedAt: string | null;
+  reasonCode: string | null;
+};
+export type CustomerReplyResponseWorkspace = {
+  replyId: ID;
+  replyVersion: number;
+  customerId: ID;
+  canRespond: boolean;
+  blockedReason: string | null;
+  response: CustomerReplyResponse | null;
+};
 
 export type ZapierCustomerPreferencePatch = Partial<Pick<Customer, 'preferredStyles' | 'preferredColors' | 'size' | 'budgetCents'>>;
 export type ZapierCustomerRevision = { customerId: ID; revision: number };

@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { handle } from '../../../../../server/http';
 import { AppError } from '../../../../../server/errors';
+import { processNextOperatorReply } from '../../../../../server/notifications/operator-reply-telegram';
 import { processNextWorkflowJob } from '../../../../../server/workflow-jobs';
 
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -48,5 +49,8 @@ function assertWorkerRequest(request: Request): void {
 
 export const POST = (request: Request) => handle(request, async () => {
   assertWorkerRequest(request);
-  return processNextWorkflowJob(request);
+  const query = new URL(request.url).searchParams;
+  if (!query.size) return processNextWorkflowJob(request);
+  if (query.size !== 1 || query.getAll('queue').length !== 1 || query.get('queue') !== 'customer_reply') throw new AppError('INVALID_INPUT', 'The worker queue selector is invalid.');
+  return processNextOperatorReply();
 }, { public: true });

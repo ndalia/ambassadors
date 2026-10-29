@@ -103,6 +103,17 @@ reply and opening customer context does not save preferences automatically. The
 launcher enables this private local feature unless
 `AMBASSADORS_CUSTOMER_REPLIES_ENABLED=false` is set.
 
+In a selected incoming reply, an Operator can write a support response and send
+it to that exact Telegram thread. Reviewed or resolved incoming turns can still
+be answered. One outgoing response is recorded per incoming turn; a customer's
+next reply starts the next turn. The supervised worker alternates support and
+purchase queues. It rechecks consent, current contact and messaging policy before
+sending. Unknown provider outcomes need attention and never automatically resend.
+Response delivery does not resolve the incoming reply or edit preferences.
+Disable new support sends with `AMBASSADORS_OPERATOR_REPLIES_ENABLED=false`;
+existing response history remains readable. The global Telegram flag also gates
+sending.
+
 The Zapier preference adapter requires explicit enablement and a separate private
 Bearer token. Its setup and event-recovery contract are in
 [Zapier customer updates](16_ZAPIER_CUSTOMER_UPDATES.md). It updates existing

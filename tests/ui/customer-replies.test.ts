@@ -10,6 +10,7 @@ const session = vi.hoisted(() => ({ persona: 'operator_demo' as string | null, s
 const navigation = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('../../src/components/DemoSessionProvider', () => ({ useDemoSession: () => session }));
 vi.mock('next/navigation', () => ({ useRouter: () => navigation }));
+vi.mock('../../src/components/OperatorReplyComposer', () => ({ OperatorReplyComposer: () => null }));
 const reply: CustomerReply = { id: 'reply-1', customerId: 'maya', customerName: 'Maya Chen', text: 'I like this cream layer, but can you suggest a lighter fabric?', source: { kind: 'product_card', id: 'receipt-1', referenceId: 'task-1' }, status: 'open', version: 1, receivedAt: '2026-10-29T04:00:00Z', reviewNotes: null, reviewedBy: null, reviewedAt: null };
 const ok = (data: unknown) => new Response(JSON.stringify({ ok: true, data }), { headers: { 'Content-Type': 'application/json', 'x-data-mode': 'live_demo' } });
 const fail = (code: string, message: string) => new Response(JSON.stringify({ ok: false, error: { code, message } }), { status: 409, headers: { 'Content-Type': 'application/json' } });
@@ -52,7 +53,7 @@ it('keeps manager view read-only and resolved replies terminal', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ok({ replies: [reply, { ...reply, id: 'resolved-1', status: 'resolved', reviewedBy: 'operator_demo', reviewedAt: '2026-10-29T04:30:00Z', reviewNotes: 'Customer preference was reviewed separately.' }] })));
   await act(async () => root.render(createElement(CustomerRepliesPage)));
   expect(container.querySelector('form')).toBeNull(); expect(container.textContent).toContain('Read-only. Switch to Operator');
-  await click('Resolved · 1'); expect(container.textContent).toContain('This reply is resolved.'); expect(container.textContent).toContain('Customer preference was reviewed separately.'); expect(container.querySelector('form')).toBeNull();
+  await click('Resolved · 1'); expect(container.textContent).toContain('This reply is resolved.'); expect(container.textContent).toContain('Customer preference was reviewed separately.'); expect(container.textContent).toContain('Last review · Operator'); expect(container.querySelector('form')).toBeNull();
 });
 
 it('discards a previous customer read after the selected customer changes', async () => {
