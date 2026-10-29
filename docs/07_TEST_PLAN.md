@@ -94,3 +94,14 @@ and denial before transport inspection. No live provider is required.
 Also mount before another tab stores its uncertain key, then submit from the
 stale fresh-request button: adoption must preserve the original key after a
 definitive failure and replay that exact request successfully after remount.
+
+## Reply context follow-through (C33)
+
+Verify that only an Operator with an exact customer/reply context receipt sees
+the shared experience control. Context save, receipt reads and lost-response
+recovery must never enqueue automatically. A verified receipt read after an
+unconfirmed committed context save clears the stale error and enables the action
+without repeating the save. Wrong-source evidence, held context, read failures,
+active or unproven experience outcomes, Manager inspection and late customer
+responses must stay safe. Explicit queueing uses the existing customer/actor/key
+body; interrupted experience submission retains the existing recovery lifecycle.
