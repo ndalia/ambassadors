@@ -48,7 +48,7 @@ export async function getCustomerRecommendationSnapshot(principal: Principal, cu
   const purchaseHistory = [...(saved.purchaseHistory ?? []), ...merchant].sort((a, b) => Date.parse(b.purchasedAt) - Date.parse(a.purchasedAt) || a.orderId.localeCompare(b.orderId));
   const signals = applyPurchaseSignals(saved.customer, purchaseHistory, allInventory);
   const inventory = signals.inventory.filter(item => item.product.priceCents <= saved.customer.budgetCents && item.onlineQty + item.storeQty > 0);
-  const ranked = rankRecommendations(signals.customer, inventory, feedbackSignals);
+  const ranked = rankRecommendations(signals.customer, inventory, feedbackSignals, signals.styleSources);
   const recommendations = ranked.provenance.map(item => ({
     product: inventory.find(row => row.product.id === item.productId)!.product,
     score: item.score, reason: item.reason, factors: item.scoreComponents,
