@@ -9,6 +9,7 @@ import type { ZapierCatalogSource, ZapierCatalogUpdateReceipt } from '../../src/
 const session = vi.hoisted(() => ({ persona: 'manager_demo' as string | null, selectedCustomerId: 'maya', workspaceRole: 'manager' }));
 vi.mock('../../src/components/MerchantStockWorkspace', () => ({ MerchantStockWorkspace: () => null }));
 vi.mock('../../src/components/DemoSessionProvider', () => ({ useDemoSession: () => session }));
+vi.mock('../../src/components/StockIngressDiagnosticsPanel', () => ({ StockIngressDiagnosticsPanel: () => null }));
 vi.mock('next/navigation', () => ({ usePathname: () => '/catalog' }));
 vi.mock('next/link', () => ({ default: (props: Record<string, unknown>) => createElement('a', props) }));
 const receipt = (id: string, status: ZapierCatalogUpdateReceipt['status'], reason: ZapierCatalogUpdateReceipt['reason'] = null): ZapierCatalogUpdateReceipt => ({ id, eventId: 'event-' + id, productId: 'cardigan', status, reason, expectedRevision: 3, revision: 4, appliedFields: status === 'applied' ? ['priceCents'] : [], occurredAt: '2026-10-29T09:00:00Z', receivedAt: '2026-10-29T09:00:01Z', appliedAt: status === 'applied' ? '2026-10-29T09:00:01Z' : null });

@@ -73,7 +73,7 @@ describe('local authenticated Zapier stock adjustments', () => {
     vi.stubEnv('AMBASSADORS_ZAPIER_TOKEN', token); m.configured = false; expect((await POST(request())).status).toBe(503);
     expect(m.rpc).not.toHaveBeenCalled();
   });
-  it('rejects absolute quantities, authority fields, unsupported locations and malformed input before storage', async () => {
+  it('rejects absolute quantities, authority fields, unsupported locations and malformed input before domain storage', async () => {
     for (const change of [{ adjustment: 0 }, { adjustment: 1.5 }, { adjustment: '4' }, { adjustment: 1_000_001 }, { adjustment: -1_000_001 },
       { expectedRevision: -1 }, { expectedRevision: 1.5 }, { expectedRevision: 2_147_483_648 }, { locationId: 'WAREHOUSE' }, { locationId: 'online' }, { locationId: '' },
       { productId: '' }, { productId: 'x'.repeat(121) }, { eventId: 'short' }, { eventId: ' stock-event-001' }, { eventId: 'stock-event-001 ' },

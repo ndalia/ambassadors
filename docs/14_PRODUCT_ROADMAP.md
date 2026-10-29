@@ -227,3 +227,24 @@ checked. Orders (11), model receipts (24), and workflow jobs (8) stayed unchange
 No provider call was initiated by verification. Per-queue polling progress remains
 deferred; only the latest client dispatch observation is shown. GitHub CI remains
 unable to start because of the account billing limit.
+
+## Cycle 21 — bounded stock validation diagnostics
+
+Catalog now shows the latest 20 authenticated stock-ingress validation problems.
+Each observation contains only a server UUID/time and fixed validation metadata.
+A confirmed append adds X-Ambassadors-Diagnostic-Id to the original HTTP 400;
+failed or ambiguous recording preserves that error without a correlation promise.
+The private append serializes insertion and pruning. Unauthenticated requests and
+domain errors are excluded; no stock operation is wrapped by diagnostic logging.
+This is bounded, best-effort troubleshooting evidence, not complete traffic history.
+
+Verified locally on 2026-10-29 with Node 24: 1,244 tests passed and 108 environment
+skips, typecheck and production build passed. Guarded SQL installed twice and
+rollback retention/order/ACL regressions passed. Twenty-seven malformed requests,
+including 24 concurrent submissions, produced correlated 400 responses and at most
+20 retained records. Invalid authentication created none. Staff/customer/anonymous
+and strict-query access checks passed, and injected private canary text stayed out
+of diagnostic storage and responses. Inventory/source revision hashes and stock
+receipt, order, and model counts stayed unchanged. Operator and Manager browser views showed the retained records; at 375px the
+page and diagnostic identifiers fit the viewport. All temporary diagnostic UUIDs
+were removed after verification. No provider calls were initiated.
