@@ -363,3 +363,32 @@ organization-wide aggregate is no longer presented as time spent on the first
 request. Existing escalation and reuse counts remain. This changes only display
 wording and removes one comparison row; stored values, DTOs, SQL and controls are
 unchanged. Fourteen existing focused UI checks, typecheck and diff check passed.
+
+## Cycle 26 — durable customer order status and receipts
+
+The storefront now lists the customer's latest 20 Ambassadors order requests,
+including requests awaiting assistance, with current saved state and verified
+completed receipts. It survives reload independently of the checkout recovery
+journal. Canonical historical totals and receipts stay separate from current
+catalog labels and merchant-reported purchase history. The view is read-only and
+never creates approvals, retries, orders, events or provider calls.
+
+The signed customer API validates every selected order through the existing saved
+outcome proof in one coherent database snapshot. A corrupt selected row fails the
+whole read; unavailable storage is distinct from verified empty history. No order
+key, token, case notes or foreign customer data is projected. Counts are explicit
+about the bounded newest-20 view. Customer changes and deferred polls cannot
+install stale data.
+
+Verified locally on 2026-10-29 with Node 24: 1,375 tests passed, 108 environment
+skips, plus typecheck and production build. Guarded SQL installed twice and rollback
+regressions passed for empty/merchant-only history, pending-to-completed proof,
+foreign/withdrawn identity, corrupt selected rows, 23-order retention/order, private
+ACLs and exact zero read effects. Live HTTP matched all 11 existing orders across
+four customers: nine completed receipts and two pending requests, with strict query
+and ownership checks. Whole business hashes and metrics stayed unchanged; no SQL
+fixture customers remained. A fresh browser tab showed Maya's pending request and
+two receipts, preserved the same IDs/states after reload, and switched to Jordan's
+distinct history. The page and identifiers fit at 375px. Pending-to-completed state
+changes were verified in rollback SQL and mounted UI tests, not fabricated as a
+live browser transaction. The retained C22 validation closure/event stayed intact.

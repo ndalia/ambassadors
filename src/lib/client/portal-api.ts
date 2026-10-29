@@ -63,6 +63,18 @@ function validateOrderRequestOutcome(result: import('../../contracts').PortalOrd
       || current.receipt && !validReceipt(current.receipt, entry.productId, current.runId, current.totalCents))) throw new ApiError('INVALID_RESPONSE', 'The saved order outcome does not match this customer, product and request.');
   return result;
 }
+export async function getPortalOrderHistory(customerId: string): Promise<import('../../contracts').PortalOrderHistory> {
+  const result = await portalRequest<import('../../contracts').PortalOrderHistory>('/order-history?customerId=' + encodeURIComponent(customerId));
+  const states = ['requested', 'running', 'needs_human', 'completed', 'failed'];
+  const validId = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0 && value.length <= 200;
+  const validTime = (value: unknown) => typeof value === 'string' && Number.isFinite(Date.parse(value));
+  if (!result || result.customerId !== customerId || !validTime(result.asOf) || result.limit !== 20 || !Number.isSafeInteger(result.total) || result.total < 0 || !Array.isArray(result.orders) || result.orders.length !== Math.min(result.total, 20)
+    || result.orders.some((order) => !order || !validId(order.orderId) || !validId(order.runId) || !validId(order.productId) || (order.productName !== null && typeof order.productName !== 'string')
+      || !Number.isSafeInteger(order.quantity) || order.quantity <= 0 || !Number.isSafeInteger(order.totalCents) || order.totalCents <= 0 || !validTime(order.requestedAt) || !states.includes(order.state)
+      || (order.state === 'completed' ? !order.receipt || !validReceipt(order.receipt, order.productId, order.runId, order.totalCents) : order.receipt !== null))
+    || new Set(result.orders.map((order) => order.orderId)).size !== result.orders.length) throw new ApiError('INVALID_RESPONSE', 'Order history could not be verified for this customer.');
+  return result;
+}
 export async function getPortalOrderRequestOutcome(entry: PortalOrderRequestEntry) {
   const query = new URLSearchParams({ customerId: entry.customerId, productId: entry.productId, orderKey: entry.orderKey });
   return validateOrderRequestOutcome(await portalRequest<import('../../contracts').PortalOrderRequestOutcome>('/order-requests?' + query.toString()), entry);

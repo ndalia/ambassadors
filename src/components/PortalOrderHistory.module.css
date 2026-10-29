@@ -1,0 +1,13 @@
+.panel { min-width: 0; margin: 44px 0; padding: 26px; border: 1px solid #dfd9ce; border-radius: 12px; background: #fffdf8; color: #343b32; }
+.panel h2 { margin: 10px 0 14px; font-size: 26px; }
+.note { font-size: 13px; line-height: 1.65; color: #716f66; }
+.orders { margin-top: 20px; }
+.order { min-width: 0; padding: 20px 0; border-top: 1px solid #e8e2d8; overflow-wrap: anywhere; }
+.order header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: baseline; }
+.order h3 { margin: 0; font-size: 17px; }
+.status { font-size: 12px; }
+.order p { font-size: 12px; line-height: 1.65; margin: 8px 0; }
+.order code { font-size: 11px; }
+.receipt { margin-top: 14px; padding: 14px; background: #f2f2e9; border-radius: 8px; }
+.receipt strong { font-size: 12px; }
+@media (max-width: 600px) { .panel { padding: 18px; } .panel h2 { font-size: 24px; } }

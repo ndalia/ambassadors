@@ -148,6 +148,7 @@ try {
   const durableWorkflowsEnabled = localEnv.AMBASSADORS_DURABLE_WORKFLOWS_ENABLED?.trim().toLowerCase() !== 'false';
   const recoveryOffersEnabled = localEnv.AMBASSADORS_RECOVERY_OFFERS_ENABLED?.trim().toLowerCase() !== 'false';
   sql(composeLocalCheckoutInstall(root));
+  sql(readFileSync(`${root}/scripts/local-portal-order-history.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-workflow-jobs.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-telegram-feedback.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-customer-replies.sql`, 'utf8'));

@@ -34,6 +34,10 @@ export type PortalOrderRequestOutcome = {
   recordedState: AgentRun['state'] | null;
   current: { orderId: ID; runId: ID; state: AgentRun['state']; totalCents: number; receipt: ActionReceipt | null } | null;
 };
+export type PortalOrderHistoryEntry = NonNullable<PortalOrderRequestOutcome['current']> & {
+  productId: ID; productName: string | null; quantity: number; requestedAt: string;
+};
+export type PortalOrderHistory = { customerId: ID; asOf: string; limit: 20; total: number; orders: PortalOrderHistoryEntry[] };
 export type DashboardMetrics = { totalRequests: number; completedOutcomes: number; orders: number; escalations: number; operatorMinutes: number; automatedPlaybookReuses: number; a2aRequests: number; topFailureCodes: { code: string; count: number }[]; dataMode: 'seeded' | 'live_demo' };
 export type PersonalAgentRequest = { customerId: ID; budgetCents: number; preferredStyles: string[]; intent: 'recommend_and_prepare_cart'; customerApprovalRequired: true };
 export type PersonalAgentResponse = { proposals: { productId: ID; priceCents: number; rationale: string }[]; requiresCustomerApproval: true; simulated: true };
