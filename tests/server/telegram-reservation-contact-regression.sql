@@ -33,8 +33,12 @@ declare t jsonb;p jsonb;product_ids jsonb;result jsonb;reserved jsonb;k text:='c
   perform public.ambassadors_local_reasoning_settle('northline',customer,(t->>'id')::uuid,k||'-reasoning',repeat('f',64),'ready',result,null);
   return t||jsonb_build_object('fixtureProducts',p);
 end $$;
--- The dedicated regression runs before startup seeds real configured demo contacts.
-select pg_temp.assert(not exists(select 1 from ambassadors_local_contacts.contacts),'contacts must be empty before this pre-startup rollback regression');
+-- Override only the two fixture owners transaction-locally; preserve their IDs and all other customer bindings.
+insert into ambassadors_local_contacts.contacts(org_id,customer_id,bot_digest,chat_id,mode,status,purpose,revision)
+  values('northline','maya',repeat('a',64),'927001','shared_demo','active','transactional_and_proactive',1),
+    ('northline','jordan',repeat('a',64),'927001','shared_demo','active','transactional_and_proactive',1)
+  on conflict(org_id,customer_id) do update set bot_digest=excluded.bot_digest,chat_id=excluded.chat_id,mode=excluded.mode,
+    status=excluded.status,purpose=excluded.purpose,revision=excluded.revision;
 set local role service_role;
 insert into ambassadors_local_context.profiles(customer_id,org_id,notes,revision,source,message_preference)
   values('maya','northline','',1,'reservation-regression','proactive'),('jordan','northline','',1,'reservation-regression','proactive')

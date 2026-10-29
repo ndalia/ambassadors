@@ -7,11 +7,14 @@ import { getCustomer } from './repositories/reads';
 import * as agents from './agents/customer-agent';
 import { generateTaskReasoning, getOptionalTaskReasoning } from './agents/task-reasoning';
 import { createLocalOutreachTelegramService } from './notifications/local-outreach-telegram';
+import { sendRecoveryOfferTelegram } from './notifications/recovery-offer-telegram';
 import { resolveTelegramContact } from './notifications/telegram-contacts';
 import { reservePurchaseWorkflow, authorizePurchaseWorkflow, settlePurchaseWorkflow, sendPurchaseConfirmation } from './workflows';
 
 type Checkpoint = { taskId?: string; taskVersion?: number; reasoningReceiptId?: string; reasoningReady?: boolean;
-  deliveryReceiptId?: string; requiredCardCount?: number; requiredProductIds?: string[]; workflowReceiptId?: string };
+  deliveryReceiptId?: string; requiredCardCount?: number; requiredProductIds?: string[]; workflowReceiptId?: string;
+  recovery?: { customerFirstName: string; originalProductName: string; offerProductId: string; offerProductName: string;
+    priceCents: number; catalogPriceCents: number; expiresAt: string } };
 type JobWithContact = WorkflowJob & { contactId?: string | null; contactRevision?: number | null; contactPurpose?: string | null };
 type Claim = { job: JobWithContact; fence: number; leaseOwner: string; data: Checkpoint; modelStarted: boolean; deliveryStarted: boolean; effectInflight: boolean };
 class JobStopped extends Error {}
@@ -121,6 +124,34 @@ export async function processNextWorkflowJob(_request: Request): Promise<{ proce
       if (outcome.status === 'accepted') await checkpoint('done', { workflowReceiptId: outcome.receiptId, deliveryReceiptId: outcome.receiptId }, 'accepted');
       else if (outcome.status === 'skipped') await checkpoint('done', {}, 'skipped', 'POLICY_BLOCKED', 'The current workflow or contact policy prevented confirmation.');
       else await checkpoint('done', {}, 'needs_attention', 'DELIVERY_UNVERIFIED', 'Confirmation has no verified provider acceptance; replay is blocked.');
+    } else if (claim.job.workflowId === 'shipment_recovery_offer') {
+      if (process.env.AMBASSADORS_RECOVERY_OFFERS_ENABLED !== 'true') {
+        await checkpoint('done', {}, 'skipped', 'WORKFLOW_DISABLED', 'Shipment recovery offers are disabled for this local worker.');
+        return { processed: true, jobId: id, state: claim.job.state };
+      }
+      await checkpoint('preparing');
+      await guard('delivery');
+      const recovery = claim.data.recovery;
+      if (!recovery || !claim.job.sourceOfferId || !claim.job.sourceOfferVersion || !expectedContact) {
+        await checkpoint('done', {}, 'skipped', 'RECOVERY_OFFER_STALE', 'The approved recovery offer binding is unavailable.');
+        return { processed: true, jobId: id, state: claim.job.state };
+      }
+      let outcome;
+      try {
+        outcome = await sendRecoveryOfferTelegram({ ...recovery, jobId: id, owner, fence, offerId: claim.job.sourceOfferId,
+          offerVersion: claim.job.sourceOfferVersion, customerId: claim.job.customerId, contactId: expectedContact.contactId,
+          contactRevision: expectedContact.contactRevision, contactPurpose: 'transactional_and_proactive' }, { beforeEffect: () => guard('delivery') });
+      } catch (error) {
+        if (error instanceof AppError && error.code === 'CONSENT_REQUIRED') {
+          await checkpoint('done', {}, 'skipped', 'RECOVERY_OFFER_STALE', 'The recovery offer contact changed before delivery.');
+          return { processed: true, jobId: id, state: claim.job.state };
+        }
+        throw error;
+      }
+      await guard();
+      if (outcome.status === 'accepted') await checkpoint('done', { deliveryReceiptId: outcome.id }, 'accepted');
+      else if (outcome.status === 'failed') await checkpoint('done', { deliveryReceiptId: outcome.id }, 'needs_attention', 'DELIVERY_FAILED', 'The recovery notification was refused by Telegram; automatic replay is blocked.');
+      else await checkpoint('done', { deliveryReceiptId: outcome.id }, 'needs_attention', 'DELIVERY_UNVERIFIED', 'Recovery notification acceptance is unresolved; automatic replay is blocked.');
     } else {
       await checkpoint('preparing');
       await agents.bootstrap(principal, `${key}-agent`);

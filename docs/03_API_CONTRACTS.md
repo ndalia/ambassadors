@@ -456,8 +456,6 @@ flags are disabled and the receipt has no durable job decisions. Existing jobs
 retain dispatch ownership across flag changes; mismatched flags fail explicitly
 instead of silently falling back to an inline send.
 
-### Commerce read endpoints (continued)
-
 ### Customer-owned Telegram connections (additive ADR, 2026-10-28)
 
 The integrator approves `TelegramContactPurpose`, `TelegramContact`,
@@ -507,6 +505,70 @@ Relink, revoke or purpose change invalidates old pending work instead of retarge
 it; historical accepted receipts remain historical evidence. Existing unbound
 queued jobs are explicitly skipped. Installation performs no implicit migration
 of arbitrary customers into the configured recipient.
+
+### Shipment-delay goodwill offers (additive local ADR, 2026-10-28)
+
+The integrator approves the additive `RecoveryCase`, `RecoveryOffer`,
+`RecoveryCaseDetail`, `RecoveryCaseList`, `CustomerRecoveryOffer` and
+`PortalRecoveryOffers` types. Existing ordinary consent and order request DTOs
+stay unchanged. `WorkflowJob.workflowId` additionally accepts
+`shipment_recovery_offer`, with optional `sourceOfferId` and
+`sourceOfferVersion`; its existing order/receipt/run IDs identify the original
+completed purchase. `ruleRevision` is one for the initial fixed goodwill policy.
+
+| Endpoint | Input / result |
+|---|---|
+| `GET /api/v1/recovery-cases` | Optional `customerId`; staff `Result<RecoveryCaseList>` |
+| `POST /api/v1/recovery-cases` | Operator `{ orderId, delayEvidence, idempotencyKey }` → `Result<RecoveryCaseDetail>` |
+| `GET /api/v1/recovery-cases/:id` | Staff `Result<RecoveryCaseDetail>` with current eligible same-color matches |
+| `POST /api/v1/recovery-cases/:id/proposals` | Operator `{ productId, expectedVersion, idempotencyKey }` → `Result<RecoveryCaseDetail>` |
+| `POST /api/v1/recovery-offers/:id/decision` | A different manager `{ decision: 'approve' \| 'reject', expectedVersion, reviewNotes, idempotencyKey }` → `Result<RecoveryCaseDetail>` |
+| `POST /api/v1/recovery-offers/:id/revoke` | Manager `{ expectedVersion, reviewNotes, idempotencyKey }` → `Result<RecoveryCaseDetail>` |
+| `GET /api/portal/recovery-offers?customerId=:id` | Cookie owner must equal expected customer; `Result<PortalRecoveryOffers>` |
+| `POST /api/portal/recovery-offers/:id/consents` | `{ customerId, expectedVersion, idempotencyKey }` → existing `Result<DemoPurchaseConsent>` |
+
+The operator reports a delay against an explicit completed order; the server
+derives its customer and receipt. One recovery case is allowed per original
+order, with idempotent repeated reporting. Its evidence is an operator report,
+not a claimed carrier integration. Proposals select a current eligible same-color
+product, quantity one, a fixed ten-percent discount (rounded to integer cents)
+and a fixed expiry twenty-four hours after proposal creation. Catalog price and
+product scope are snapshotted. Reject, revoke or expiry permits a new proposal;
+approved or redeemed scope cannot be silently edited. Staff decisions require
+CAS, idempotency and persisted audit evidence; proposal and approval actors differ.
+
+Approval atomically queues one notification per offer/approval version. It uses
+the existing durable worker and contact revision fences, with proactive contact
+permission because the message promotes an additional purchase. Revocation,
+expiry, redemption, changed scope or contact invalidates pending notification
+work; ambiguous sends never blindly replay. Notification is not purchase consent.
+The local message directs the customer to their separate storefront; do not
+advertise a phone-accessible loopback checkout URL.
+
+The storefront shows the original delayed item, proposed item, catalog price,
+discounted total and expiry. Customer DTOs omit staff evidence and review notes.
+The customer explicitly approves a new one-item simulated purchase. The special
+consent endpoint derives product and price server-side and binds the scoped token
+to this offer/version. Canonical commerce resolves that binding under locks,
+revalidates current owner, consent, budget, approval, expiry, product snapshot and
+online stock, then atomically saves one discounted order/receipt and redemption.
+Ordinary consent has no offer binding and retains existing behavior. No caller
+supplies a discount; catalog prices never change. Replays return the saved result;
+two concurrent redemptions cannot consume an offer or stock twice.
+
+Discounted orders are online-only in this first slice. Missing stock returns a
+typed stock conflict with the whole attempt rolled back, rather than creating a
+discounted pending store-fulfillment order. Original orders are neither cancelled
+nor replaced by the additional purchase. All storage/commerce extensions install
+only through the guarded loopback setup; this ADR does not authorize a hosted
+schema or production payment rollout.
+First-party recovery APIs additionally require
+`AMBASSADORS_RECOVERY_OFFERS_ENABLED=true`; the local launcher enables it only
+after installing the matching private schema and queue implementation. Clients
+hide unavailable recovery surfaces on `NOT_CONFIGURED` while retaining the
+existing shipment-recovery preview.
+
+### Commerce read endpoints (continued)
 
 | Endpoint | Returns | Owner |
 |---|---|---|

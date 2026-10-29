@@ -1,12 +1,13 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-const m = vi.hoisted(() => ({ rpc: vi.fn(), customer: vi.fn(), bootstrap: vi.fn(), create: vi.fn(), getTask: vi.fn(), advance: vi.fn(), reasoning: vi.fn(), generate: vi.fn(), send: vi.fn(), preview: vi.fn(), config: vi.fn(), reserve: vi.fn(), authorize: vi.fn(), settle: vi.fn(), confirmation: vi.fn(), resolveContact: vi.fn() }));
+const m = vi.hoisted(() => ({ rpc: vi.fn(), customer: vi.fn(), bootstrap: vi.fn(), create: vi.fn(), getTask: vi.fn(), advance: vi.fn(), reasoning: vi.fn(), generate: vi.fn(), send: vi.fn(), preview: vi.fn(), config: vi.fn(), reserve: vi.fn(), authorize: vi.fn(), settle: vi.fn(), confirmation: vi.fn(), recovery: vi.fn(), resolveContact: vi.fn() }));
 vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', isDbConfigured: () => true, rpc: m.rpc }));
 vi.mock('../../src/server/repositories/reads', () => ({ getCustomer: m.customer }));
 vi.mock('../../src/server/agents/customer-agent', () => ({ bootstrap: m.bootstrap, createTask: m.create, getTask: m.getTask, advanceTask: m.advance }));
 vi.mock('../../src/server/agents/task-reasoning', () => ({ getOptionalTaskReasoning: m.reasoning, generateTaskReasoning: m.generate }));
 vi.mock('../../src/server/notifications/local-outreach-telegram', () => ({ createLocalOutreachTelegramService: () => ({ getStatus: m.config, getPreview: m.preview, send: m.send }) }));
+vi.mock('../../src/server/notifications/recovery-offer-telegram', () => ({ sendRecoveryOfferTelegram: m.recovery }));
 vi.mock('../../src/server/notifications/telegram-contacts', () => ({ resolveTelegramContact: m.resolveContact }));
 vi.mock('../../src/server/workflows', () => ({ reservePurchaseWorkflow: m.reserve, authorizePurchaseWorkflow: m.authorize, settlePurchaseWorkflow: m.settle, sendPurchaseConfirmation: m.confirmation }));
 import { processNextWorkflowJob, controlWorkflowJob, getPurchaseDispatch } from '../../src/server/workflow-jobs';
@@ -17,7 +18,7 @@ let claim: any;
 let claims: string[];
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.stubEnv('AMBASSADORS_DURABLE_WORKFLOWS_ENABLED', 'true'); vi.stubEnv('AMBASSADORS_AUTH_MODE', 'local'); vi.stubEnv('AMBASSADORS_LOCAL_DEMO', 'true'); vi.stubEnv('AMBASSADORS_APP_ORIGIN', 'http://127.0.0.1:3000'); vi.stubEnv('OPENAI_API_KEY', 'mock-only-key');
+  vi.stubEnv('AMBASSADORS_DURABLE_WORKFLOWS_ENABLED', 'true'); vi.stubEnv('AMBASSADORS_RECOVERY_OFFERS_ENABLED', 'true'); vi.stubEnv('AMBASSADORS_AUTH_MODE', 'local'); vi.stubEnv('AMBASSADORS_LOCAL_DEMO', 'true'); vi.stubEnv('AMBASSADORS_APP_ORIGIN', 'http://127.0.0.1:3000'); vi.stubEnv('OPENAI_API_KEY', 'mock-only-key');
   claim = { job: { ...base }, fence: 1, leaseOwner: 'owner', data: { taskId: 'task-id', taskVersion: 2 }, modelStarted: false, deliveryStarted: false, effectInflight: false };
   claims = [];
   m.rpc.mockImplementation(async (name: string, args: any) => {
@@ -39,6 +40,7 @@ beforeEach(() => {
   m.reserve.mockResolvedValue({ id: 'workflow-receipt', status: 'sending', newlyReserved: true });
   m.authorize.mockResolvedValue(true); m.send.mockResolvedValue({ id: 'telegram-receipt', status: 'accepted' });
   m.confirmation.mockResolvedValue({ status: 'accepted', receiptId: 'confirmation-receipt' });
+  m.recovery.mockResolvedValue({ id: 'recovery-delivery', status: 'accepted' });
 });
 afterEach(() => vi.unstubAllEnvs());
 describe('durable purchase worker composition', () => {
@@ -70,6 +72,24 @@ describe('durable purchase worker composition', () => {
     m.send.mockResolvedValue({ id: 'telegram-receipt', status: 'unknown' });
     expect((await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).state).toBe('needs_attention');
     expect(m.settle).toHaveBeenCalledWith(expect.objectContaining({ customerId: 'maya', role: 'customer' }), expect.anything(), 'unknown', expect.anything());
+  });
+  it('delivers an approved recovery offer without model work or a global Telegram chat', async () => {
+    claim.job = { ...claim.job, workflowId: 'shipment_recovery_offer', sourceOfferId: 'offer-id', sourceOfferVersion: 2 };
+    claim.data = { recovery: { customerFirstName: 'Maya', originalProductName: 'Delayed Trench', offerProductId: 'cardigan-cream-01',
+      offerProductName: 'Soft Knit Cardigan', priceCents: 9000, catalogPriceCents: 10000, expiresAt: '2026-10-29T12:00:00Z' } };
+    expect((await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).state).toBe('accepted');
+    expect(m.recovery).toHaveBeenCalledWith(expect.objectContaining({ jobId: 'job-id', offerId: 'offer-id', offerVersion: 2, customerId: 'maya' }),
+      expect.objectContaining({ beforeEffect: expect.any(Function) }));
+    expect(m.generate).not.toHaveBeenCalled();
+    expect(m.send).not.toHaveBeenCalled();
+  });
+  it('skips recovery jobs when the explicit recovery feature flag is off', async () => {
+    vi.stubEnv('AMBASSADORS_RECOVERY_OFFERS_ENABLED', 'false');
+    claim.job = { ...claim.job, workflowId: 'shipment_recovery_offer', sourceOfferId: 'offer-id', sourceOfferVersion: 2 };
+    claim.data = { recovery: { customerFirstName: 'Maya', originalProductName: 'Delayed Trench', offerProductId: 'cardigan-cream-01',
+      offerProductName: 'Soft Knit Cardigan', priceCents: 9000, catalogPriceCents: 10000, expiresAt: '2026-10-29T12:00:00Z' } };
+    expect((await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).state).toBe('skipped');
+    expect(m.recovery).not.toHaveBeenCalled();
   });
   it('does no work with no claim, enforces manager controls, and preserves local lookup failures', async () => {
     m.rpc.mockResolvedValueOnce(null);

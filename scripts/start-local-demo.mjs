@@ -128,6 +128,8 @@ try {
   sql(readFileSync(`${root}/scripts/local-outreach-telegram.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-telegram-shopping.sql`, 'utf8'));
   const durableWorkflowsEnabled = localEnv.AMBASSADORS_DURABLE_WORKFLOWS_ENABLED?.trim().toLowerCase() !== 'false';
+  const recoveryOffersEnabled = localEnv.AMBASSADORS_RECOVERY_OFFERS_ENABLED?.trim().toLowerCase() !== 'false';
+  sql(readFileSync(`${root}/scripts/local-shipment-recovery.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-workflow-jobs.sql`, 'utf8'));
   sql(`update ambassadors_local_workflow_jobs.config set enabled=${durableWorkflowsEnabled ? 'true' : 'false'},bot_digest=${configuredBotDigest ? `'${configuredBotDigest}'` : 'null'} where id=true;`);
   if (args.includes('--reset') || args.includes('--reset-only')) {
@@ -144,7 +146,7 @@ try {
     const payload = Buffer.from(JSON.stringify({ role: 'service_role', exp: Math.floor(Date.now() / 1000) + 86400 })).toString('base64url');
     const unsigned = `${header}.${payload}`;
     const serviceToken = `${unsigned}.${createHmac('sha256', secret).update(unsigned).digest('base64url')}`;
-    const env = { ...localEnv, AMBASSADORS_AUTH_MODE: 'local', AMBASSADORS_LOCAL_DEMO: 'true', AMBASSADORS_CONTEXT_LAYER_ENABLED: 'true', AMBASSADORS_DURABLE_WORKFLOWS_ENABLED: String(durableWorkflowsEnabled), AMBASSADORS_APP_ORIGIN: `http://127.0.0.1:${port}`, AMBASSADORS_SESSION_SECRET: randomBytes(48).toString('hex'), SUPABASE_URL: 'http://127.0.0.1:55433', SUPABASE_SERVICE_ROLE_KEY: serviceToken, AMBASSADORS_AGENT_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_AGENT_CUSTOMER_ID: 'maya', AMBASSADORS_AGENT_EXPIRES_AT: new Date(Date.now() + 86400000).toISOString(), AMBASSADORS_AGENT_ALLOW_PURCHASES: 'false', AMBASSADORS_POSTGREST_PORT: '55432', AMBASSADORS_PROXY_PORT: '55433', AMBASSADORS_TELEGRAM_WORKER_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_WORKFLOW_WORKER_TOKEN: randomBytes(48).toString('hex') };
+    const env = { ...localEnv, AMBASSADORS_AUTH_MODE: 'local', AMBASSADORS_LOCAL_DEMO: 'true', AMBASSADORS_CONTEXT_LAYER_ENABLED: 'true', AMBASSADORS_DURABLE_WORKFLOWS_ENABLED: String(durableWorkflowsEnabled), AMBASSADORS_RECOVERY_OFFERS_ENABLED: String(recoveryOffersEnabled), AMBASSADORS_APP_ORIGIN: `http://127.0.0.1:${port}`, AMBASSADORS_SESSION_SECRET: randomBytes(48).toString('hex'), SUPABASE_URL: 'http://127.0.0.1:55433', SUPABASE_SERVICE_ROLE_KEY: serviceToken, AMBASSADORS_AGENT_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_AGENT_CUSTOMER_ID: 'maya', AMBASSADORS_AGENT_EXPIRES_AT: new Date(Date.now() + 86400000).toISOString(), AMBASSADORS_AGENT_ALLOW_PURCHASES: 'false', AMBASSADORS_POSTGREST_PORT: '55432', AMBASSADORS_PROXY_PORT: '55433', AMBASSADORS_TELEGRAM_WORKER_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_WORKFLOW_WORKER_TOKEN: randomBytes(48).toString('hex') };
     delete env.TELEGRAM_BOT_USERNAME;
     delete env.TELEGRAM_BOT_ID;
     if (telegramBot) Object.assign(env, { TELEGRAM_BOT_USERNAME: telegramBot.username, TELEGRAM_BOT_ID: telegramBot.botId });
