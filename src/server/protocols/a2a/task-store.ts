@@ -2,15 +2,16 @@ import { Buffer } from 'node:buffer';
 import { TaskState, type ListTasksRequest, type ListTasksResponse, type Task } from '@a2a-js/sdk';
 import { RequestMalformedError } from '@a2a-js/sdk/errors';
 import type { ServerCallContext, TaskStore } from '@a2a-js/sdk/server';
+import { AppError } from '../../errors';
 import { ORG_ID, rpc } from '../../db';
-import type { ExternalAgentPrincipal } from '../../policies/external-agent';
+import { getA2ADelegationId, type ExternalAgentPrincipal } from '../../policies/external-agent';
 import { EXTERNAL_AGENT_CONTEXT_KEY } from './recommendation-executor';
 import { A2A_CHECKPOINT_CONTEXT_KEY } from './checkpoint-context';
 import { durableSnapshot, taskFromSnapshot } from './task-snapshot';
 
 const allowedCustomers = new Set(['maya', 'jordan', 'priya']);
 
-type CustomerScope = { orgId: string; customerId: string };
+type CustomerScope = ExternalAgentPrincipal;
 
 function scopeFromContext(context: ServerCallContext): CustomerScope | undefined {
   const principal = context.state.get(EXTERNAL_AGENT_CONTEXT_KEY) as ExternalAgentPrincipal | undefined;
@@ -22,7 +23,7 @@ function scopeFromContext(context: ServerCallContext): CustomerScope | undefined
     || context.tenant !== principal.orgId) {
     return undefined;
   }
-  return { orgId: principal.orgId, customerId: principal.customerId };
+  return principal;
 }
 
 function encodePageToken(timestamp: string, id: string): string {
@@ -63,6 +64,8 @@ export class DurableA2ATaskStore implements TaskStore {
 
     if (context.state.has(A2A_CHECKPOINT_CONTEXT_KEY)) return;
 
+    if (getA2ADelegationId(scope)) throw new AppError('UNAUTHORIZED', 'Hosted tasks require a bound checkpoint operation.');
+
     const snapshot = durableSnapshot(task);
     if (!snapshot) throw new RequestMalformedError('The A2A task snapshot is invalid or contains unsupported data.');
 
@@ -78,7 +81,9 @@ export class DurableA2ATaskStore implements TaskStore {
     const scope = scopeFromContext(context);
     if (!scope) return undefined;
 
-    const snapshot = await rpc<unknown>('ambassadors_a2a_task_load', {
+    const delegationId = getA2ADelegationId(scope);
+    const snapshot = await rpc<unknown>(delegationId ? 'ambassadors_a2a_load_with_delegation' : 'ambassadors_a2a_task_load', {
+      ...(delegationId ? { p_delegation_id: delegationId, p_principal: scope.actorId } : {}),
       p_org: scope.orgId,
       p_customer: scope.customerId,
       p_task_id: taskId,
@@ -92,7 +97,9 @@ export class DurableA2ATaskStore implements TaskStore {
 
     const pageSize = Math.min(100, Math.max(1, Math.trunc(params.pageSize ?? 50)));
     const cursor = decodePageToken(params.pageToken);
-    const result = await rpc<TaskListSnapshot>('ambassadors_a2a_task_list', {
+    const delegationId = getA2ADelegationId(scope);
+    const result = await rpc<TaskListSnapshot>(delegationId ? 'ambassadors_a2a_list_with_delegation' : 'ambassadors_a2a_task_list', {
+      ...(delegationId ? { p_delegation_id: delegationId, p_principal: scope.actorId } : {}),
       p_org: scope.orgId,
       p_customer: scope.customerId,
       p_context_id: params.contextId || null,

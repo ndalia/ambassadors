@@ -53,7 +53,8 @@ export default function Dashboard() {
   useEffect(() => {
     void refresh();
     window.addEventListener('ambassadors:workflow-updated', refresh);
-    return () => window.removeEventListener('ambassadors:workflow-updated', refresh);
+    const interval = window.setInterval(() => { if (!document.hidden) void refresh(); }, 3000);
+    return () => { window.removeEventListener('ambassadors:workflow-updated', refresh); window.clearInterval(interval); };
   }, [refresh]);
 
   const live = dataMode === 'live_demo';
@@ -63,11 +64,11 @@ export default function Dashboard() {
     <>
       <PageTitle
         eyebrow="PLATFORM OVERVIEW"
-        title="Customer relationships, rearchitected."
-        description="Proactively personal. Executed end-to-end. Ready for human and agent customers."
+        title="Team outcomes."
+        description="Track completed customer requests, operator handoffs, and approved workflow reuse."
       />
-      {!persona && <div className="notice" role="status">Choose a local demo persona in the header to load workspace data.</div>}
-      {persona && !isStaffPersona(persona) && <div className="notice" role="status">Overview metrics are available to the demo operator or manager. Switch personas in the header.</div>}
+      {!persona && <div className="notice" role="status">Choose an Operator or Manager role below the logo to load workspace data.</div>}
+      {persona && !isStaffPersona(persona) && <div className="notice" role="status">Choose Operator or Manager under Role to see workspace metrics.</div>}
       {error && <div className="error-banner" role="alert">{error}</div>}
       {isStaffPersona(persona) && (
         <>
@@ -142,8 +143,8 @@ export default function Dashboard() {
               <section className="two-up">
                 <div className="panel">
                   <div className="panel-heading">
-                    <div><div className="eyebrow">Proactive customer intelligence</div><h2>Three customer profiles</h2></div>
-                    <Link href="/campaigns">Open campaigns <ArrowRight size={15} aria-hidden="true" /></Link>
+                    <div><div className="eyebrow">PROACTIVE CUSTOMER INTELLIGENCE</div><h2>Customer relationships</h2></div>
+                    <Link href="/customers">View customers <ArrowRight size={15} /></Link>
                   </div>
                   {customers.length ? <div className="customer-stack">{customers.map((customer) => (
                     <Link className="customer-row" href={'/customers/' + customer.id} key={customer.id}>

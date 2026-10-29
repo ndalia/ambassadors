@@ -561,7 +561,7 @@ describe('A2A JSON-RPC adapter', () => {
     expect(freshMessage.envelopeCode).toBe(-32004);
     const freshMessageRetry = await client.sendMessage(freshMessageRequest, checkpointOptions).then(() => undefined, (error) => error);
     expect(freshMessageRetry.envelopeCode).toBe(-32004);
-    expect(mocks.rpc.mock.calls.filter(([name]) => name === 'ambassadors_a2a_checkpoint_cancel')).toHaveLength(1);
+    expect(mocks.rpc.mock.calls.filter(([name]) => name === 'ambassadors_a2a_checkpoint_cancel')).toHaveLength(2);
   });
 
   it('deduplicates the default synchronous send by message ID and returns the current terminal snapshot', async () => {

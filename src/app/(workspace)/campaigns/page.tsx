@@ -154,8 +154,8 @@ export default function Campaigns() {
         title="Campaigns that feel one-to-one."
         description="Preview distinct recommendations for each customer, then record a simulated campaign launch."
       />
-      {!persona && <div className="notice" role="status">Choose the demo operator or manager persona in the header to load campaign data.</div>}
-      {persona && !isStaffPersona(persona) && <div className="notice" role="status">Campaign preview and launch require a staff persona. Switch to the demo operator or manager.</div>}
+      {!persona && <div className="notice" role="status">Choose Operator or Manager under View as to load campaign data.</div>}
+      {persona && !isStaffPersona(persona) && <div className="notice" role="status">Choose Operator or Manager under View as to prepare a campaign.</div>}
       {error && <div className="error-banner" role="alert">{error}</div>}
       {isStaffPersona(persona) && (
         <>
@@ -165,7 +165,7 @@ export default function Campaigns() {
             </span>
           </div>
           {readbackWarning && <div className="notice" role="status">{readbackWarning}</div>}
-          {campaignAlreadySent && <div className="notice" role="status">The Fall Edit has already been sent, so previews are frozen and it cannot be launched again. No new launch was recorded; the saved recommendations below are the ones customers received.</div>}
+          {campaignAlreadySent && <div className="notice" role="status">The Fall Edit has already been sent, so previews are frozen and it cannot be launched again. No new launch was recorded. The saved campaign recommendations are shown below.</div>}
           {launchSeenInBrowser && !launchReceipt && <div className="notice" role="status">This browser already received a simulated launch response. This view does not include campaign launch readback, so previews and launch stay disabled after refresh.</div>}
           {launchSeenInBrowser && <div className="muted-small campaign-readback-note">If another browser launched The Fall Edit, reset only the isolated UI demo seed before starting this campaign again.</div>}
           {loading ? <div className="panel loading-state" role="status">Loading campaign customers and catalog…</div> : (

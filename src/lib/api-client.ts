@@ -26,8 +26,8 @@ export const demoPersonas: { id: DemoPersona; label: string; role: string }[] = 
   { id: 'maya', label: 'Maya Chen', role: 'Customer' },
   { id: 'jordan', label: 'Jordan Lee', role: 'Customer' },
   { id: 'priya', label: 'Priya Shah', role: 'Customer' },
-  { id: 'operator_demo', label: 'Demo operator', role: 'Operator' },
-  { id: 'manager_demo', label: 'Demo manager', role: 'Manager' },
+  { id: 'operator_demo', label: 'Operator', role: 'Operator' },
+  { id: 'manager_demo', label: 'Manager', role: 'Manager' },
 ];
 
 export function isDemoPersona(value: string | null): value is DemoPersona {
@@ -54,11 +54,11 @@ export function isSentCampaignConflict(error: unknown, campaignId: string): erro
 
 export type ApiResponse<T> = { data: T; dataMode: DataMode };
 
-async function request<T>(path: string, input?: unknown): Promise<ApiResponse<T>> {
+async function request<T>(path: string, input?: unknown, method?: 'POST' | 'PUT'): Promise<ApiResponse<T>> {
   let response: Response;
   try {
     response = await fetch('/api/v1' + path, {
-      method: input === undefined ? 'GET' : 'POST',
+      method: input === undefined ? 'GET' : method ?? 'POST',
       credentials: 'same-origin',
       cache: 'no-store',
       ...(input === undefined
@@ -174,3 +174,44 @@ export const approvePlaybook = (
     idempotencyKey: string;
   },
 ) => request<Playbook>('/playbooks/' + encodeURIComponent(id) + '/approve', input);
+
+export type CustomerAgentView = { id: string; customerId: string; status: 'active'; createdAt: string };
+export type CustomerBrainView = {
+  agent: CustomerAgentView;
+  profile: Customer;
+  memories: { id: string; key: 'preferred_styles' | 'preferred_colors'; value: string[]; revision: number; createdAt: string }[];
+  revision: number;
+};
+export type CustomerAgentTaskView = {
+  id: string; agentId: string; customerId: string; kind: 'prepare_recommendations';
+  state: 'queued' | 'running' | 'input_required' | 'canceled'; version: number;
+  checkpoint: { step: 'queued' | 'profile_loaded' | 'proposals_ready'; brainRevision: number; proposals?: import('../contracts').PersonalAgentResponse };
+  createdAt: string; updatedAt: string;
+};
+export type CustomerTaskSurface = import('../contracts').CustomerTaskSurfaceWire;
+function customerAgentPath(path: string, customerId?: string): string {
+  return customerId ? '/customers/' + encodeURIComponent(customerId) + '/agent' + path : '/customer-agent' + path;
+}
+export const bootstrapCustomerAgent = (idempotencyKey: string, customerId?: string) => request<CustomerAgentView>(customerAgentPath('/bootstrap', customerId), { idempotencyKey });
+export const getCustomerBrain = (customerId?: string) => request<CustomerBrainView>(customerAgentPath('/brain', customerId));
+export const createCustomerAgentTask = (idempotencyKey: string, customerId?: string) => request<CustomerAgentTaskView>(customerAgentPath('/tasks', customerId), { kind: 'prepare_recommendations', idempotencyKey });
+export const getCustomerAgentTask = (id: string, customerId?: string) => request<CustomerAgentTaskView>(customerAgentPath('/tasks/' + encodeURIComponent(id), customerId));
+export const advanceCustomerAgentTask = (id: string, expectedVersion: number, idempotencyKey: string, customerId?: string) => request<CustomerAgentTaskView>(customerAgentPath('/tasks/' + encodeURIComponent(id) + '/advance', customerId), { expectedVersion, idempotencyKey });
+export const cancelCustomerAgentTask = (id: string, expectedVersion: number, idempotencyKey: string, customerId?: string) => request<CustomerAgentTaskView>(customerAgentPath('/tasks/' + encodeURIComponent(id) + '/cancel', customerId), { expectedVersion, idempotencyKey });
+export const getCustomerTaskSurface = (id: string, customerId?: string) => request<CustomerTaskSurface>(customerAgentPath('/tasks/' + encodeURIComponent(id) + '/surface', customerId));
+export const getCustomerOutreachDraft = (id: string, customerId?: string) => request<import('../contracts').CustomerOutreachDraft>(customerAgentPath('/tasks/' + encodeURIComponent(id) + '/outreach', customerId));
+export const submitCustomerTaskAction = (taskId: string, input: import('./client/task-surface-action').CustomerTaskActionInput, customerId?: string) => request<CustomerAgentTaskView>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/actions', customerId), input);
+export const getTelegramConfiguration = () => request<import('../contracts').LocalTelegramConnectionStatus>('/notifications/telegram/status');
+export const sendTelegramOutreach = (taskId: string, expectedVersion: number, idempotencyKey: string, customerId?: string) => request<import('../contracts').LocalTelegramReceipt>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/outreach/telegram/send', customerId), { expectedVersion, idempotencyKey });
+export const getTelegramOutreachDelivery = (taskId: string, receiptId: string, customerId?: string) => request<import('../contracts').LocalTelegramReceipt>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/outreach/telegram/delivery', customerId) + '?receiptId=' + encodeURIComponent(receiptId));
+export const getTelegramOutreachPreview = (taskId: string, customerId?: string) => request<import('../contracts').LocalTelegramPreview>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/outreach/telegram/preview', customerId));
+export const getCustomerTaskReasoning = (taskId: string, customerId?: string) => request<import('../contracts').CustomerTaskReasoning>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/reasoning', customerId));
+export const generateCustomerTaskReasoning = (taskId: string, expectedVersion: number, idempotencyKey: string, customerId?: string) => request<import('../contracts').CustomerTaskReasoning>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/reasoning', customerId), { expectedVersion, idempotencyKey });
+export const getCustomerContext = (id: string) => request<import('../contracts').CustomerContextView>('/customers/' + encodeURIComponent(id) + '/context');
+export const createCustomerContext = (input: import('../contracts').CustomerContextInput) => request<import('../contracts').CustomerContextView>('/customers', input);
+export const updateCustomerContext = (id: string, input: import('../contracts').CustomerContextInput & { expectedRevision: number }) => request<import('../contracts').CustomerContextView>('/customers/' + encodeURIComponent(id) + '/context', input, 'PUT');
+
+export const getWorkflowWorkspace = () => request<import('../contracts').WorkflowWorkspace>('/workflows');
+export const updateWorkflowDefinition = (id: import('../contracts').WorkflowId, input: { expectedRevision: number; enabled: boolean; idempotencyKey: string }) => request<import('../contracts').WorkflowDefinition>('/workflows/' + encodeURIComponent(id), input, 'PUT');
+export const runPromotionWorkflow = (input: { customerId: string; idempotencyKey: string }) => request<import('../contracts').WorkflowRunResult>('/workflows/promotion_recommendations/run', input);
+export const getShipmentRecoveryPreview = (customerId: string) => request<import('../contracts').ShipmentRecoveryPreview>('/workflows/shipment_recovery/preview?customerId=' + encodeURIComponent(customerId));

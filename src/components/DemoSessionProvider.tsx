@@ -1,72 +1,89 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { errorMessage, isDemoPersona, selectDemoPersona, type DemoPersona } from '@/lib/api-client';
+import { errorMessage, getCustomer, getCustomers, selectDemoPersona } from '@/lib/api-client';
+import type { Customer } from '@/contracts';
 
+export type WorkspaceRole = 'operator' | 'manager';
+type StaffPersona = 'operator_demo' | 'manager_demo';
 type DemoSessionContextValue = {
-  persona: DemoPersona | null;
+  persona: StaffPersona | null;
+  workspaceRole: WorkspaceRole;
+  selectedCustomerId: string;
+  customers: Customer[];
   busy: boolean;
   restoring: boolean;
   error: string | null;
-  selectPersona: (persona: DemoPersona) => Promise<void>;
+  selectWorkspaceRole: (role: WorkspaceRole) => Promise<boolean>;
+  selectCustomer: (id: string) => Promise<boolean>;
+  refreshCustomers: () => Promise<void>;
 };
-
 const DemoSessionContext = createContext<DemoSessionContextValue | null>(null);
 const PERSONA_KEY = 'ambassadors.localDemoPersona';
+const CUSTOMER_KEY = 'ambassadors.selectedCustomer';
 
 export function DemoSessionProvider({ children }: { children: ReactNode }) {
-  const [persona, setPersona] = useState<DemoPersona | null>(null);
+  const [persona, setPersona] = useState<StaffPersona | null>(null);
+  const [selectedCustomerId, setSelectedCustomerId] = useState('maya');
+  const [customers, setCustomers] = useState<Customer[]>([]);
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const restoreStarted = useRef(false);
+  const workspaceRole: WorkspaceRole = persona === 'manager_demo' ? 'manager' : 'operator';
 
-  const selectPersona = useCallback(async (next: DemoPersona, isRestore = false) => {
-    setBusy(true);
-    setError(null);
+  const selectPersona = useCallback(async (next: StaffPersona, isRestore = false) => {
+    setBusy(true); setError(null);
     try {
       await selectDemoPersona(next);
       setPersona(next);
-      try {
-        window.localStorage.setItem(PERSONA_KEY, next);
-      } catch {
-        setError('The local demo session is active, but this browser could not remember the selected persona.');
-      }
-    } catch (reason) {
-      if (isRestore) {
-        try { window.localStorage.removeItem(PERSONA_KEY); } catch { /* the picker remains available */ }
-        setPersona(null);
-      }
-      setError(errorMessage(reason));
-    } finally {
-      setBusy(false);
-      if (isRestore) setRestoring(false);
-    }
+      window.localStorage.setItem(PERSONA_KEY, next);
+      return true;
+    } catch (reason) { setError(errorMessage(reason)); return false; }
+    finally { setBusy(false); if (isRestore) setRestoring(false); }
   }, []);
+
+  const refreshCustomers = useCallback(async () => {
+    if (!persona) return;
+    try {
+      setCustomers((await getCustomers()).data);
+    } catch (reason) { setError(errorMessage(reason)); }
+  }, [persona]);
+
+  useEffect(() => { void refreshCustomers(); }, [refreshCustomers]);
 
   useEffect(() => {
     if (restoreStarted.current) return;
     restoreStarted.current = true;
-    let saved: string | null = null;
+    let savedPersona: string | null = null;
     try {
-      saved = window.localStorage.getItem(PERSONA_KEY);
-    } catch {
-      setError('This browser cannot restore a saved demo persona. Choose one manually.');
-      setRestoring(false);
-      return;
-    }
-    if (!isDemoPersona(saved)) {
-      setRestoring(false);
-      return;
-    }
-    void selectPersona(saved, true);
+      savedPersona = window.localStorage.getItem(PERSONA_KEY);
+      const savedCustomer = window.localStorage.getItem(CUSTOMER_KEY);
+      if (savedCustomer) setSelectedCustomerId(savedCustomer);
+    } catch { /* The active view can still be selected without browser persistence. */ }
+    const next = savedPersona === 'manager_demo' ? 'manager_demo' : 'operator_demo';
+    void selectPersona(next, true);
   }, [selectPersona]);
 
-  return (
-    <DemoSessionContext.Provider value={{ persona, busy, restoring, error, selectPersona }}>
-      {children}
-    </DemoSessionContext.Provider>
-  );
+  const selectWorkspaceRole = useCallback(async (role: WorkspaceRole) => {
+    if (role === 'operator') return selectPersona('operator_demo');
+    if (role === 'manager') return selectPersona('manager_demo');
+    return false;
+  }, [selectPersona]);
+
+  const selectCustomer = useCallback(async (id: string) => {
+    if (!customers.some((customer) => customer.id === id)) {
+      try {
+        const profile = (await getCustomer(id)).data;
+        setCustomers((current) => [...current.filter((customer) => customer.id !== id), profile]);
+      } catch (reason) { setError(errorMessage(reason)); return false; }
+    }
+    setSelectedCustomerId(id);
+    try { window.localStorage.setItem(CUSTOMER_KEY, id); } catch { /* Selection remains active for this view. */ }
+    return true;
+  }, [customers]);
+
+  return <DemoSessionContext.Provider value={{ persona, workspaceRole, selectedCustomerId, customers, busy, restoring, error, selectWorkspaceRole, selectCustomer, refreshCustomers }}>{children}</DemoSessionContext.Provider>;
 }
 
 export function useDemoSession() {

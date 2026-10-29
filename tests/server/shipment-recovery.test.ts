@@ -1,0 +1,20 @@
+import { describe, expect, it, vi } from 'vitest';
+vi.mock('../../src/server/agents/customer-context', () => ({ getCustomerContext: vi.fn() }));
+vi.mock('../../src/server/repositories/reads', () => ({ getCatalogWithStock: vi.fn() }));
+import { rankRecoveryMatches, getShipmentRecoveryPreview } from '../../src/server/agents/shipment-recovery';
+import type { Product } from '../../src/contracts';
+
+const product: Product = { id: 'purchased', name: 'Satin dress', category: 'Dresses', color: 'burgundy', tags: ['dress', 'statement'], priceCents: 11800, isSale: true, imageHint: '' };
+describe('shipment recovery personalization', () => {
+  it('prioritizes purchased color and shared style, excludes the original item and computes a review-only offer', () => {
+    const candidate = (id: string, color: string, tags: string[], score: number) => ({ product: { ...product, id, color, tags, priceCents: 7800 }, score, reason: '', factors: { style: 0, color: 0, budget: 0, sale: 0, stock: 0 } });
+    const matches = rankRecoveryMatches(product, [candidate('purchased', 'burgundy', ['dress'], 99), candidate('green', 'forest', ['dress'], 50), candidate('matching', 'burgundy', ['statement'], 40), candidate('unrelated', 'navy', ['technical'], 90)]);
+    expect(matches.map(item => item.product.id)).toEqual(['matching', 'green']);
+    expect(matches[0].reason).toContain('Same burgundy color');
+    expect(matches[0].suggestedPriceCents).toBe(7020);
+    expect(matches[0].suggestedDiscountPercent).toBe(10);
+  });
+  it('denies customer sessions before reading any private context', async () => {
+    await expect(getShipmentRecoveryPreview({ actorId: 'maya', role: 'customer', customerId: 'maya', orgId: 'northline', expiresAt: Date.now() + 60000 }, 'maya')).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+  });
+});

@@ -287,7 +287,132 @@ The local harness uses the existing local demo authentication and agent token;
 this contract adds no external credential and does not authorize hosted
 execution, grants, or billing.
 
-### Read endpoints
+### Customer-agent outreach draft (additive ADR, 2026-10-28)
+
+`GET /api/v1/customer-agent/tasks/:id/outreach` returns
+`Result<CustomerOutreachDraft>` as defined in `src/contracts/index.ts`.
+It requires the owning customer session, active profile consent, and a current
+`input_required` / `proposals_ready` task. Stale, canceled, or incomplete tasks
+cannot produce outreach. The server derives the message and analysis from the
+persisted recommendation proposal and authoritative customer/catalog data;
+the caller supplies no recipient, price, identity, or message body.
+
+This is a read of a prepared SMS draft. It performs no provider call, queues no
+send, and reports `state: 'draft'` with `delivery.state: 'not_configured'`.
+Provider acceptance or delivery must never be inferred from this draft.
+
+### Local Telegram delivery and A2UI (additive ADR, 2026-10-28)
+
+The local-only Telegram sender sends a server-generated message and interactive
+controls to one configured private chat. The same chat may represent Maya,
+Jordan and Priya. Callers cannot override the bot, chat, or message body.
+
+| Endpoint | Input | Returns |
+|---|---|---|
+| `GET /api/v1/notifications/telegram/status` | — | `Result<LocalTelegramConnectionStatus>`; configuration metadata only |
+| `GET /api/v1/customer-agent/tasks/:id/outreach/telegram/preview` | — | `Result<LocalTelegramPreview>`; exact text, buttons and canonical A2UI messages |
+| `POST /api/v1/customer-agent/tasks/:id/outreach/telegram/send` | `{ expectedVersion, idempotencyKey }` | `Result<LocalTelegramReceipt>` |
+| `GET /api/v1/customer-agent/tasks/:id/outreach/telegram/delivery?receiptId=:receiptId` | — | `Result<LocalTelegramReceipt>` |
+
+Require local authentication mode, the exact configured loopback origin, an
+owning authenticated customer, and `AMBASSADORS_LOCAL_TELEGRAM_ENABLED=true`.
+Mutations require matching Origin. Validate current consent, task version and
+brain revision. Reserve a durable send before provider I/O; one reservation per
+customer/task/version prevents duplicate sends. Replays return the same receipt;
+changed requests conflict. Ambiguous outcomes never resend automatically.
+
+The Bot API's successful response maps to `accepted`, never delivered or read.
+Provider message IDs and chat IDs stay server-side; the browser sees a masked
+chat and a local receipt. Receipt storage survives commerce resets.
+
+The existing canonical A2UI v0.9.1 Text/Column/Button surface is rendered in the
+web workspace and adapted to Telegram text and inline keyboard buttons. Button
+handles are opaque, signed, expiring and bound to the exact chat, outbound
+message, customer, task, version, component and action. Only the existing
+`resume_task` and `cancel_task` transitions are permitted. Purchase approval
+remains separate. The next task checkpoint produces a fresh card and new handles.
+
+A local polling worker calls `POST /api/internal/telegram/poll` with an
+environment-only worker credential. This route accepts only the exact loopback
+origin in local mode and rejects browser sessions without that worker credential.
+It derives task/customer ownership from persisted outbound bindings, validates
+the existing A2UI action, and uses canonical task transitions. Durable provider
+update offsets and task idempotency receipts protect replay across restarts.
+No public webhook or hosted service is required.
+
+### Commerce read endpoints
+
+### Customer context, reasoning, and storefront (additive ADR, 2026-10-28)
+
+The integrator-approved types are exported from `src/contracts/index.ts`.
+These additive routes do not change the frozen commerce or task-action contracts.
+
+| Endpoint | Input / result |
+|---|---|
+| `POST /api/v1/customers` | `CustomerContextInput` → `Result<CustomerContextView>`; staff only |
+| `GET /api/v1/customers/:id/context` | `Result<CustomerContextView>`; staff or owning customer |
+| `PUT /api/v1/customers/:id/context` | `CustomerContextInput & { expectedRevision }` → updated view; staff only |
+| `GET /api/v1/customer-agent/tasks/:id/reasoning` | `Result<CustomerTaskReasoning>` |
+| `POST /api/v1/customer-agent/tasks/:id/reasoning` | `{ expectedVersion, idempotencyKey }` → saved reasoning |
+
+Context mutations use revision checks, explicit profile/model consent and durable
+idempotency receipts. A context edit increments the customer brain revision;
+old task proposals cannot be committed as current. Ranking is deterministic from
+styles, colors, budget, sale and stock. Completed orders add preference signals
+and exclude recently bought items. OpenAI receives only the authorized context
+and eligible catalog candidates, writes explanations, and cannot set prices or
+authorize purchases. Model calls reserve a task/version slot before provider I/O;
+unknown outcomes are not retried automatically.
+
+`/api/v1/customers/:id/agent/*` is a trusted staff adapter for the corresponding
+first-party bootstrap, brain, task, reasoning and Telegram endpoints. It derives
+tenant and operator identity from the staff session and checks the selected
+customer in the database. It never mints purchase consent or changes the staff
+cookie. Dynamic customer IDs are issued only after a database ownership check.
+
+`/shop/:customerId` uses `/api/portal/*` and the separate HttpOnly
+`ambassadors_portal_session` cookie scoped to `/api/portal`. Session selection is
+local-only and checks an existing, consented customer. Catalog, context, consent,
+order and preference routes derive customer identity from that cookie. Explicit
+one-item consent and the existing canonical order function determine every
+purchase. Orders return `PortalOrderResult`; follow-up failure never rolls back
+an already committed order. Contact choices are `proactive`, `transactional`, or
+`none`. Promotional cards require `proactive`; order confirmations allow
+transactional messages and always respect `none`.
+
+The Telegram shopping surface adds `explain_product`, `choose_product`, and
+`more_options` to a separate A2UI v0.9.1 producer. Signed callback bindings retain
+the exact owner, task/version, product and action. Product cards use current
+server prices and saved explanations; a card without reference imagery remains
+a functional text card. A choice records interest and does not create an order.
+
+### Local workflow policies (additive ADR, 2026-10-28)
+
+`GET /api/v1/workflows` returns `Result<WorkflowWorkspace>` for staff: the
+`purchase_confirmation` and `personalized_followup` definitions, persisted
+24-hour activity, contact-preference counts and evidence-based proposals.
+`PUT /api/v1/workflows/:id` accepts `{ expectedRevision, enabled, idempotencyKey }`
+and returns `Result<WorkflowDefinition>`. Only a manager may apply a change.
+Revisions and receipts prevent stale or duplicate updates. Proposals use saved
+signals and do not activate themselves. These rules govern actual post-purchase
+behavior in the local storefront; they do not claim hosted automation support.
+
+`POST /api/v1/workflows/promotion_recommendations/run` accepts
+`{ customerId, idempotencyKey }` from authenticated staff and returns
+`Result<WorkflowRunResult>`. It checks the selected customer and proactive contact
+permission, creates a bounded recommendation task, and sends its saved analysis
+and product cards through the same Telegram service. Durable trigger and send
+receipts prevent a replay from duplicating the promotion.
+
+`GET /api/v1/workflows/shipment_recovery/preview?customerId=:id` returns
+`Result<ShipmentRecoveryPreview>` for staff. It uses the customer's actual latest
+completed order and current eligible recommendations, prioritizing the bought
+item's color and shared styles. Suggested goodwill prices are computed server-side
+as a proposed ten-percent reduction. This explicit shipment-delay scenario does
+not claim a live carrier event, send a message, issue a coupon or alter checkout
+prices. A missing purchase returns `state: 'needs_purchase'`.
+
+### Commerce read endpoint table
 
 | Endpoint | Returns | Owner |
 |---|---|---|

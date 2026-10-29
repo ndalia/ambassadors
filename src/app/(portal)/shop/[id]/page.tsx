@@ -1,0 +1,87 @@
+'use client';
+
+import './shop.css';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import { ArrowRight, Check, ShoppingBag, Shirt, X } from 'lucide-react';
+import { productVisuals } from '@/fixtures/product-visuals';
+import { createIdempotencyKey, errorMessage } from '@/lib/api-client';
+import { getPortalCatalog, getPortalCustomer, getPortalCustomers, openPortalSession, purchasePortalProduct, updatePortalPreferences, type PortalPendingPurchase } from '@/lib/client/portal-api';
+import type { CustomerContextView, PortalOrderResult, Product } from '@/contracts';
+
+export default function CustomerStorefront() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const activeCustomer = useRef(id);
+  activeCustomer.current = id;
+  const [context, setContext] = useState<CustomerContextView | null>(null);
+  const [catalog, setCatalog] = useState<Product[]>([]);
+  const [people, setPeople] = useState<{ id: string; name: string }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Product | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const [purchasing, setPurchasing] = useState(false);
+  const [result, setResult] = useState<PortalOrderResult | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const [savingPreferences, setSavingPreferences] = useState(false);
+  const [preferenceFeedback, setPreferenceFeedback] = useState<string | null>(null);
+  const dialog = useRef<HTMLDialogElement | null>(null);
+  const pending = useRef(new Map<string, PortalPendingPurchase>());
+  const receiptPanel = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true); setError(null); setResult(null); setSelected(null); setPurchasing(false); setSavingPreferences(false); pending.current.clear();
+    openPortalSession(id).then(async (session) => {
+      if (session.customerId !== id) throw new Error('The selected customer session could not be opened.');
+      const [profile, products, customers] = await Promise.all([getPortalCustomer(id), getPortalCatalog(), getPortalCustomers()]);
+      if (!active) return;
+      if (profile.customer.id !== id) throw new Error('The store session changed. Reload this customer view.');
+      setContext(profile); setCatalog(products); setPeople(customers);
+    }).catch((reason) => { if (active) setError(errorMessage(reason)); }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [id]);
+  useEffect(() => { if (selected && dialog.current && !dialog.current.open) dialog.current.showModal(); }, [selected]);
+  useEffect(() => { if (result) receiptPanel.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, [result]);
+
+  async function purchase(event: FormEvent) {
+    event.preventDefault();
+    if (!selected || !confirmed || purchasing) return;
+    if (context?.customer.id !== id) { setError('The customer view changed. Reload before confirming an order.'); return; }
+    setPurchasing(true); setError(null);
+    let attempt = pending.current.get(selected.id);
+    if (!attempt) { attempt = { consentKey: createIdempotencyKey('shop-consent'), orderKey: createIdempotencyKey('shop-order') }; pending.current.set(selected.id, attempt); }
+    try {
+      const response = await purchasePortalProduct(id, selected, confirmed, attempt);
+      if (activeCustomer.current !== id) return;
+      setResult(response); pending.current.delete(selected.id); setSelected(null); setConfirmed(false);
+      const refreshed = await getPortalCustomer(id);
+      if (activeCustomer.current === id) setContext(refreshed);
+    } catch (reason) { if (activeCustomer.current === id) setError(errorMessage(reason)); }
+    finally { if (activeCustomer.current === id) setPurchasing(false); }
+  }
+  async function savePreference(messagePreference: 'proactive' | 'transactional' | 'none') {
+    if (context?.customer.id !== id) { setPreferenceFeedback('Reload this customer view before changing preferences.'); return; }
+    setSavingPreferences(true); setPreferenceFeedback(null);
+    try {
+      const profile = await updatePortalPreferences({ customerId: id, messagePreference, idempotencyKey: createIdempotencyKey('shop-preference') });
+      if (activeCustomer.current === id) { setContext(profile); setPreferenceFeedback('Your preference is saved.'); }
+    } catch (reason) { if (activeCustomer.current === id) setPreferenceFeedback(errorMessage(reason)); }
+    finally { if (activeCustomer.current === id) setSavingPreferences(false); }
+  }
+  const recommendations = context?.recommendations ?? [];
+  const products = showAll ? catalog.map((product) => ({ product, reason: '' })) : recommendations.slice(0, 9);
+  const customer = context?.customer;
+
+  return <div className="customer-storefront">
+    <header className="shop-header"><a className="shop-brand" href={'/shop/' + id}>NORTHLINE<span>APPAREL</span></a><nav aria-label="Store"><a href="#your-edit" onClick={() => setShowAll(false)}>Your edit</a><a href="#your-edit" onClick={() => setShowAll(true)}>All pieces</a></nav><label className="shop-customer-switch">Shopping as<select value={id} disabled={loading || purchasing || savingPreferences} onChange={(event) => router.push('/shop/' + encodeURIComponent(event.target.value))}>{!people.length && <option value={id}>{customer?.name ?? 'Loading…'}</option>}{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label></header>
+    <main className="shop-main"><section className="shop-intro"><div><div className="shop-eyebrow">YOUR PERSONAL EDIT</div><h1>Good pieces.<br />Very {customer?.name.split(' ')[0] ?? 'you'}.</h1><p>A thoughtful edit shaped around your style, your colors, and what you need next.</p>{customer && <div className="shop-preferences">{customer.preferredStyles.slice(0, 3).map((style) => <span key={style}>{style}</span>)}<span>Size {customer.size}</span></div>}<a className="shop-link" href="#your-edit">Explore your edit <ArrowRight size={16} /></a></div><div className="shop-hero-image">{recommendations[0] && productVisuals[recommendations[0].product.id]?.imageUrl ? <img src={productVisuals[recommendations[0].product.id].imageUrl} alt={productVisuals[recommendations[0].product.id].imageAlt} /> : <Shirt size={120} strokeWidth={.7} />}</div></section>
+      {error && !selected && <div className="shop-error" role="alert">{error}</div>}{loading && <p className="shop-loading" role="status">Preparing your edit…</p>}
+      {result && <section className="shop-order-result" ref={receiptPanel} role="status"><div className="shop-order-icon"><Check size={23} /></div><div><div className="shop-eyebrow">{result.order.receipt ? 'ORDER RECEIPT' : 'WE’RE ON IT'}</div><h2>{result.order.receipt ? 'Your simulated order is confirmed.' : 'Your request is with our team.'}</h2><p>{result.order.receipt ? 'Receipt ' + result.order.receipt.id + ' · $' + (result.order.receipt.totalCents / 100).toFixed(2) : result.order.humanCase?.summary ?? 'The order has not completed yet.'}</p>{result.order.orderId && <small>Order {result.order.orderId}</small>}{result.confirmation && <p className="shop-message-status">{result.confirmation.status === 'accepted' ? 'Telegram accepted your order update.' : result.confirmation.status === 'skipped' ? result.confirmation.reason ?? 'Order messages follow your contact preference.' : 'Your order is complete. The order update could not be sent.'}</p>}{result.outreach && <p className="shop-message-status">{result.outreach.status === 'accepted' ? 'Telegram accepted your Ambassador’s follow-up.' : result.outreach.status === 'skipped' ? result.outreach.reason ?? 'Your messaging preference was respected.' : 'Your order is complete. The follow-up message could not be sent.'}</p>}</div></section>}
+      <section id="your-edit" className="shop-collection"><div className="shop-section-heading"><div><div className="shop-eyebrow">CURATED FOR YOU</div><h2>{showAll ? 'The collection' : 'Your next favorites'}</h2></div><button type="button" className="shop-text-button" onClick={() => setShowAll((value) => !value)}>{showAll ? 'Back to your edit' : 'Explore all pieces'} <ArrowRight size={14} /></button></div><div className="shop-products">{products.map(({ product, reason }) => { const visual = productVisuals[product.id]; const overBudget = customer && product.priceCents > customer.budgetCents; return <article className="shop-product" key={product.id}><div className="shop-product-photo">{visual?.imageUrl ? <img src={visual.imageUrl} alt={visual.imageAlt} loading="lazy" /> : <Shirt size={75} strokeWidth={.7} />}<span>{product.category}</span></div><div className="shop-product-title"><h3>{product.name}</h3><strong>${(product.priceCents / 100).toFixed(2)}</strong></div><p>{reason || product.color}</p><button type="button" className="shop-buy" disabled={loading || purchasing || Boolean(overBudget)} onClick={() => { setSelected(product); setConfirmed(false); setError(null); }}><ShoppingBag size={14} />{overBudget ? 'Above your current budget' : 'Buy this piece'}</button></article>; })}</div></section>
+      <section className="shop-contact-preferences"><div><div className="shop-eyebrow">YOUR RELATIONSHIP, YOUR PACE</div><h2>Stay in the loop, your way.</h2><p>Choose how your Ambassador keeps in touch.</p></div><div className="shop-contact-control"><label htmlFor="shop-message-preference">Message preferences<select id="shop-message-preference" value={context?.messagePreference ?? 'none'} disabled={loading || savingPreferences} onChange={(event) => void savePreference(event.target.value as 'proactive' | 'transactional' | 'none')}><option value="proactive">Recommendations and updates</option><option value="transactional">Order updates only</option><option value="none">No messages</option></select></label>{preferenceFeedback && <p className="shop-contact-feedback" role="status">{preferenceFeedback}</p>}</div></section>
+    </main><footer className="shop-footer"><span>NORTHLINE APPAREL</span><span>Personal relationships, powered by Ambassadors.</span></footer>
+    {selected && <dialog ref={dialog} className="shop-confirmation" aria-labelledby="shop-confirm-title" onClose={() => setSelected(null)}><button type="button" className="shop-close" disabled={purchasing} onClick={() => setSelected(null)} aria-label="Close confirmation"><X size={18} /></button><div className="shop-eyebrow">YOUR CONFIRMATION</div><h2 id="shop-confirm-title">Make it yours.</h2><p>{selected.name} · ${(selected.priceCents / 100).toFixed(2)} · one piece.</p><p className="shop-confirm-note">Your approval applies only to this item and the total shown.</p><form onSubmit={purchase}><label className="shop-consent"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /><span>I approve this one-item order for up to ${(selected.priceCents / 100).toFixed(2)}.</span></label>{error && <div className="shop-error" role="alert">{error}</div>}<button type="submit" className="shop-confirm-buy" disabled={!confirmed || purchasing}>{purchasing ? 'Placing your order…' : 'Confirm order'} <ArrowRight size={16} /></button></form></dialog>}
+  </div>;
+}

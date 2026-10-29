@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import type { Task } from '@a2a-js/sdk';
 import { z } from 'zod';
 import { rpc } from '../../db';
-import type { ExternalAgentPrincipal } from '../../policies/external-agent';
+import { AppError } from '../../errors';
+import { getA2ADelegationId, type ExternalAgentPrincipal } from '../../policies/external-agent';
 import type { A2ACheckpointClaim, A2ACheckpointStep, A2AExecutionMode } from './checkpoint-context';
 import { taskFromSnapshot } from './task-snapshot';
 
@@ -39,7 +40,7 @@ export function digestA2AMessageId(messageId: string): string {
   return createHash('sha256').update(messageId, 'utf8').digest('hex');
 }
 
-function parseClaim(value: unknown, messageIdHash: string): A2ACheckpointClaim {
+export function parseA2ACheckpointClaim(value: unknown, messageIdHash: string): A2ACheckpointClaim {
   const parsed = claimEnvelopeSchema.safeParse(value);
   if (!parsed.success) throw new Error('A2A checkpoint service returned an invalid claim.');
   const task = taskFromSnapshot(parsed.data.task);
@@ -59,7 +60,9 @@ function parseClaim(value: unknown, messageIdHash: string): A2ACheckpointClaim {
 }
 
 export async function claimA2ACheckpoint(input: A2ACheckpointClaimInput): Promise<A2ACheckpointClaim> {
-  const result = await rpc<unknown>('ambassadors_a2a_checkpoint_claim', {
+  const delegationId = getA2ADelegationId(input.principal);
+  const result = await rpc<unknown>(delegationId ? 'ambassadors_a2a_claim_with_delegation' : 'ambassadors_a2a_checkpoint_claim', {
+    ...(delegationId ? { p_delegation_id: delegationId } : {}),
     p_org: input.principal.orgId,
     p_customer: input.principal.customerId,
     p_principal: input.principal.actorId,
@@ -71,7 +74,7 @@ export async function claimA2ACheckpoint(input: A2ACheckpointClaimInput): Promis
     p_expected_version: input.expectedVersion,
     p_lease_seconds: input.leaseSeconds ?? 30,
   });
-  return parseClaim(result, input.messageIdHash);
+  return parseA2ACheckpointClaim(result, input.messageIdHash);
 }
 
 export async function advanceA2ACheckpoint(
@@ -81,7 +84,9 @@ export async function advanceA2ACheckpoint(
   response?: unknown,
 ): Promise<A2ACheckpointClaim> {
   if (!claim.leaseToken) throw new Error('A2A checkpoint lease is missing.');
-  const result = await rpc<unknown>('ambassadors_a2a_checkpoint_advance', {
+  const delegationId = getA2ADelegationId(principal);
+  const result = await rpc<unknown>(delegationId ? 'ambassadors_a2a_advance_with_delegation' : 'ambassadors_a2a_checkpoint_advance', {
+    ...(delegationId ? { p_delegation_id: delegationId } : {}),
     p_org: principal.orgId,
     p_customer: principal.customerId,
     p_principal: principal.actorId,
@@ -93,14 +98,16 @@ export async function advanceA2ACheckpoint(
     p_step: step,
     p_response: response ?? null,
   });
-  return parseClaim(result, claim.messageIdHash);
+  return parseA2ACheckpointClaim(result, claim.messageIdHash);
 }
 
 export async function cancelA2ACheckpoint(
   principal: ExternalAgentPrincipal,
   taskId: string,
 ): Promise<Task | undefined> {
-  const result = await rpc<unknown>('ambassadors_a2a_checkpoint_cancel', {
+  const delegationId = getA2ADelegationId(principal);
+  const result = await rpc<unknown>(delegationId ? 'ambassadors_a2a_cancel_with_delegation' : 'ambassadors_a2a_checkpoint_cancel', {
+    ...(delegationId ? { p_delegation_id: delegationId } : {}),
     p_org: principal.orgId,
     p_customer: principal.customerId,
     p_principal: principal.actorId,
@@ -109,3 +116,38 @@ export async function cancelA2ACheckpoint(
   return taskFromSnapshot(result);
 }
 
+export async function assertA2ACheckpointAuthority(
+  principal: ExternalAgentPrincipal,
+  claim: A2ACheckpointClaim,
+): Promise<void> {
+  const delegationId = getA2ADelegationId(principal);
+  if (!delegationId) return;
+  await rpc<void>('ambassadors_a2a_check_with_delegation', {
+    p_org: principal.orgId,
+    p_customer: principal.customerId,
+    p_principal: principal.actorId,
+    p_delegation_id: delegationId,
+    p_message_id_hash: claim.messageIdHash,
+    p_task_id: claim.task.id,
+  });
+}
+
+// Requires the separately proposed renewal RPC. There is deliberately no local fallback.
+export async function renewA2ACheckpoint(
+  principal: ExternalAgentPrincipal,
+  claim: A2ACheckpointClaim,
+  deadlineAtMs: number,
+  leaseSeconds: number,
+): Promise<A2ACheckpointClaim> {
+  const delegationId = getA2ADelegationId(principal);
+  if (!delegationId || !claim.leaseToken) throw new AppError('UNAUTHORIZED', 'An existing bound execution lease is required.');
+  if (!Number.isSafeInteger(deadlineAtMs) || deadlineAtMs < 0 || !Number.isFinite(new Date(deadlineAtMs).getTime()) || !Number.isInteger(leaseSeconds) || leaseSeconds < 10 || leaseSeconds > 60) {
+    throw new AppError('INVALID_INPUT', 'A bounded worker lease and deadline are required.');
+  }
+  return parseA2ACheckpointClaim(await rpc<unknown>('ambassadors_a2a_renew_with_delegation', {
+    p_org: principal.orgId, p_customer: principal.customerId, p_principal: principal.actorId,
+    p_delegation_id: delegationId, p_message_id_hash: claim.messageIdHash, p_task_id: claim.task.id,
+    p_expected_version: claim.version, p_lease_token: claim.leaseToken, p_lease_fence: claim.leaseFence,
+    p_deadline_at: new Date(deadlineAtMs).toISOString(), p_lease_seconds: leaseSeconds,
+  }), claim.messageIdHash);
+}

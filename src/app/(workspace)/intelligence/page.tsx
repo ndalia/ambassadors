@@ -69,7 +69,8 @@ export default function Intelligence() {
   useEffect(() => {
     void refresh();
     window.addEventListener('ambassadors:workflow-updated', refresh);
-    return () => window.removeEventListener('ambassadors:workflow-updated', refresh);
+    const interval = window.setInterval(() => { if (!document.hidden) void refresh(); }, 3000);
+    return () => { window.removeEventListener('ambassadors:workflow-updated', refresh); window.clearInterval(interval); };
   }, [refresh]);
 
   useEffect(() => {
@@ -130,12 +131,12 @@ export default function Intelligence() {
     <>
       <PageTitle
         eyebrow="LEARNING + OBSERVABILITY"
-        title="Every exception is future capability."
-        description="Review event-derived outcomes and approve only the narrow workflow that an operator proposed from a persisted resolution."
+        title="Workflow intelligence."
+        description="Review recorded exceptions, operator resolutions, and playbooks awaiting manager approval."
       />
-      {!persona && <div className="notice" role="status">Choose an operator or manager persona in the header to load workflow learning.</div>}
-      {persona && !canRead && <div className="notice" role="status">Metrics and playbooks are available to staff. Switch to Demo operator or Demo manager.</div>}
-      {persona === 'operator_demo' && <div className="notice" role="status">Operators can view proposals but cannot approve them. Switch to Demo manager to review.</div>}
+      <section className="intelligence-agent-link"><div><strong>Workflow rules</strong><p>Review purchase triggers, customer contact policies, and proposed improvements from actual activity.</p></div><Link className="button button-secondary" href="/workflows">Open Workflows <span aria-hidden="true">→</span></Link></section>
+      {!persona && <div className="notice" role="status">Choose Operator or Manager under Role to load workflow learning.</div>}
+      {persona && !canRead && <div className="notice" role="status">Choose Operator or Manager under Role to inspect metrics and playbooks.</div>}
       {error && <div className="error-banner" role="alert">{error}</div>}
       {lastDecision && (
         <div className={lastDecision.decision === 'approve' ? 'success-panel' : 'notice'} role="status">
@@ -239,7 +240,7 @@ export default function Intelligence() {
                               <Check size={15} aria-hidden="true" /> {isBusy && busy?.decision === 'approve' ? 'Recording approval…' : 'Approve as manager'}
                             </button>
                           </div>
-                          {!canDecide && <small className="muted-small">{!live ? 'Decisions require the isolated persisted demo database.' : 'Switch to Demo manager. The server independently checks this role.'}</small>}
+                          {!canDecide && <small className="muted-small">{!live ? 'Decisions require the isolated persisted demo database.' : 'Choose Manager under Role to review this proposal.'}</small>}
                         </form>
                       )}
                     </article>
@@ -271,8 +272,8 @@ export default function Intelligence() {
                       </ul>
                     </div>
                   </div>
-                  <p className="muted-small">After approval, select Maya Chen in the header and request the same product again. The customer flow issues new scoped consent before calling the automatic retry endpoint.</p>
-                  <Link className="inline-link" href="/customers/maya">Open Maya&apos;s customer experience <ArrowRight size={14} aria-hidden="true" /></Link>
+                  <p className="muted-small">Recorded outcomes show whether approved playbooks are reused. Purchase approvals remain in the separate customer storefront.</p>
+                  <Link className="inline-link" href="/workflows">Review workflow rules <ArrowRight size={14} aria-hidden="true" /></Link>
                 </section>
                 <section className="panel" aria-labelledby="failures-title">
                   <div className="eyebrow">Root-cause intelligence</div>

@@ -1,5 +1,11 @@
 # 07 — Acceptance tests
 
+## Local MVP verification — 2026-10-28
+
+Two complete HTTP rehearsals against isolated local PostgreSQL/PostgREST passed from fresh seeds, followed by a full browser walkthrough using the six guided steps. Each produced two receipt-backed simulated orders, one escalation, and one approved automatic reuse. The browser verified explicit customer consent, persisted operator evidence, separate manager approval, and matching dashboard outcomes. Layouts were checked at 375, 768, and 1440 pixels without document overflow. The scenario was reset afterward for presentation.
+
+TypeScript and the Webpack production build pass. Unit tests pass; database suites without dedicated test URLs remain explicitly skipped. The live HTTP/SQL rehearsals establish the core persistence path. Public hosting, real messaging and a fresh official-client protocol smoke are outside this local verification.
+
 ## P0 end-to-end (must work twice from fresh seed)
 - [ ] Campaign preview ranks items differently for Maya, Jordan, Priya, using explainable preferences.
 - [ ] Clicking customer offer creates a run with proper customer ID and tool trace.

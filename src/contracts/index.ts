@@ -17,3 +17,198 @@ export type OrderAttempt = { run: AgentRun; orderId?: ID; receipt?: ActionReceip
 export type DashboardMetrics = { totalRequests: number; completedOutcomes: number; orders: number; escalations: number; operatorMinutes: number; automatedPlaybookReuses: number; a2aRequests: number; topFailureCodes: { code: string; count: number }[]; dataMode: 'seeded' | 'live_demo' };
 export type PersonalAgentRequest = { customerId: ID; budgetCents: number; preferredStyles: string[]; intent: 'recommend_and_prepare_cart'; customerApprovalRequired: true };
 export type PersonalAgentResponse = { proposals: { productId: ID; priceCents: number; rationale: string }[]; requiresCustomerApproval: true; simulated: true };
+
+export type CustomerOutreachDraft = {
+  taskId: ID;
+  version: number;
+  customerId: ID;
+  channel: 'sms';
+  state: 'draft';
+  message: string;
+  analysis: {
+    productId: ID;
+    productName: string;
+    priceCents: number;
+    rationale: string;
+    preferredStyles: string[];
+    preferredColors: string[];
+    budgetCents: number;
+  };
+  delivery: { state: 'not_configured'; reason: string };
+};
+
+export type LocalTelegramReceipt = {
+  id: ID;
+  taskId: ID;
+  customerId: ID;
+  taskVersion: number;
+  status: 'sending' | 'accepted' | 'failed' | 'unknown';
+  recipientMasked: string;
+  createdAt: string;
+  updatedAt: string;
+  provider: 'telegram';
+  errorCode?: string;
+};
+
+export type LocalTelegramConnectionStatus = {
+  configured: boolean;
+  enabled: boolean;
+  recipientMasked: string | null;
+  missing: string[];
+  provider: 'telegram';
+  mode: 'local_only';
+};
+
+export type CustomerTaskSurfaceWire = {
+  taskId: ID;
+  expectedVersion: number;
+  messages: [
+    { version: 'v0.9.1'; createSurface: { surfaceId: ID; catalogId: string; sendDataModel: false } },
+    { version: 'v0.9.1'; updateComponents: { surfaceId: ID; components: (
+      { id: ID; component: 'Text'; text: string } |
+      { id: ID; component: 'Column'; children: ID[] } |
+      { id: ID; component: 'Button'; child: ID; action: { event: {
+        name: 'resume_task' | 'cancel_task'; context: { taskId: ID; expectedVersion: number };
+      } } }
+    )[] } }
+  ];
+};
+
+export type LocalTelegramPreview = {
+  taskId: ID;
+  customerId: ID;
+  expectedVersion: number;
+  message: string;
+  buttons: { label: string; actionName: 'resume_task' | 'cancel_task'; sourceComponentId: ID }[];
+  a2uiMessages: CustomerTaskSurfaceWire['messages'];
+  productCards?: TelegramProductCard[];
+  shoppingA2uiMessages?: ShoppingA2UIMessages;
+};
+
+export type ShoppingActionName = 'explain_product' | 'choose_product' | 'more_options';
+export type TelegramProductCard = {
+  productId: ID;
+  productName: string;
+  priceCents: number;
+  rationale: string;
+  imageUrl: string;
+  imageAlt: string;
+  buttons: { label: string; actionName: ShoppingActionName; sourceComponentId: ID }[];
+};
+
+export type ShoppingA2UIMessages = [CustomerTaskSurfaceWire['messages'][0], {
+  version: 'v0.9.1';
+  updateComponents: { surfaceId: ID; components: (
+    Exclude<CustomerTaskSurfaceWire['messages'][1]['updateComponents']['components'][number], { component: 'Button' }> |
+    { id: ID; component: 'Button'; child: ID; action: { event: {
+      name: ShoppingActionName; context: { taskId: ID; expectedVersion: number; productId: ID };
+    } } }
+  )[] };
+}];
+
+export type OpenAIReasoningResult = {
+  summary: string;
+  topProductId: ID;
+  message: string;
+  candidateRationales: { productId: ID; priceCents: number; rationale: string }[];
+  metadata: { model: string; responseId: string; inputTokens: number; outputTokens: number };
+};
+
+export type CustomerTaskReasoning = {
+  id: ID;
+  taskId: ID;
+  customerId: ID;
+  taskVersion: number;
+  status: 'generating' | 'ready' | 'failed' | 'unknown';
+  result?: OpenAIReasoningResult;
+  errorCode?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type CustomerContextInput = {
+  name: string;
+  preferredStyles: string[];
+  preferredColors: string[];
+  size: string;
+  budgetCents: number;
+  notes: string;
+  consented: boolean;
+  messagePreference?: 'proactive' | 'transactional' | 'none';
+  idempotencyKey: string;
+};
+
+export type CustomerContextView = {
+  customer: Customer;
+  notes: string;
+  revision: number;
+  updatedAt: string;
+  source: string;
+  messagePreference: 'proactive' | 'transactional' | 'none';
+  purchaseHistory: { orderId: ID; productId: ID; productName: string; totalCents: number; purchasedAt: string }[];
+  recommendations: {
+    product: Product;
+    score: number;
+    reason: string;
+    factors: { style: number; color: number; budget: number; sale: number; stock: number };
+  }[];
+};
+
+export type PortalOrderResult = {
+  order: OrderAttempt;
+  confirmation?: { status: 'accepted' | 'skipped' | 'failed'; reason?: string; receiptId?: ID };
+  outreach?: { status: 'accepted' | 'skipped' | 'failed'; reason?: string; receipt?: LocalTelegramReceipt };
+};
+
+export type WorkflowId = 'purchase_confirmation' | 'personalized_followup';
+export type WorkflowDefinition = {
+  id: WorkflowId;
+  name: string;
+  description: string;
+  trigger: 'purchase_completed';
+  enabled: boolean;
+  revision: number;
+  contactPolicy: 'transactional_or_proactive' | 'proactive_only';
+  updatedAt: string;
+};
+export type WorkflowProposal = {
+  id: string;
+  workflowId: WorkflowId;
+  title: string;
+  rationale: string;
+  expectedRevision: number;
+  enabled: boolean;
+  evidence: { label: string; count: number }[];
+};
+export type WorkflowWorkspace = {
+  workflows: WorkflowDefinition[];
+  signals: {
+    periodHours: number;
+    completedPurchases: number;
+    proactiveCustomers: number;
+    transactionalCustomers: number;
+    optedOutCustomers: number;
+    confirmationsAccepted: number;
+    followupsAccepted: number;
+    failedDeliveries: number;
+  };
+  proposals: WorkflowProposal[];
+};
+export type WorkflowRunResult = {
+  workflowId: 'promotion_recommendations';
+  customerId: ID;
+  taskId?: ID;
+  status: 'accepted' | 'skipped' | 'failed';
+  receiptId?: ID;
+  reason?: string;
+};
+export type ShipmentRecoveryPreview = {
+  customerId: ID;
+  customerName: string;
+  state: 'proposed' | 'needs_purchase';
+  scenario: 'shipment_delay';
+  order?: { orderId: ID; productId: ID; productName: string; totalCents: number; purchasedAt: string; color: string };
+  message: string;
+  matches: { product: Product; reason: string; score: number; suggestedDiscountPercent: number; suggestedPriceCents: number }[];
+  requiresManagerApproval: true;
+};

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, createConsent, getCampaignRecommendations, getDashboard, isSentCampaignConflict, launchCampaign, selectDemoPersona } from '../../src/lib/api-client';
+import { ApiError, getShipmentRecoveryPreview, runPromotionWorkflow, getWorkflowWorkspace, updateWorkflowDefinition, createCustomerContext, updateCustomerContext, getCustomerBrain, advanceCustomerAgentTask, createCustomerAgentTask, getCustomerOutreachDraft, getCustomerTaskReasoning, generateCustomerTaskReasoning, sendTelegramOutreach, createConsent, getCampaignRecommendations, getDashboard, isSentCampaignConflict, launchCampaign, selectDemoPersona } from '../../src/lib/api-client';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -114,4 +114,119 @@ describe('workspace API client', () => {
     expect(isSentCampaignConflict(new ApiError('CONFLICT', 'Different campaign.', { campaignStatus: 'sent', campaignId: 'other' }), 'fall-edit')).toBe(false);
     expect(isSentCampaignConflict(new ApiError('UNAUTHORIZED', 'Not allowed.', details), 'fall-edit')).toBe(false);
   });
+});
+
+
+describe('customer agent API integration', () => {
+  it('advances the persisted version through the customer session without browser bearer credentials', async () => {
+    const task = { id: 'task-1', customerId: 'maya', version: 0, state: 'queued' };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, data: task })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, data: { ...task, version: 1, state: 'running' } })));
+    vi.stubGlobal('fetch', fetchMock);
+    const created = await createCustomerAgentTask('create-task-001');
+    const advanced = await advanceCustomerAgentTask(created.data.id, created.data.version, 'advance-task-001');
+    expect(advanced.data.version).toBe(1);
+    expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/v1/customer-agent/tasks/task-1/advance', expect.objectContaining({
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedVersion: 0, idempotencyKey: 'advance-task-001' }),
+    }));
+  });
+
+  it('reads the outgoing draft and preserves its unsent delivery state', async () => {
+    const draft = { taskId: 'task-1', customerId: 'maya', state: 'draft', message: 'Maya, a wide-leg denim pick for you.', delivery: { state: 'not_configured', reason: 'Connect an SMS sender.' } };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, data: draft })));
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await getCustomerOutreachDraft('task-1');
+    expect(result.data).toEqual(draft);
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/customer-agent/tasks/task-1/outreach', expect.objectContaining({ method: 'GET', credentials: 'same-origin' }));
+  });
+});
+
+
+it('sends only task version and the retained key, leaving Telegram recipient and message ownership on the server', async () => {
+  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, data: { id: 'receipt-1', taskId: 'task-1', customerId: 'maya', taskVersion: 2, status: 'accepted' } })));
+  vi.stubGlobal('fetch', fetchMock);
+  const result = await sendTelegramOutreach('task-1', 2, 'sms-stable-key-001');
+  expect(result.data.status).toBe('accepted');
+  expect(fetchMock).toHaveBeenCalledWith('/api/v1/customer-agent/tasks/task-1/outreach/telegram/send', expect.objectContaining({
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expectedVersion: 2, idempotencyKey: 'sms-stable-key-001' }),
+  }));
+});
+
+
+it('reads saved reasoning without a model call and generates only through an explicit task-scoped POST', async () => {
+  const result = { id: 'reasoning-1', taskId: 'task-1', customerId: 'maya', taskVersion: 2, status: 'ready' };
+  const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ ok: true, data: result }))));
+  vi.stubGlobal('fetch', fetchMock);
+  await getCustomerTaskReasoning('task-1');
+  await generateCustomerTaskReasoning('task-1', 2, 'reasoning-stable-key-001');
+  expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/v1/customer-agent/tasks/task-1/reasoning', expect.objectContaining({ method: 'GET', credentials: 'same-origin' }));
+  expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/v1/customer-agent/tasks/task-1/reasoning', expect.objectContaining({
+    method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expectedVersion: 2, idempotencyKey: 'reasoning-stable-key-001' }),
+  }));
+});
+
+
+it('uses the staff customer scope without changing the active session cookie', async () => {
+  const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ ok: true, data: {} }))));
+  vi.stubGlobal('fetch', fetchMock);
+  await getCustomerBrain('custom-customer-1');
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledWith('/api/v1/customers/custom-customer-1/agent/brain', expect.objectContaining({ method: 'GET', credentials: 'same-origin' }));
+});
+
+it('persists explicit customer context and updates using the returned revision', async () => {
+  const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ ok: true, data: {} }))));
+  vi.stubGlobal('fetch', fetchMock);
+  const input = { name: 'Alex', size: 'M', preferredStyles: ['minimal'], preferredColors: ['cream'], budgetCents: 10000, notes: 'Needs an everyday layer.', consented: true, idempotencyKey: 'context-save-001' };
+  await createCustomerContext(input);
+  await updateCustomerContext('alex', { ...input, expectedRevision: 3 });
+  expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/v1/customers', expect.objectContaining({ method: 'POST', body: JSON.stringify(input) }));
+  expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/v1/customers/alex/context', expect.objectContaining({ method: 'PUT', body: JSON.stringify({ ...input, expectedRevision: 3 }) }));
+});
+
+
+it('reads workflow activity from the server and applies only an explicitly versioned rule change', async () => {
+  const definition = { id: 'purchase_confirmation', name: 'Purchase confirmation', enabled: false, revision: 4 };
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, data: { workflows: [definition], signals: { completedPurchases: 3, confirmationsAccepted: 2 }, proposals: [] } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, data: { ...definition, enabled: true, revision: 5 } })));
+  vi.stubGlobal('fetch', fetchMock);
+  const workspace = await getWorkflowWorkspace();
+  expect(workspace.data.signals.completedPurchases).toBe(3);
+  const update = await updateWorkflowDefinition('purchase_confirmation', { expectedRevision: 4, enabled: true, idempotencyKey: 'workflow-apply-001' });
+  expect(update.data.revision).toBe(5);
+  expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/v1/workflows/purchase_confirmation', expect.objectContaining({ method: 'PUT', credentials: 'same-origin', body: JSON.stringify({ expectedRevision: 4, enabled: true, idempotencyKey: 'workflow-apply-001' }) }));
+});
+
+it('surfaces a server role rejection instead of reporting a workflow as applied', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: false, error: { code: 'UNAUTHORIZED', message: 'Only managers can apply workflow changes.' } }), { status: 403 })));
+  await expect(updateWorkflowDefinition('personalized_followup', { expectedRevision: 2, enabled: true, idempotencyKey: 'workflow-operator-001' })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+});
+
+
+it('triggers promotion for the independently selected customer through the staff workflow endpoint', async () => {
+  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, data: { workflowId: 'promotion_recommendations', customerId: 'alex', status: 'skipped', reason: 'No messages.' } })));
+  vi.stubGlobal('fetch', fetchMock);
+  const result = await runPromotionWorkflow({ customerId: 'alex', idempotencyKey: 'promotion-stable-001' });
+  expect(result.data.status).toBe('skipped');
+  expect(fetchMock).toHaveBeenCalledWith('/api/v1/workflows/promotion_recommendations/run', expect.objectContaining({ method: 'POST', credentials: 'same-origin', body: JSON.stringify({ customerId: 'alex', idempotencyKey: 'promotion-stable-001' }) }));
+});
+
+
+it('loads shipment recovery as a read-only preview with manager approval required', async () => {
+  const preview = { customerId: 'priya', customerName: 'Priya Shah', state: 'proposed', scenario: 'shipment_delay', order: { orderId: 'order-1', productId: 'dress-burgundy-01', productName: 'Satin Midi Dress', totalCents: 11800, purchasedAt: '2026-10-28T20:00:00.000Z', color: 'burgundy' }, message: 'A matching alternative is available for review.', matches: [], requiresManagerApproval: true };
+  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, data: preview })));
+  vi.stubGlobal('fetch', fetchMock);
+  const result = await getShipmentRecoveryPreview('priya');
+  expect(result.data.order?.orderId).toBe('order-1');
+  expect(result.data.requiresManagerApproval).toBe(true);
+  expect(result.data.state).toBe('proposed');
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledWith('/api/v1/workflows/shipment_recovery/preview?customerId=priya', expect.objectContaining({ method: 'GET', credentials: 'same-origin' }));
 });
