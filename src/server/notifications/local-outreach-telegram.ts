@@ -72,6 +72,7 @@ type TelegramApi = {
 type LocalTelegramStore = {
   reserve(input: ReserveInput): Promise<unknown>;
   settle(input: SettleInput): Promise<unknown>;
+  noteIntro?(input: SettleInput): Promise<unknown>;
   get(input: GetInput): Promise<unknown>;
   resolveCallback(input: { orgId: 'northline'; chatHash: string; handleHash: string }): Promise<unknown>;
   childReserve(input: ChildReserveInput): Promise<unknown>;
@@ -90,6 +91,10 @@ const defaultStore: LocalTelegramStore = {
   settle: input => rpc('ambassadors_local_telegram_settle', {
     p_org: input.orgId, p_actor: input.actorId, p_task: input.taskId, p_key: input.idempotencyKey,
     p_fingerprint: input.fingerprint, p_status: input.status, p_message_id: input.messageId, p_error_code: input.errorCode,
+  }),
+  noteIntro: input => rpc('ambassadors_local_telegram_note_intro', {
+    p_org: input.orgId, p_actor: input.actorId, p_task: input.taskId, p_key: input.idempotencyKey,
+    p_fingerprint: input.fingerprint, p_message_id: input.messageId,
   }),
   get: input => rpc('ambassadors_local_telegram_get', { p_org: input.orgId, p_actor: input.actorId, p_task: input.taskId, p_id: input.id }),
   resolveCallback: input => rpc('ambassadors_local_telegram_resolve_callback', {
@@ -338,6 +343,8 @@ export function createLocalOutreachTelegramService(options: {
   cancelTask?: typeof cancelTask;
   store?: LocalTelegramStore;
   api?: TelegramApi;
+  beforeEffect?: () => Promise<void>;
+  afterEffect?: () => Promise<void>;
 } = {}) {
   const env = options.env ?? (() => process.env);
   const now = options.now ?? Date.now;
@@ -354,8 +361,16 @@ export function createLocalOutreachTelegramService(options: {
   const recordSelection = options.recordSelection ?? recordTelegramProductSelection;
   const advance = options.advanceTask ?? advanceTask;
   const cancel = options.cancelTask ?? cancelTask;
-  const store = options.store ?? defaultStore;
-  const api = options.api ?? createTelegramApi(fetch);
+  const sourceStore = options.store ?? defaultStore;
+  const store: LocalTelegramStore = { ...sourceStore,
+    settle: async input => { const result = await sourceStore.settle(input); await options.afterEffect?.(); return result; },
+    childSettle: async input => { const result = await sourceStore.childSettle(input); await options.afterEffect?.(); return result; },
+  };
+  const sourceApi = options.api ?? createTelegramApi(fetch);
+  const api: TelegramApi = { ...sourceApi,
+    sendMessage: async (...args) => { await options.beforeEffect?.(); return sourceApi.sendMessage(...args); },
+    sendPhoto: async (...args) => { await options.beforeEffect?.(); return sourceApi.sendPhoto(...args); },
+  };
 
   async function requireProactiveMessaging(principal: Principal): Promise<void> {
     if (!principal.customerId) throw new AppError('UNAUTHORIZED', 'A customer profile is required for proactive messaging.');
@@ -411,8 +426,8 @@ export function createLocalOutreachTelegramService(options: {
     let productCards: TelegramProductCard[] | undefined;
     let shoppingA2uiMessages: ShoppingSurfaceWire | undefined;
     if (task.state === 'input_required') {
-      if (env().OPENAI_API_KEY?.trim()) {
-        const reasoning = await readOptionalReasoning(principal, id);
+      const reasoning = await readOptionalReasoning(principal, id);
+      if (reasoning || env().OPENAI_API_KEY?.trim()) {
         if (!reasoning || reasoning.status !== 'ready' || reasoning.taskVersion !== task.version || !reasoning.result) {
           throw new AppError('CONFLICT', 'Finish current product reasoning before sending Telegram cards.');
         }
@@ -470,13 +485,21 @@ export function createLocalOutreachTelegramService(options: {
       throw new AppError('UNAUTHORIZED', 'The Telegram reservation is outside this customer task.');
     }
     if (!row.newlyReserved) {
-      if (row.status === 'accepted' && rendered.productCards?.length) await sendProductCards(principal, rendered.taskId, row.id, taskVersion, rendered.productCards);
+      if (row.status === 'accepted' && rendered.productCards?.length) {
+        const outcomes = await sendProductCards(principal, rendered.taskId, row.id, taskVersion, rendered.productCards);
+        if (outcomes.some(outcome => outcome !== 'accepted')) return { ...publicReceipt(row, config.recipientMasked), status: 'unknown', errorCode: 'TELEGRAM_CARD_RESULT_UNKNOWN' };
+      }
       return publicReceipt(row, config.recipientMasked);
     }
     let introMessageId: string;
     try {
       await requireProactiveMessaging(principal);
       introMessageId = (await api.sendMessage(config, rendered.message, inline)).messageId;
+      if (options.afterEffect) {
+        if (!store.noteIntro) throw new AppError('NOT_CONFIGURED', 'Durable intro outcome storage is required.');
+        await store.noteIntro({ ...reservationInput, status: 'accepted', messageId: introMessageId, errorCode: null });
+        await options.afterEffect();
+      }
     }
     catch (error) {
       if (error instanceof AppError && error.code === 'CONSENT_REQUIRED') {

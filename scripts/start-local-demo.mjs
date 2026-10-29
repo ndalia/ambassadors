@@ -14,6 +14,9 @@ const localEnv = { ...process.env };
 for (const key of Object.keys(localEnv)) if (key.startsWith('PG')) delete localEnv[key];
 const pgEnv = { ...localEnv, PGHOST: '127.0.0.1', PGPORT: pgPort, PGUSER: userInfo().username, PGDATABASE: database, PGCONNECT_TIMEOUT: '5' };
 const children = [];
+let stopping = false;
+let workflowWorkerRestartTimer;
+let workflowWorkerRestartAttempt = 0;
 
 function sql(input, target = database) {
   const result = spawnSync('psql', ['-X', '-qAt', '-v', 'ON_ERROR_STOP=1'], { input, encoding: 'utf8', env: { ...pgEnv, PGDATABASE: target } });
@@ -22,15 +25,41 @@ function sql(input, target = database) {
 }
 
 function stop() {
+  stopping = true;
+  if (workflowWorkerRestartTimer) clearTimeout(workflowWorkerRestartTimer);
   for (const child of children) child.kill('SIGTERM');
 }
 
-function launch(command, args, env) {
+function launch(command, args, env, policy = {}) {
   const child = spawn(command, args, { cwd: root, env, stdio: 'inherit' });
   children.push(child);
-  child.on('error', error => { console.error(error.message); stop(); process.exitCode = 1; });
-  child.on('exit', code => { if (code && !process.exitCode) { process.exitCode = code; stop(); } });
+  child.on('error', error => {
+    if (policy.onError) policy.onError(error);
+    else { console.error(error.message); stop(); process.exitCode = 1; }
+  });
+  child.on('exit', code => {
+    if (policy.onExit) policy.onExit(code);
+    else if (code && !process.exitCode) { process.exitCode = code; stop(); }
+  });
   return child;
+}
+
+function restartWorkflowWorker(env) {
+  if (stopping || workflowWorkerRestartTimer) return;
+  const delay = Math.min(1_000 * (2 ** workflowWorkerRestartAttempt), 8_000);
+  workflowWorkerRestartAttempt += 1;
+  workflowWorkerRestartTimer = setTimeout(() => {
+    workflowWorkerRestartTimer = undefined;
+    if (!stopping) launchWorkflowWorker(env);
+  }, delay);
+}
+
+function launchWorkflowWorker(env) {
+  if (stopping) return;
+  launch(process.execPath, ['scripts/workflow-worker.mjs'], env, {
+    onError: error => { console.error(`Workflow worker unavailable: ${error.message}`); restartWorkflowWorker(env); },
+    onExit: () => { restartWorkflowWorker(env); },
+  });
 }
 
 async function waitFor(url) {
@@ -69,10 +98,12 @@ try {
   sql(readFileSync(`${root}/scripts/local-staff-agent.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-workflows.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-task-reasoning.sql`, 'utf8'));
-  if (localEnv.AMBASSADORS_LOCAL_TELEGRAM_ENABLED === 'true') {
-    sql(readFileSync(`${root}/scripts/local-outreach-telegram.sql`, 'utf8'));
-    sql(readFileSync(`${root}/scripts/local-telegram-shopping.sql`, 'utf8'));
-  }
+  // These private Telegram tables are installed even when polling is disabled because durable job functions reference them.
+  sql(readFileSync(`${root}/scripts/local-outreach-telegram.sql`, 'utf8'));
+  sql(readFileSync(`${root}/scripts/local-telegram-shopping.sql`, 'utf8'));
+  const durableWorkflowsEnabled = localEnv.AMBASSADORS_DURABLE_WORKFLOWS_ENABLED?.trim().toLowerCase() !== 'false';
+  sql(readFileSync(`${root}/scripts/local-workflow-jobs.sql`, 'utf8'));
+  sql(`update ambassadors_local_workflow_jobs.config set enabled=${durableWorkflowsEnabled ? 'true' : 'false'} where id=true;`);
   if (args.includes('--reset') || args.includes('--reset-only')) {
     const reset = spawnSync(process.execPath, ['scripts/reset-demo.mjs', '--confirm-demo-reset'], { cwd: root, env: { ...localEnv, AMBASSADORS_DEMO_DATABASE_URL: `postgresql://${encodeURIComponent(pgEnv.PGUSER)}@127.0.0.1:${pgPort}/${database}` }, stdio: 'inherit' });
     if (reset.status !== 0) throw new Error('Local demo reset failed.');
@@ -83,7 +114,7 @@ try {
     const payload = Buffer.from(JSON.stringify({ role: 'service_role', exp: Math.floor(Date.now() / 1000) + 86400 })).toString('base64url');
     const unsigned = `${header}.${payload}`;
     const serviceToken = `${unsigned}.${createHmac('sha256', secret).update(unsigned).digest('base64url')}`;
-    const env = { ...localEnv, AMBASSADORS_AUTH_MODE: 'local', AMBASSADORS_LOCAL_DEMO: 'true', AMBASSADORS_CONTEXT_LAYER_ENABLED: 'true', AMBASSADORS_APP_ORIGIN: `http://127.0.0.1:${port}`, AMBASSADORS_SESSION_SECRET: randomBytes(48).toString('hex'), SUPABASE_URL: 'http://127.0.0.1:55433', SUPABASE_SERVICE_ROLE_KEY: serviceToken, AMBASSADORS_AGENT_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_AGENT_CUSTOMER_ID: 'maya', AMBASSADORS_AGENT_EXPIRES_AT: new Date(Date.now() + 86400000).toISOString(), AMBASSADORS_AGENT_ALLOW_PURCHASES: 'false', AMBASSADORS_POSTGREST_PORT: '55432', AMBASSADORS_PROXY_PORT: '55433', AMBASSADORS_TELEGRAM_WORKER_TOKEN: randomBytes(48).toString('hex') };
+    const env = { ...localEnv, AMBASSADORS_AUTH_MODE: 'local', AMBASSADORS_LOCAL_DEMO: 'true', AMBASSADORS_CONTEXT_LAYER_ENABLED: 'true', AMBASSADORS_DURABLE_WORKFLOWS_ENABLED: String(durableWorkflowsEnabled), AMBASSADORS_APP_ORIGIN: `http://127.0.0.1:${port}`, AMBASSADORS_SESSION_SECRET: randomBytes(48).toString('hex'), SUPABASE_URL: 'http://127.0.0.1:55433', SUPABASE_SERVICE_ROLE_KEY: serviceToken, AMBASSADORS_AGENT_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_AGENT_CUSTOMER_ID: 'maya', AMBASSADORS_AGENT_EXPIRES_AT: new Date(Date.now() + 86400000).toISOString(), AMBASSADORS_AGENT_ALLOW_PURCHASES: 'false', AMBASSADORS_POSTGREST_PORT: '55432', AMBASSADORS_PROXY_PORT: '55433', AMBASSADORS_TELEGRAM_WORKER_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_WORKFLOW_WORKER_TOKEN: randomBytes(48).toString('hex') };
     launch(postgrest, [], { ...env, PGRST_DB_URI: `postgresql://${encodeURIComponent(pgEnv.PGUSER)}@127.0.0.1:${pgPort}/${database}`, PGRST_DB_SCHEMAS: 'public', PGRST_JWT_SECRET: secret, PGRST_SERVER_HOST: '127.0.0.1', PGRST_SERVER_PORT: '55432', PGRST_DB_POOL: '5' });
     launch(process.execPath, ['scripts/local-postgrest-proxy.mjs'], env);
     // PostgREST needs an authenticated check because no anonymous role is enabled.
@@ -94,6 +125,7 @@ try {
     }
     launch(process.execPath, ['node_modules/next/dist/bin/next', 'dev', '--webpack', '--hostname', '127.0.0.1', '--port', port], env);
     await waitFor(`http://127.0.0.1:${port}/api/health`);
+    if (durableWorkflowsEnabled) launchWorkflowWorker(env);
     if (env.AMBASSADORS_LOCAL_TELEGRAM_ENABLED === 'true' && env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
       launch(process.execPath, ['scripts/telegram-poll.mjs'], env);
     }

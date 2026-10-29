@@ -80,7 +80,8 @@ export async function getOptionalTaskReasoning(principal: Principal, taskId: str
   catch (error) { if (error instanceof AppError && error.code === 'NOT_FOUND') return null; throw error; }
 }
 
-export async function generateTaskReasoning(principal: Principal, taskId: string, input: { expectedVersion: number; idempotencyKey: string }): Promise<CustomerTaskReasoning> {
+export async function generateTaskReasoning(principal: Principal, taskId: string, input: { expectedVersion: number; idempotencyKey: string },
+  effects: { beforeEffect?: () => Promise<void>; afterEffect?: () => Promise<void> } = {}): Promise<CustomerTaskReasoning> {
   if (!process.env.OPENAI_API_KEY?.trim()) throw new AppError('NOT_CONFIGURED', 'Configure the server OpenAI API key before requesting model analysis.');
   const current = await reasoningInput(principal, taskId);
   if (current.task.version !== input.expectedVersion) throw new AppError('CONFLICT', 'The recommendation task version changed.');
@@ -88,6 +89,8 @@ export async function generateTaskReasoning(principal: Principal, taskId: string
   const reserved = receiptSchema.safeParse(await rpc('ambassadors_local_reasoning_reserve', { ...scope, p_task_version: input.expectedVersion }));
   if (!reserved.success) throw new AppError('INTERNAL_ERROR', 'The model analysis reservation is invalid.');
   if (!reserved.data.newlyReserved) return view(reserved.data);
+  await effects.beforeEffect?.();
+  let outcome: CustomerTaskReasoning;
   try {
     const generated = resultSchema.parse(await generateOpenAIReasoning(current.input));
     if (generated.topProductId !== current.input.candidates[0].productId
@@ -98,12 +101,15 @@ export async function generateTaskReasoning(principal: Principal, taskId: string
     }
     const rechecked = await reasoningInput(principal, taskId);
     if (rechecked.task.version !== input.expectedVersion || rechecked.fingerprint !== current.fingerprint) throw new AppError('CONFLICT', 'The task changed during model analysis.');
-    return view(await rpc('ambassadors_local_reasoning_settle', { ...scope, p_status: 'ready', p_result: generated as OpenAIReasoningResult, p_error_code: null }));
+    outcome = view(await rpc('ambassadors_local_reasoning_settle', { ...scope, p_status: 'ready', p_result: generated as OpenAIReasoningResult, p_error_code: null }));
   } catch (error) {
     const changed = error instanceof AppError && ['CONFLICT', 'UNAUTHORIZED', 'NOT_FOUND', 'CONSENT_REQUIRED'].includes(error.code);
     const failed = changed || error instanceof z.ZodError || (error instanceof AppError && ['INVALID_INPUT', 'NOT_CONFIGURED'].includes(error.code));
     const validationCode = outputErrorCode(error);
-    return view(await rpc('ambassadors_local_reasoning_settle', { ...scope, p_status: failed ? 'failed' : 'unknown', p_result: null,
+    outcome = view(await rpc('ambassadors_local_reasoning_settle', { ...scope, p_status: failed ? 'failed' : 'unknown', p_result: null,
       p_error_code: changed ? 'TASK_CHANGED' : validationCode ?? (failed ? 'OPENAI_OUTPUT_INVALID' : 'OPENAI_RESULT_UNKNOWN') }));
   }
+  // Preserve the known provider result before rejecting an expired/cancelled job owner.
+  await effects.afterEffect?.();
+  return outcome;
 }

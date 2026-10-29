@@ -8,6 +8,7 @@ import * as agents from '../../../../server/agents/customer-agent';
 import { generateTaskReasoning } from '../../../../server/agents/task-reasoning';
 import { createLocalOutreachTelegramService } from '../../../../server/notifications/local-outreach-telegram';
 import { authorizePurchaseWorkflow, reservePurchaseWorkflow, sendPurchaseConfirmation, settlePurchaseWorkflow } from '../../../../server/workflows';
+import { durablePurchaseJobsEnabled, getPurchaseDispatch } from '../../../../server/workflow-jobs';
 
 const input = orderInput.omit({ customerId: true }).extend({ customerId: id.optional() }).strict();
 export const POST = (request: Request) => portalRequest<PortalOrderResult>(request, async principal => {
@@ -15,6 +16,15 @@ export const POST = (request: Request) => portalRequest<PortalOrderResult>(reque
   if (payload.customerId && payload.customerId !== principal.customerId) throw new AppError('UNAUTHORIZED', 'The purchase must belong to this storefront customer.');
   const order = await createSimulatedOrder({ customerId: principal.customerId!, orgId: principal.orgId, actor: 'customer', allowPurchases: true }, payload);
   if (order.run.state !== 'completed' || !order.receipt) return { order, outreach: { status: 'skipped', reason: 'Follow-up waits for a completed purchase.' } };
+  try {
+    const dispatch = await getPurchaseDispatch(principal, order.receipt.id);
+    if (dispatch.jobs.length || dispatch.mode === 'durable') return { order, workflowJobs: dispatch.jobs,
+      ...(dispatch.jobs.length ? {} : { outreach: { status: 'failed' as const, reason: 'The purchase completed; its durable workflow dispatch needs attention.' } }) };
+    if (dispatch.mode !== 'legacy' || durablePurchaseJobsEnabled()) return { order, workflowJobs: [],
+      outreach: { status: 'failed', reason: 'The purchase completed; workflow configuration needs attention before messages can run.' } };
+  } catch {
+    return { order, outreach: { status: 'failed', reason: 'The purchase completed; its workflow dispatch could not be verified. Messages were not started.' } };
+  }
   let confirmation: PortalOrderResult['confirmation'];
   try { confirmation = await sendPurchaseConfirmation(principal, order.receipt.id); }
   catch { confirmation = { status: 'failed', reason: 'The purchase completed, but its confirmation could not be delivered.' }; }

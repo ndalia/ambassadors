@@ -1,0 +1,11 @@
+.panel { margin: 24px 0 40px; padding: 24px; border: 1px solid #dfdcd3; background: #fffdf8; color: #343a40; }
+.panel h2 { margin: 0 0 18px; font-size: 21px; font-weight: 500; }
+.list { list-style: none; margin: 0; padding: 0; }
+.list li { padding: 14px 0; border-top: 1px solid #e9e5dc; }
+.list li > div { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.list strong { font-size: 14px; font-weight: 600; }
+.list span { font-size: 12px; color: #795a3e; }
+.list p, .note, .error { margin: 8px 0 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.note { color: #6f716e; }
+.error { color: #9b3f32; }
+@media (max-width: 500px) { .panel { padding: 18px; } .list li > div { align-items: flex-start; flex-direction: column; gap: 6px; } }

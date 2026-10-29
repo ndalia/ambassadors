@@ -36,6 +36,13 @@ describe('bounded persisted task reasoning', () => {
     expect(mocks.rpc.mock.invocationCallOrder[0]).toBeLessThan(mocks.generate.mock.invocationCallOrder[0]);
     expect(mocks.generate).toHaveBeenCalledWith(expect.objectContaining({ candidates: [expect.objectContaining({ productId: 'denim', priceCents: 8900 })] }));
   });
+  it('preserves a ready provider receipt before a lost workflow lease halts continuation', async () => {
+    const afterEffect = vi.fn(async () => { throw new AppError('CONFLICT', 'Workflow lease lost.'); });
+    await expect(generateTaskReasoning(principal, taskId, input, { afterEffect })).rejects.toMatchObject({ code: 'CONFLICT' });
+    const settlements = mocks.rpc.mock.calls.filter(call => call[0] === 'ambassadors_local_reasoning_settle');
+    expect(settlements).toHaveLength(1); expect(settlements[0]?.[1]).toMatchObject({ p_status: 'ready', p_result: result });
+    expect(mocks.rpc.mock.invocationCallOrder.at(-1)).toBeLessThan(afterEffect.mock.invocationCallOrder[0]!);
+  });
   it('replays persisted outcomes without another provider request', async () => {
     mocks.rpc.mockResolvedValue({ ...receipt, status: 'ready', result, newlyReserved: false });
     expect((await generateTaskReasoning(principal, taskId, input)).status).toBe('ready');

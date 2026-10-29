@@ -100,10 +100,20 @@ begin
   if not found then raise exception 'NOT_FOUND'; end if;
   if r.fingerprint<>p_fingerprint then raise exception 'CONFLICT'; end if;
   if r.status<>'sending' then return ambassadors_local_telegram.receipt_json(r,false); end if;
-  update ambassadors_local_telegram.receipts set status=p_status,provider_status=p_status,message_id=p_message_id,error_code=p_error_code,updated_at=clock_timestamp() where id=r.id returning * into r;
+  update ambassadors_local_telegram.receipts set status=p_status,provider_status=p_status,message_id=coalesce(p_message_id,message_id),error_code=p_error_code,updated_at=clock_timestamp() where id=r.id returning * into r;
   perform public.ambassadors_emit_event(p_org,null,'telegram_send_'||p_status,'customer','ok','telegram.send',null,null,
     'The local Telegram attempt has a persisted provider outcome.',jsonb_build_object('receiptId',r.id,'taskId',p_task,'status',p_status));
   return ambassadors_local_telegram.receipt_json(r,false);
+end $$;
+create or replace function public.ambassadors_local_telegram_note_intro(p_org text,p_actor text,p_task uuid,p_key text,p_fingerprint text,p_message_id text)
+returns void language plpgsql security invoker set search_path=pg_catalog,public as $$
+declare r ambassadors_local_telegram.receipts%rowtype;
+begin
+  if p_org is distinct from 'northline' or p_message_id is null or length(p_message_id)>128 then raise exception 'INVALID_INPUT'; end if;
+  select * into r from ambassadors_local_telegram.receipts where org_id=p_org and customer_id=p_actor and task_id=p_task and idempotency_key=p_key for update;
+  if not found then raise exception 'NOT_FOUND'; end if;
+  if r.fingerprint<>p_fingerprint or (r.message_id is not null and r.message_id<>p_message_id) then raise exception 'CONFLICT'; end if;
+  update ambassadors_local_telegram.receipts set message_id=p_message_id,provider_status='intro_accepted',updated_at=clock_timestamp() where id=r.id and status='sending';
 end $$;
 
 create or replace function public.ambassadors_local_telegram_get(p_org text,p_actor text,p_task uuid,p_id uuid)

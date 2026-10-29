@@ -7,6 +7,7 @@
     "demo": "node scripts/start-local-demo.mjs",
     "demo:inbox": "node scripts/seed-operator-inbox.mjs",
     "telegram:connect": "node scripts/connect-telegram.mjs",
+    "worker:workflows": "node scripts/workflow-worker.mjs",
     "eval:recommendations": "node scripts/evaluate-recommendations.mjs",
     "build": "next build --webpack",
     "start": "next start",

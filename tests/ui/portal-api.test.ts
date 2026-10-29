@@ -90,3 +90,10 @@ it('does not retry preference mutation if another customer session wins the race
   await expect(updatePortalPreferences({ customerId: 'maya', messagePreference: 'none', idempotencyKey: 'preference-1' })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
+
+it('rejects checkout workflow snapshots belonging to another customer before displaying them', async () => {
+  const fetchMock = vi.fn().mockResolvedValueOnce(response(session)).mockResolvedValueOnce(response(consent)).mockResolvedValueOnce(response({ ...order, order: { ...order.order, orderId: 'order-1' }, workflowJobs: [{ id: 'job-1', customerId: 'jordan', orderId: 'order-1' }] }));
+  vi.stubGlobal('fetch', fetchMock);
+  await expect(purchasePortalProduct('maya', product, true, { consentKey: 'consent-1', orderKey: 'order-1' })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+});

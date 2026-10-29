@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ customer: vi.fn(), order: vi.fn(), context: vi.fn(), generate: vi.fn(), rpc: vi.fn(), preference: vi.fn() }));
+const mocks = vi.hoisted(() => ({ customer: vi.fn(), order: vi.fn(), context: vi.fn(), generate: vi.fn(), rpc: vi.fn(), preference: vi.fn(), dispatch: vi.fn(), confirmation: vi.fn() }));
 vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', isDbConfigured: () => true, getDb: vi.fn(), rpc: mocks.rpc }));
 vi.mock('../../src/server/repositories/reads', () => ({ getCustomer: mocks.customer }));
 vi.mock('../../src/server/tools/commerce', () => ({ createSimulatedOrder: mocks.order }));
@@ -10,7 +10,8 @@ vi.mock('../../src/server/agents/customer-context', async () => {
 });
 vi.mock('../../src/server/agents/task-reasoning', () => ({ generateTaskReasoning: mocks.generate }));
 vi.mock('../../src/server/notifications/local-outreach-telegram', () => ({ createLocalOutreachTelegramService: vi.fn() }));
-vi.mock('../../src/server/workflows', () => ({ sendPurchaseConfirmation: async () => ({ status: 'skipped', reason: 'Customer opted out.' }),
+vi.mock('../../src/server/workflow-jobs', () => ({ durablePurchaseJobsEnabled: () => process.env.AMBASSADORS_DURABLE_WORKFLOWS_ENABLED === 'true', getPurchaseDispatch: mocks.dispatch }));
+vi.mock('../../src/server/workflows', () => ({ sendPurchaseConfirmation: mocks.confirmation,
   reservePurchaseWorkflow: vi.fn(), authorizePurchaseWorkflow: vi.fn(), settlePurchaseWorkflow: vi.fn() }));
 import { getPrincipal, issueSession } from '../../src/server/auth';
 import { issuePortalSession, resolvePortalPrincipal, PORTAL_COOKIE } from '../../src/server/portal';
@@ -28,6 +29,8 @@ beforeEach(async () => {
   const portal = await issuePortalSession('maya');
   cookies = `${issueSession('operator_demo').cookie.split(';')[0]}; ${portal.cookie.split(';')[0]}`;
   mocks.order.mockResolvedValue({ run: { id: 'run-id', state: 'completed' }, receipt: { id: 'receipt-id' } });
+  mocks.dispatch.mockResolvedValue({ mode: 'legacy', enabled: false, jobs: [] });
+  mocks.confirmation.mockResolvedValue({ status: 'skipped', reason: 'Customer opted out.' });
   mocks.context.mockResolvedValue({ messagePreference: 'none' });
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -58,6 +61,27 @@ describe('separate storefront customer authority', () => {
     expect((await response.json()).data).toMatchObject({ order: { run: { state: 'completed' } }, outreach: { status: 'skipped' } });
     expect(mocks.order).toHaveBeenCalledWith({ customerId: 'maya', orgId: 'northline', actor: 'customer', allowPurchases: true }, expect.anything());
     expect(mocks.generate).not.toHaveBeenCalled();
+  });
+  it('keeps existing durable jobs authoritative across flag changes and order replay', async () => {
+    mocks.dispatch.mockResolvedValue({ mode: 'durable', enabled: true, jobs: [{ id: 'saved-job', sourceReceiptId: 'receipt-id' }] });
+    for (const flag of ['false', 'true', 'false']) {
+      vi.stubEnv('AMBASSADORS_DURABLE_WORKFLOWS_ENABLED', flag);
+      const response = await order(request('orders', { productId: 'tee-black-01', qty: 1, authorizationToken: 'a'.repeat(40), idempotencyKey: 'portal-replay-001' }));
+      expect((await response.json()).data.workflowJobs).toEqual([{ id: 'saved-job', sourceReceiptId: 'receipt-id' }]);
+    }
+    expect(mocks.confirmation).not.toHaveBeenCalled(); expect(mocks.generate).not.toHaveBeenCalled();
+  });
+  it('records configuration drift or unreadable dispatch without inline provider fallback', async () => {
+    vi.stubEnv('AMBASSADORS_DURABLE_WORKFLOWS_ENABLED', 'true');
+    for (const dispatch of [{ mode: 'legacy', enabled: false, jobs: [] }, { mode: 'durable', enabled: true, jobs: [] }, { mode: 'blocked', enabled: true, jobs: [] }]) {
+      mocks.dispatch.mockResolvedValueOnce(dispatch);
+      const response = await order(request('orders', { productId: 'tee-black-01', qty: 1, authorizationToken: 'a'.repeat(40), idempotencyKey: 'portal-drift-001' }));
+      expect(response.status).toBe(200); expect((await response.json()).data.outreach.status).toBe('failed');
+    }
+    vi.stubEnv('AMBASSADORS_DURABLE_WORKFLOWS_ENABLED', 'false'); mocks.dispatch.mockRejectedValueOnce(new Error('DB unavailable'));
+    const response = await order(request('orders', { productId: 'tee-black-01', qty: 1, authorizationToken: 'a'.repeat(40), idempotencyKey: 'portal-drift-002' }));
+    expect((await response.json()).data.outreach.status).toBe('failed');
+    expect(mocks.confirmation).not.toHaveBeenCalled(); expect(mocks.generate).not.toHaveBeenCalled();
   });
   it('rejects caller prices and cross-origin mutations before commerce', async () => {
     const payload = { productId: 'tee-black-01', qty: 1, authorizationToken: 'a'.repeat(40), idempotencyKey: 'portal-order-001', priceCents: 1 };

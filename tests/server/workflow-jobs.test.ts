@@ -1,0 +1,87 @@
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+const m = vi.hoisted(() => ({ rpc: vi.fn(), customer: vi.fn(), bootstrap: vi.fn(), create: vi.fn(), getTask: vi.fn(), advance: vi.fn(), reasoning: vi.fn(), generate: vi.fn(), send: vi.fn(), preview: vi.fn(), config: vi.fn(), reserve: vi.fn(), authorize: vi.fn(), settle: vi.fn(), confirmation: vi.fn() }));
+vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', isDbConfigured: () => true, rpc: m.rpc }));
+vi.mock('../../src/server/repositories/reads', () => ({ getCustomer: m.customer }));
+vi.mock('../../src/server/agents/customer-agent', () => ({ bootstrap: m.bootstrap, createTask: m.create, getTask: m.getTask, advanceTask: m.advance }));
+vi.mock('../../src/server/agents/task-reasoning', () => ({ getOptionalTaskReasoning: m.reasoning, generateTaskReasoning: m.generate }));
+vi.mock('../../src/server/notifications/local-outreach-telegram', () => ({ createLocalOutreachTelegramService: () => ({ getStatus: m.config, getPreview: m.preview, send: m.send }) }));
+vi.mock('../../src/server/workflows', () => ({ reservePurchaseWorkflow: m.reserve, authorizePurchaseWorkflow: m.authorize, settlePurchaseWorkflow: m.settle, sendPurchaseConfirmation: m.confirmation }));
+import { processNextWorkflowJob, controlWorkflowJob, getPurchaseDispatch } from '../../src/server/workflow-jobs';
+const customer = { actorId: 'maya', customerId: 'maya', role: 'customer' as const, orgId: 'northline' as const, expiresAt: Date.now() + 60000 };
+const base = { id: 'job-id', customerId: 'maya', workflowId: 'personalized_followup', sourceReceiptId: 'source-receipt', state: 'running' };
+let claim: any;
+let claims: string[];
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubEnv('AMBASSADORS_DURABLE_WORKFLOWS_ENABLED', 'true'); vi.stubEnv('AMBASSADORS_AUTH_MODE', 'local'); vi.stubEnv('AMBASSADORS_LOCAL_DEMO', 'true'); vi.stubEnv('AMBASSADORS_APP_ORIGIN', 'http://127.0.0.1:3000'); vi.stubEnv('OPENAI_API_KEY', 'mock-only-key');
+  claim = { job: { ...base }, fence: 1, leaseOwner: 'owner', data: { taskId: 'task-id', taskVersion: 2 }, modelStarted: false, deliveryStarted: false, effectInflight: false };
+  claims = [];
+  m.rpc.mockImplementation(async (name: string, args: any) => {
+    claims.push(name);
+    if (name.endsWith('_claim')) return structuredClone(claim);
+    if (name.endsWith('_guard')) return structuredClone(claim);
+    if (name.endsWith('_checkpoint')) { claim.data = { ...claim.data, ...args.p_data }; if (args.p_state) claim.job.state = args.p_state; return structuredClone(claim); }
+    if (name.endsWith('_detail')) return { job: claim.job, events: [] };
+    throw new Error(`Unexpected RPC ${name}`);
+  });
+  m.customer.mockResolvedValue({ id: 'maya', consented: true });
+  m.getTask.mockResolvedValue({ id: 'task-id', version: 2, state: 'input_required', stale: false });
+  m.reasoning.mockResolvedValue({ id: 'ready-receipt', status: 'ready' });
+  m.generate.mockResolvedValue({ id: 'new-reasoning', status: 'ready' });
+  m.config.mockReturnValue({ configured: true });
+  m.preview.mockResolvedValue({ productCards: [{ productId: 'product-a' }, { productId: 'product-b' }] });
+  m.reserve.mockResolvedValue({ id: 'workflow-receipt', status: 'sending', newlyReserved: true });
+  m.authorize.mockResolvedValue(true); m.send.mockResolvedValue({ id: 'telegram-receipt', status: 'accepted' });
+  m.confirmation.mockResolvedValue({ status: 'accepted', receiptId: 'confirmation-receipt' });
+});
+afterEach(() => vi.unstubAllEnvs());
+describe('durable purchase worker composition', () => {
+  it('resumes saved ready reasoning after restart without another model call or key', async () => {
+    vi.stubEnv('OPENAI_API_KEY', ''); claim.data.reasoningReady = true; claim.modelStarted = true;
+    expect(await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).toMatchObject({ state: 'accepted' });
+    expect(m.generate).not.toHaveBeenCalled(); expect(m.send).toHaveBeenCalledOnce();
+    expect(m.rpc).toHaveBeenCalledWith('ambassadors_local_workflow_job_checkpoint', expect.objectContaining({ p_data: expect.objectContaining({ requiredProductIds: ['product-a', 'product-b'] }) }));
+  });
+  it('checks policy before local preparation and never runs an ineligible job', async () => {
+    m.rpc.mockImplementation(async (name: string) => name.endsWith('_claim') ? claim : { ...claim, job: { ...claim.job, state: 'skipped' } });
+    expect((await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).state).toBe('skipped');
+    expect(m.customer).not.toHaveBeenCalled(); expect(m.generate).not.toHaveBeenCalled(); expect(m.send).not.toHaveBeenCalled();
+  });
+  it('never sends a different task for another unresolved workflow reservation', async () => {
+    m.reserve.mockResolvedValue({ id: 'legacy-workflow', status: 'sending', newlyReserved: false });
+    expect((await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).state).toBe('needs_attention');
+    expect(m.send).not.toHaveBeenCalled();
+  });
+  it('stops before provider work on changed task/brain and never repeats unknown model output', async () => {
+    m.getTask.mockResolvedValue({ id: 'task-id', version: 2, state: 'input_required', stale: true });
+    expect((await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).state).toBe('failed');
+    expect(m.generate).not.toHaveBeenCalled(); expect(m.send).not.toHaveBeenCalled();
+    claim.job.state = 'running'; m.getTask.mockResolvedValue({ id: 'task-id', version: 2, state: 'input_required', stale: false }); m.reasoning.mockResolvedValue({ status: 'unknown' });
+    expect((await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).state).toBe('needs_attention');
+    expect(m.generate).not.toHaveBeenCalled(); expect(m.send).not.toHaveBeenCalled();
+  });
+  it('leaves uncertain Telegram cards for attention rather than claiming complete delivery', async () => {
+    m.send.mockResolvedValue({ id: 'telegram-receipt', status: 'unknown' });
+    expect((await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).state).toBe('needs_attention');
+    expect(m.settle).toHaveBeenCalledWith(expect.objectContaining({ customerId: 'maya', role: 'customer' }), expect.anything(), 'unknown', expect.anything());
+  });
+  it('does no work with no claim, enforces manager controls, and preserves local lookup failures', async () => {
+    m.rpc.mockResolvedValueOnce(null);
+    expect(await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).toEqual({ processed: false });
+    expect(() => controlWorkflowJob({ ...customer, role: 'operator' }, 'job-id', 'retry', { expectedVersion: 1, idempotencyKey: 'retry-key-001' })).toThrow('A manager must approve job controls.');
+    m.rpc.mockRejectedValueOnce(new Error('DB unavailable'));
+    await expect(getPurchaseDispatch(customer, 'receipt-id')).rejects.toThrow('DB unavailable');
+  });
+});
+// Explicit opt-in: these fixtures only run against the isolated loopback database and always roll back.
+describe.skipIf(process.env.AMBASSADORS_WORKFLOW_SQL_TESTS !== 'true')('local workflow database invariants', () => {
+  it('verifies real trigger, policy, recovery, fencing, dispatch and reset semantics', () => {
+    const sql = readFileSync(new URL('./workflow-jobs-regression.sql', import.meta.url), 'utf8');
+    const env: NodeJS.ProcessEnv = { ...process.env, PGHOST: '127.0.0.1', PGPORT: '54329', PGDATABASE: 'ambassadors_demo_20261028', PGUSER: 'neha' };
+    delete env.PGHOSTADDR; delete env.PGSERVICE; delete env.PGSERVICEFILE; delete env.PGOPTIONS;
+    const output = execFileSync('psql', ['-X', '-qAt', '-v', 'ON_ERROR_STOP=1'], { input: sql, env, encoding: 'utf8', timeout: 30000 });
+    expect(output).toContain('workflow SQL regression passed');
+  });
+});
