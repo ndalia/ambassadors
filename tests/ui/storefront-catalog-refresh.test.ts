@@ -22,7 +22,7 @@ beforeEach(() => {
   fetchMock.mockImplementation((path: string, input: RequestInit) => {
     if (path === '/api/portal/session') return ok({ customerId: JSON.parse(input.body as string).customerId, role: 'customer', expiresAt: '', simulated: true });
     if (path.startsWith('/api/portal/catalog-availability?')) { const customerId = new URLSearchParams(path.split('?')[1]).get('customerId')!; return deferStock ? deferStock(customerId) : stockError ? new Response(JSON.stringify({ ok: false, error: { code: 'NOT_CONFIGURED', message: 'Availability source unavailable' } }), { status: 503 }) : ok({ customerId, checkedAt: '2026-10-29T18:00:00Z', products: stock }); }
-    if (path.startsWith('/api/portal/order-requests?')) { const entry = Object.fromEntries(new URLSearchParams(path.split('?')[1])); return ok({ ...entry, checkedAt: '2026-10-29T18:00:00Z', recordedState: 'completed', current: { orderId: 'order-1', runId: 'run-1', state: 'completed', totalCents: 6800, receipt: { id: 'receipt-1', productId: entry.productId, runId: 'run-1', totalCents: 6800, status: 'completed', simulated: true, kind: 'simulated_order', completedAt: '2026-10-29T18:00:00Z' } } }); }
+    if (path.startsWith('/api/portal/order-requests?')) { const entry = Object.fromEntries(new URLSearchParams(path.split('?')[1])); return ok({ ...entry, checkedAt: '2026-10-29T18:00:00Z', closure: null, recordedState: 'completed', current: { orderId: 'order-1', runId: 'run-1', state: 'completed', totalCents: 6800, receipt: { id: 'receipt-1', productId: entry.productId, runId: 'run-1', totalCents: 6800, status: 'completed', simulated: true, kind: 'simulated_order', completedAt: '2026-10-29T18:00:00Z' } } }); }
     if (path === '/api/portal/catalog') return deferCatalog ? deferCatalog() : ok(catalog);
     if (path === '/api/portal/customers') return ok([{ id: 'maya', name: 'Maya Chen' }, { id: 'jordan', name: 'Jordan Lee' }]);
     if (path.startsWith('/api/portal/customer?')) return ok(context(new URLSearchParams(path.split('?')[1]).get('customerId')!));
@@ -107,7 +107,7 @@ it('keeps an uncertain submitted order recoverable after its product leaves reco
   const originalOrder = fetchMock.mock.calls.find(([path]) => path === '/api/portal/orders')![1].body;
   catalog = []; stock = []; await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Close confirmation"]')!.click()); expect(container.querySelectorAll('.shop-product')).toHaveLength(0);
-  const recovery = container.querySelector('[aria-label="Saved order requests"]'); expect(recovery?.textContent).toContain('Previously requested item'); expect(recovery?.textContent).toContain('never submit a purchase');
+  const recovery = container.querySelector('[aria-label="Saved order requests"]'); expect(recovery?.textContent).toContain('Previously requested item'); expect(recovery?.textContent).toContain('Neither action submits a purchase');
   await click('Check saved outcome');
   const orders = fetchMock.mock.calls.filter(([path]) => path === '/api/portal/orders'); expect(orders).toHaveLength(1); expect(orders[0][1].body).toBe(originalOrder); expect(fetchMock.mock.calls.filter(([path]) => path === '/api/portal/consents')).toHaveLength(1); expect(container.querySelector('[aria-label="Recovered order outcome"]')?.textContent).toContain('receipt-1');
 });

@@ -262,6 +262,12 @@ begin
   v_request := jsonb_build_object('payload', p_payload, 'retry', coalesce(p_retry, false));
   v_response := public.ambassadors_mutation_replay(p_org, 'order_attempt', v_key, v_request);
   if v_response is not null then return v_response; end if;
+  if current_setting('transaction_isolation')<>'read committed' then
+    raise exception using message='CONFLICT',detail='READ_COMMITTED_REQUIRED';
+  end if;
+  if exists(select 1 from ambassadors_local_portal_orders.closures where org_id=p_org and customer_id=v_customer_id and order_key=v_key) then
+    raise exception using message='CONFLICT',detail='REQUEST_ABANDONED';
+  end if;
 
   -- Recovery mutations share one lock order: case advisory/row, offer, then customer/product/consent/stock.
   -- This initial lookup only discovers the private binding; the token is validated under a row lock below.

@@ -11,7 +11,7 @@ export type Recommendation = { productId: ID; score: number; reason: string };
 export type RecommendationSet = { campaignId: ID; customerId: ID; generatedAt: string; recommendations: Recommendation[] };
 export type Campaign = { id: ID; title: string; message: string; status: 'draft' | 'sent' };
 export type CampaignLaunchReceipt = { campaignId: ID; eventIds: ID[]; customersTargeted: number; simulated: true };
-export type AgentEvent = { id: ID; runId: ID; type: 'requested' | 'tool_called' | 'tool_failed' | 'human_case_created' | 'human_resolved' | 'playbook_proposed' | 'playbook_approved' | 'completed' | 'failed'; actor: 'customer' | 'personal_agent' | 'brand_agent' | 'operator' | 'manager'; timestamp: string; summary: string; metadata?: Record<string, unknown> };
+export type AgentEvent = { id: ID; runId: ID; type: 'requested' | 'tool_called' | 'tool_failed' | 'human_case_created' | 'human_resolved' | 'playbook_proposed' | 'playbook_approved' | 'completed' | 'failed' | 'checkout_request_closed'; actor: 'customer' | 'personal_agent' | 'brand_agent' | 'operator' | 'manager'; timestamp: string; summary: string; metadata?: Record<string, unknown> };
 export type AgentRun = { id: ID; customerId: ID; state: 'requested' | 'running' | 'needs_human' | 'completed' | 'failed'; task: string; events: AgentEvent[]; receiptId?: ID };
 export type HumanCase = { id: ID; runId: ID; customerId: ID; failureCode: string; state: 'pending' | 'in_progress' | 'resolved'; productId: ID; summary: string; locationSuggestion?: string; operatorMinutes?: number; resolution?: string; evidence?: string };
 export type FulfillmentApproval = {
@@ -30,6 +30,7 @@ export type ActionReceipt = { id: ID; runId: ID; kind: 'simulated_order' | 'simu
 export type OrderAttempt = { run: AgentRun; orderId?: ID; receipt?: ActionReceipt; humanCase?: HumanCase };
 export type PortalOrderRequestOutcome = {
   customerId: ID; productId: ID; orderKey: string; checkedAt: string;
+  closure: { id: ID; closedAt: string } | null;
   recordedState: AgentRun['state'] | null;
   current: { orderId: ID; runId: ID; state: AgentRun['state']; totalCents: number; receipt: ActionReceipt | null } | null;
 };

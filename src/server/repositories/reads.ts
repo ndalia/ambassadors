@@ -81,7 +81,7 @@ function mapPlaybook(row: Record<string, unknown>): Playbook {
 
 const eventTypes = new Set<AgentEvent['type']>([
   'requested', 'tool_called', 'tool_failed', 'human_case_created', 'human_resolved',
-  'playbook_proposed', 'playbook_approved', 'completed', 'failed',
+  'playbook_proposed', 'playbook_approved', 'completed', 'failed', 'checkout_request_closed',
 ]);
 
 function mapEvent(row: Record<string, unknown>): AgentEvent {

@@ -281,3 +281,36 @@ This recovers recorded outcomes within the same browser tab. It does not resume 
 genuinely unrecorded command, restore lost approval authority, or safely declare an
 unconfirmed request abandoned. Hosted customer identity and merchant checkout
 remain separate rollout work. GitHub CI is still blocked from starting by billing.
+
+## Cycle 22 — safely close an unrecorded checkout
+
+The storefront can explicitly close a saved request whose outcome remains unknown.
+Closure reuses the original three-field journal and target order key. The server
+serializes closure with canonical checkout under the existing order lock: a known
+order returns its verified outcome; an unrecorded target receives a permanent,
+customer-scoped closure receipt. Every fresh canonical adapter checks that fence.
+Foreign customer closures do not reserve a global key. Existing committed replay
+remains first, and fresh non-READ-COMMITTED commerce fails closed.
+
+Only verified closure or known outcome retires matching regular and goodwill
+attempts. Old in-memory consent and confirmation are cleared; unrelated product
+confirmations and receipts survive deferred responses. Unknown close results keep
+the product blocked. Closing does not revoke consent or start another purchase.
+
+Verified locally on 2026-10-29 with Node 24: 1,322 tests passed, 108 environment
+skips; typecheck and production build passed. A disposable database ran fresh
+bootstrap and reinstall through the shared atomic two-owner installer, five real
+two-connection races, foreign-key collision isolation, agent/retry/recovery fences,
+privacy, ACL, exact replay and unchanged dashboard metrics. The corrected timestamp
+race proves the closure is newer than the waiting statement and checkedAt follows
+it. The disposable database was removed.
+
+Primary live HTTP checked one controlled closure, exact replay and GET recovery,
+known-order preservation, and authorization/body/query failures. Inventory and
+consent hashes, business counts and dashboard metrics stayed unchanged. One
+controlled validation closure and its matching append-only event remain as honest
+local evidence; their UUIDs are recorded privately, and audit protection remains
+enabled. No purchase, consent or provider call was initiated by those checks.
+The live browser check covered storefront rendering and the 375px confirmation
+baseline. Closure/reload/fresh-confirmation behavior was verified with mounted
+UI tests, not an invented browser journal. GitHub CI remains billing-blocked.
