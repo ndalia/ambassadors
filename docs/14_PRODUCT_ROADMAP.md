@@ -547,3 +547,36 @@ the temporary tab closed, retaining Manager/Alex. No workflow, model or message 
 started. GitHub CI job 123768497144 never started because of the account billing or
 spending restriction; the local checks above are the executed verification. No
 hosted deployment is claimed.
+
+## Cycle 32 — actor-bound recovery for individual experiences
+
+Manual experience submissions now carry the initiating staff actor as a required
+consistency precondition. The authenticated session still supplies authority and
+the SQL actor. A cookie-only role change in another tab is rejected before
+transport inspection or enqueue. The existing persona/customer request journal
+retains its exact key on actor mismatch and on every failed recovery attempt;
+only a verified successful replay settles an uncertain original submission.
+
+A mounted-control regression using actual routes and local issued cookies
+reproduced two terminal commands from one lost Operator response retried under a
+Manager cookie. With the fence, the second attempt returns 403 without another
+enqueue. Returning to Operator replays the original command. Additional cases
+cover fresh mismatch, role navigation/full remount, same-actor replay and a
+temporary definitive recovery failure. Independent review found a stale second
+tab could adopt another tab's key through its fresh-request button, then discard
+it after a definitive failure. A new regression reproduced that deletion; adopted
+keys now count as recovery without adding a storage listener or abstraction.
+RPC/provider-status transports are mocked; no real messages are involved.
+Final combined Node 24 verification passed 1,469 tests
+with 109 environment skips, production build, sequential typecheck and diff check.
+No SQL change is required.
+
+Actual HTTP against the original local runtime denied the other staff actor with
+403 and missing expected actor with 400. Two matching-actor replays returned the
+exact previously retained skipped command. Full command, audit-event, order,
+model-receipt and workflow-job table fingerprints stayed unchanged. No new
+command, model or message was created. The proof passed again on final source
+a491320. Astra cleared that exact implementation after the adopted-key repair.
+GitHub CI job 123773943414 never started due to the account billing/spending
+restriction, independently of the passing local checks. Hosted deployment is
+outside this verification.

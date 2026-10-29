@@ -10,7 +10,7 @@ import { generateTaskReasoning, getOptionalTaskReasoning } from './agents/task-r
 import { createLocalOutreachTelegramService } from './notifications/local-outreach-telegram';
 import { resolveTelegramContact } from './notifications/telegram-contacts';
 
-export const customerExperienceInput = z.object({ customerId: id, idempotencyKey }).strict();
+export const customerExperienceInput = z.object({ customerId: id, idempotencyKey, expectedActorId: z.enum(['operator_demo', 'manager_demo']) }).strict();
 const timestamp = z.string().datetime({ offset: true });
 const state = z.enum(['queued', 'running', 'accepted', 'skipped', 'failed', 'needs_attention', 'cancelled']);
 const reason = z.enum(['CONSENT_REQUIRED', 'PROMOTIONS_DISABLED', 'CONTACT_UNAVAILABLE', 'CONTACT_CHANGED', 'STALE_RECOMMENDATION',
@@ -40,6 +40,7 @@ function access(principal: Principal) {
 }
 export async function enqueueCustomerExperience(request: Request, principal: Principal, input: z.infer<typeof customerExperienceInput>): Promise<CustomerExperience> {
   access(principal); const parsed = customerExperienceInput.parse(input);
+  if (parsed.expectedActorId !== principal.actorId) throw new AppError('UNAUTHORIZED', 'The signed-in role changed. Switch away and back to the original role, then recover this experience.', { reason: 'WORKSPACE_ACTOR_CHANGED' });
   const status = createLocalOutreachTelegramService().getStatus(request); const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   let raw: unknown;
   try {

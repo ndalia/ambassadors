@@ -213,9 +213,9 @@ it('surfaces a server role rejection instead of reporting a workflow as applied'
 it('triggers promotion for the independently selected customer through the shared durable command endpoint', async () => {
   const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, data: { customerId: 'alex', state: 'skipped', reasonCode: 'PROMOTIONS_DISABLED' } })));
   vi.stubGlobal('fetch', fetchMock);
-  const result = await enqueueCustomerExperience({ customerId: 'alex', idempotencyKey: 'promotion-stable-001' });
+  const result = await enqueueCustomerExperience({ customerId: 'alex', idempotencyKey: 'promotion-stable-001', expectedActorId: 'operator_demo' });
   expect(result.data.state).toBe('skipped');
-  expect(fetchMock).toHaveBeenCalledWith('/api/v1/customer-experiences', expect.objectContaining({ method: 'POST', credentials: 'same-origin', body: JSON.stringify({ customerId: 'alex', idempotencyKey: 'promotion-stable-001' }) }));
+  expect(fetchMock).toHaveBeenCalledWith('/api/v1/customer-experiences', expect.objectContaining({ method: 'POST', credentials: 'same-origin', body: JSON.stringify({ customerId: 'alex', idempotencyKey: 'promotion-stable-001', expectedActorId: 'operator_demo' }) }));
 });
 
 
