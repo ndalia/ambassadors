@@ -564,3 +564,13 @@ export type WorkerHealth = {
   lastDispatch: { queue: WorkerQueueId; outcome: 'idle' | 'processed' | 'error'; errorCode: 'HTTP_ERROR' | 'TIMEOUT' | 'INVALID_RESPONSE' | 'TRANSPORT_ERROR' | null; observedAt: string } | null;
   queues: Array<{ id: WorkerQueueId; enabled: boolean; queued: number; running: number; expiredLeases: number; needsAttention: number; oldestQueuedAt: string | null }>;
 };
+
+export type StockIngressDiagnostic = {
+  id: ID;
+  receivedAt: string;
+  capability: 'stock_adjustments';
+  stage: 'validation';
+  reason: 'INVALID_INPUT';
+  httpStatus: 400;
+};
+export type StockIngressDiagnostics = { asOf: string; limit: 20; entries: StockIngressDiagnostic[] };

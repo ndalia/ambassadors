@@ -1717,3 +1717,31 @@ snapshots preserve it. Staff GET returns the latest process's lastDispatch.
 Worker validates HTTP200 envelope ok:true plus boolean data.processed; malformed
 JSON/envelope is INVALID_RESPONSE. The visible dispatch result is distinct from
 liveness and business success. No request/provider bodies or raw errors are saved.
+
+## C21 ADR: bounded stock-ingress validation diagnostics
+
+Integrator-approved additive local extension. After assertZapierRequest succeeds
+for stock_adjustments, POST /api/integrations/zapier/stock-adjustments records only
+AppError INVALID_INPUT thrown by strict query/body/schema validation BEFORE the
+applyZapierStockAdjustment call. The domain call is outside this catch. No 403,
+404, 409, 500, disabled integration, or unauthenticated attempt is recorded here.
+
+Each safe record is StockIngressDiagnostic: database-generated UUID and receivedAt,
+fixed capability stock_adjustments, stage validation, reason INVALID_INPUT and
+HTTP status 400. No payload, header, arbitrary identifier, exception, SQL detail,
+or caller time is accepted or stored. A separate private RPC appends and prunes
+under one serialization lock, retaining at most the latest 20 total records.
+Append takes no caller parameters and returns the saved diagnostic. The recorder
+validates that receipt before returning its ID. These are bounded best-effort
+observations, not immutable business receipts or a complete traffic audit.
+
+Only a confirmed saved record adds X-Ambassadors-Diagnostic-Id to the existing
+400 response. An unknown/failed append preserves the original 400 without that
+header. It never changes stock, revisions, orders, receipts or provider state.
+
+GET /api/workflows/stock-ingress-diagnostics accepts no query, requires Operator
+or Manager, and returns StockIngressDiagnostics in the existing result envelope.
+The fixed limit is 20, entries newest first, timestamps server-derived, no fixtures.
+Unavailable storage fails closed rather than returning an empty list. Staff history
+is explicitly bounded and best effort. UI offers inspection and existing mapping
+setup guidance only; no retry, resend, or mutation is added.
