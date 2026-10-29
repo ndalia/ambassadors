@@ -72,6 +72,17 @@ it('freezes an uncertain approval command and replays its exact payload even aft
   await click('Recover approval record'); const writes = fetchMock.mock.calls.filter((call) => call[0].startsWith('/api/portal/fulfillment-approvals/') && call[1].method === 'POST'); expect(writes).toHaveLength(2); expect(writes[0][1].body).toBe(writes[1][1].body); expect(container.textContent).toContain('Approval record saved'); expect(container.textContent).not.toContain('Recover approval record');
 });
 
+it('recovers a committed approval after structured INTERNAL_ERROR without issuing another grant', async () => {
+  let posts = 0; let grants = 0; let current = approval;
+  const fetchMock = vi.fn().mockImplementation(async (path: string, init: RequestInit) => {
+    if (path === '/api/portal/session') return session();
+    if (init.method === 'POST') { if (++posts === 1) { grants++; current = activeApproval; return new Response(JSON.stringify({ ok: false, error: { code: 'INTERNAL_ERROR', message: 'Connection lost after issuing approval.' } }), { status: 500, headers: { 'Content-Type': 'application/json' } }); } return ok(receipt); }
+    return list([current]);
+  }); vi.stubGlobal('fetch', fetchMock);
+  await act(async () => root.render(render())); await check(); await click('Approve existing request'); expect(container.textContent).toContain('Recover approval record');
+  await click('Recover approval record'); const writes = fetchMock.mock.calls.filter((call) => call[0].startsWith('/api/portal/fulfillment-approvals/') && call[1].method === 'POST'); expect(writes).toHaveLength(2); expect(writes[0][1].body).toBe(writes[1][1].body); expect(grants).toBe(1); expect(container.textContent).toContain('Approval record saved');
+});
+
 it('shows a saved receipt after the follow-up GET fails without claiming current approval authority', async () => {
   let issued = false; const fetchMock = vi.fn().mockImplementation(async (path: string, init: RequestInit) => {
     if (path === '/api/portal/session') return session();

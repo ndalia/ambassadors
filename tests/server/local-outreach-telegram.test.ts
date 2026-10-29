@@ -45,7 +45,7 @@ const fixtureContact = async (customer: string, purpose: 'transactional' | 'proa
   botDigest: createHash('sha256').update(env.TELEGRAM_BOT_TOKEN!).digest('hex'), chatId: env.TELEGRAM_CHAT_ID!, recipientLabel: '…4321',
 });
 
-function fixture(startTask: any = task, withShopping = false, initialMessagePreference: 'proactive' | 'transactional' | 'none' = 'proactive', modelKey = true) {
+function fixture(startTask: any = task, withShopping = false, initialMessagePreference: 'proactive' | 'transactional' | 'none' = 'proactive', modelKey = true, afterEffect?: () => Promise<void>) {
   let activeTask: any = startTask;
   let messagePreference = initialMessagePreference;
   const rows = new Map<string, Record<string, unknown>>();
@@ -55,6 +55,11 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
   let receiptCount = 0;
   let messageCount = 9000;
   const store = {
+    dispatchGuard: vi.fn(async () => true),
+    noteIntro: vi.fn(async (input: { idempotencyKey: string; messageId: string | null }) => {
+      const old = rows.get(input.idempotencyKey)!;
+      rows.set(input.idempotencyKey, { ...old, messageId: input.messageId, providerStatus: 'intro_accepted' });
+    }),
     reserve: vi.fn(async (input: { taskId: string; taskVersion: number; idempotencyKey: string; callbacks: Array<{ handleHash: string; sourceComponentId: string; actionName: string; expiresAt: string }> }) => {
       const previous = rows.get(input.idempotencyKey);
       if (previous) return { ...previous, newlyReserved: false };
@@ -68,7 +73,7 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
     }),
     settle: vi.fn(async (input: { idempotencyKey: string; status: string; messageId: string | null; errorCode: string | null }) => {
       const old = rows.get(input.idempotencyKey)!;
-      const row = { ...old, status: input.status, messageId: input.messageId, providerStatus: input.status, errorCode: input.errorCode, newlyReserved: false };
+      const row = { ...old, status: input.status, messageId: input.messageId ?? old.messageId, providerStatus: input.status, errorCode: input.errorCode, newlyReserved: false };
       rows.set(input.idempotencyKey, row);
       return row;
     }),
@@ -153,7 +158,7 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
       taskId: id, taskVersion: input.expectedVersion, customerId: 'maya', productId: input.productId,
       priceCents: shoppingCandidates.find(item => item.productId === input.productId)!.priceCents,
       state: 'selected' as const, purchaseApprovalRequired: true as const, createdAt: new Date(now).toISOString() })) as never,
-    advanceTask: advanceTask as never, cancelTask: cancelTask as never, store, api,
+    advanceTask: advanceTask as never, cancelTask: cancelTask as never, store, api, afterEffect,
   });
   return { service, store, api, advanceTask, cancelTask, callbacks, productCallbacks, childRows,
     get rows() { return rows; }, setTask(value: any) { activeTask = value; },
@@ -162,6 +167,62 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
 
 describe('local Telegram outreach', () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it('stops a stale intro before contacting Telegram', async () => {
+    const f = fixture();
+    f.store.dispatchGuard.mockResolvedValueOnce(false);
+    await expect(f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-stale-intro' })).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(f.api.sendMessage).not.toHaveBeenCalled();
+    expect(f.store.settle).toHaveBeenCalledWith(expect.objectContaining({ status: 'failed', errorCode: 'STALE_RECOMMENDATION' }));
+  });
+
+  it('checks each card again after an accepted intro', async () => {
+    const f = fixture(task, true);
+    f.store.dispatchGuard.mockResolvedValueOnce(true).mockResolvedValue(false);
+    const result = await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-stale-card' });
+    expect(f.api.sendMessage).toHaveBeenCalledOnce();
+    expect(f.api.sendPhoto).not.toHaveBeenCalled();
+    expect(result.status).toBe('failed');
+    expect(f.store.dispatchGuard.mock.calls).toHaveLength(4);
+  });
+
+  it('does not classify a post-send conflict as a stale precondition', async () => {
+    let calls = 0;
+    const f = fixture(task, false, 'proactive', true, async () => { if (++calls === 1) throw new AppError('CONFLICT', 'lease lost'); });
+    const result = await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-post-conflict' });
+    expect(f.api.sendMessage).toHaveBeenCalledOnce();
+    expect(result.status).toBe('unknown');
+    expect(f.rows.get('telegram-post-conflict')).toMatchObject({ messageId: '9001', status: 'unknown' });
+  });
+
+  it('does not overwrite a card outcome when settlement fails after sending', async () => {
+    const f = fixture(task, true);
+    f.store.childSettle.mockRejectedValueOnce(new AppError('CONFLICT', 'lease lost'));
+    await expect(f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-card-conflict' })).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(f.api.sendPhoto).toHaveBeenCalledOnce();
+    expect(f.store.childSettle).toHaveBeenCalledTimes(1);
+    expect(f.store.settle).not.toHaveBeenCalled();
+  });
+
+  it('persists a manual intro before a stale card reservation and never resends it', async () => {
+    const f = fixture(task, true);
+    f.store.childReserve.mockRejectedValueOnce(new AppError('CONFLICT', 'feedback changed'));
+    const input = { expectedVersion: 2, idempotencyKey: 'telegram-stale-after-intro' };
+    await expect(f.service.send(request(), taskId, input)).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(f.store.noteIntro).toHaveBeenCalledOnce();
+    expect(f.rows.get(input.idempotencyKey)).toMatchObject({ status: 'sending', messageId: '9001', providerStatus: 'intro_accepted' });
+    expect(f.api.sendPhoto).not.toHaveBeenCalled();
+    await f.service.send(request(), taskId, input);
+    expect(f.api.sendMessage).toHaveBeenCalledOnce();
+  });
+
+  it('uses settlement to retain the known intro ID when recording it fails', async () => {
+    const f = fixture();
+    f.store.noteIntro.mockRejectedValueOnce(new Error('storage failed'));
+    const result = await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-intro-proof-failure' });
+    expect(result.status).toBe('unknown');
+    expect(f.rows.get('telegram-intro-proof-failure')).toMatchObject({ status: 'unknown', messageId: '9001' });
+  });
 
   it('renders canonical A2UI and sends only the exact server draft to the configured chat', async () => {
     const f = fixture();

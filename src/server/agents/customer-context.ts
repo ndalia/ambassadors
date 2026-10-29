@@ -8,6 +8,7 @@ import { idempotencyKey } from '../validation';
 import { getCatalogWithStock } from '../repositories/reads';
 import { rankRecommendations } from '../domain/recommendation-ranking';
 import { applyPurchaseSignals } from '../domain/purchase-signals';
+import { getRecommendationFeedback, recommendationFeedbackSignals } from './recommendation-feedback';
 
 export { applyPurchaseSignals } from '../domain/purchase-signals';
 
@@ -33,21 +34,29 @@ function access(principal: Principal, customerId?: string, mutation = false) {
   }
 }
 
-export async function getCustomerContext(principal: Principal, customerId: string): Promise<CustomerContextView> {
+export async function getCustomerRecommendationSnapshot(principal: Principal, customerId: string) {
   access(principal, customerId);
-  const saved = await rpc<Omit<CustomerContextView, 'recommendations'>>('ambassadors_local_context_get', {
+  const saved = await rpc<Omit<CustomerContextView, 'recommendations' | 'feedbackRevision'>>('ambassadors_local_context_get', {
     p_org: principal.orgId, p_actor: principal.actorId, p_customer: customerId,
   });
   const allInventory = await getCatalogWithStock();
+  const feedback = await getRecommendationFeedback(principal, customerId);
+  const feedbackSignals = recommendationFeedbackSignals(feedback, allInventory);
   const purchaseHistory = saved.purchaseHistory ?? [];
   const signals = applyPurchaseSignals(saved.customer, purchaseHistory, allInventory);
   const inventory = signals.inventory.filter(item => item.product.priceCents <= saved.customer.budgetCents && item.onlineQty + item.storeQty > 0);
-  const ranked = rankRecommendations(signals.customer, inventory);
+  const ranked = rankRecommendations(signals.customer, inventory, feedbackSignals);
   const recommendations = ranked.provenance.map(item => ({
     product: inventory.find(row => row.product.id === item.productId)!.product,
     score: item.score, reason: item.reason, factors: item.scoreComponents,
   }));
-  return { ...saved, purchaseHistory, messagePreference: saved.messagePreference ?? 'proactive', recommendations };
+  const context: CustomerContextView = { ...saved, purchaseHistory, messagePreference: saved.messagePreference ?? 'proactive',
+    feedbackRevision: feedback.revision, recommendations };
+  return { context, inventory: allInventory, feedback: feedbackSignals };
+}
+
+export async function getCustomerContext(principal: Principal, customerId: string): Promise<CustomerContextView> {
+  return (await getCustomerRecommendationSnapshot(principal, customerId)).context;
 }
 
 export const customerMessagingInput = z.object({ messagePreference: z.enum(['proactive', 'transactional', 'none']), idempotencyKey }).strict();

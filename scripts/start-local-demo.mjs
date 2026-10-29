@@ -116,6 +116,7 @@ try {
     console.log('Initialized isolated local demo database.');
   }
   sql(readFileSync(`${root}/scripts/local-customer-context.sql`, 'utf8'));
+  sql(readFileSync(`${root}/scripts/local-recommendation-feedback.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-zapier-customer-updates.sql`, 'utf8'));
   const zapierCustomerUpdatesEnabled = localEnv.AMBASSADORS_ZAPIER_CUSTOMER_UPDATES_ENABLED === 'true'
     && typeof localEnv.AMBASSADORS_ZAPIER_TOKEN === 'string' && localEnv.AMBASSADORS_ZAPIER_TOKEN.length >= 32

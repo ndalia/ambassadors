@@ -47,7 +47,7 @@ describe('Telegram contact-bound transport', () => {
       contactId: input.contactId, contactRevision: input.contactRevision, contactPurpose: input.contactPurpose, status: input.status,
       messageId: input.messageId, providerStatus: input.status, errorCode: input.errorCode,
       createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }));
-    const store = { getOffset: vi.fn(), setOffset: vi.fn(), get: vi.fn(), childReserve: vi.fn(), childSettle: vi.fn(), resolveCallback: vi.fn(), resolveProductCallback: vi.fn(),
+    const store = { getOffset: vi.fn(), setOffset: vi.fn(), get: vi.fn(), childReserve: vi.fn(), childSettle: vi.fn(), resolveCallback: vi.fn(), resolveProductCallback: vi.fn(), noteIntro: vi.fn(),
       reserve: vi.fn(async () => ({ id: '44444444-4444-4444-8444-444444444444', taskId, customerId: 'maya', taskVersion: 2,
         contactId: '22222222-2222-4222-8222-222222222222', contactRevision: 1, contactPurpose: 'transactional_and_proactive', status: 'sending', messageId: null,
         providerStatus: null, errorCode: null, createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString(), newlyReserved: true })), settle };

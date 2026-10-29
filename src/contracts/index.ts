@@ -181,6 +181,7 @@ export type CustomerContextView = {
   customer: Customer;
   notes: string;
   revision: number;
+  feedbackRevision: number;
   updatedAt: string;
   source: string;
   messagePreference: 'proactive' | 'transactional' | 'none';
@@ -189,8 +190,14 @@ export type CustomerContextView = {
     product: Product;
     score: number;
     reason: string;
-    factors: { style: number; color: number; budget: number; sale: number; stock: number };
+    factors: { style: number; color: number; budget: number; sale: number; stock: number; feedback: number };
   }[];
+};
+
+export type RecommendationFeedbackValue = 'more_like_this' | 'not_for_me';
+export type RecommendationFeedbackWorkspace = {
+  customerId: ID; revision: number;
+  feedback: { productId: ID; productName: string; value: RecommendationFeedbackValue; updatedAt: string }[];
 };
 
 export type PortalOrderResult = {

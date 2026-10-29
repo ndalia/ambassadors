@@ -66,6 +66,16 @@ it('holds unknown review payload and key until exact command recovery confirms t
   const writes = fetchMock.mock.calls.filter((call) => call[1].method === 'POST'); expect(writes).toHaveLength(2); expect(writes[0][1].body).toBe(writes[1][1].body); expect(container.textContent).toContain('Manager reviewed; send outcome still unknown'); expect(container.querySelector('form')).toBeNull();
 });
 
+it('retains a committed investigation command after structured INTERNAL_ERROR and recovers the same record', async () => {
+  let writes = 0; let acknowledgments = 0; let current = uncertain;
+  const fetchMock = vi.fn().mockImplementation(async (_path: string, init: RequestInit) => {
+    if (init.method === 'POST') { if (++writes === 1) { acknowledgments++; return new Response(JSON.stringify({ ok: false, error: { code: 'INTERNAL_ERROR', message: 'Connection lost after recording the investigation.' } }), { status: 500, headers: { 'Content-Type': 'application/json' } }); } current = acknowledged; return ok(acknowledged); }
+    return ok(current);
+  }); vi.stubGlobal('fetch', fetchMock);
+  await act(async () => root.render(renderComposer())); await notes(acknowledged.review.notes!); await submitReview(); expect(container.textContent).toContain('Recover investigation record');
+  await click('Recover investigation record'); const posts = fetchMock.mock.calls.filter((call) => call[1].method === 'POST'); expect(posts).toHaveLength(2); expect(posts[0][1].body).toBe(posts[1][1].body); expect(acknowledgments).toBe(1); expect(container.textContent).toContain('Manager reviewed; send outcome still unknown');
+});
+
 it('refreshes after acknowledgment so independently arriving accepted proof replaces the uncertain label', async () => {
   let current = uncertain;
   const fetchMock = vi.fn().mockImplementation(async (_path: string, init: RequestInit) => { if (init.method === 'POST') { current = accepted; return ok(acknowledged); } return ok(current); }); vi.stubGlobal('fetch', fetchMock);

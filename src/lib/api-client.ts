@@ -45,6 +45,12 @@ export class ApiError extends Error {
   }
 }
 
+const definitiveMutationDenials = new Set(['NOT_CONFIGURED', 'NOT_FOUND', 'INVALID_INPUT', 'UNAUTHORIZED', 'CONSENT_REQUIRED', 'INSUFFICIENT_STOCK', 'STORE_FULFILLMENT_RULE_MISSING', 'APPROVAL_REQUIRED', 'CONFLICT']);
+/** Only explicit denials establish that a command did not complete; other failures need same-command recovery. */
+export function isUncertainMutationError(error: unknown): boolean {
+  return !(error instanceof ApiError) || !definitiveMutationDenials.has(error.code);
+}
+
 export function isSentCampaignConflict(error: unknown, campaignId: string): error is ApiError {
   if (!(error instanceof ApiError) || error.code !== 'CONFLICT') return false;
   if (!error.details || typeof error.details !== 'object') return false;
@@ -219,6 +225,11 @@ export const getTelegramOutreachPreview = (taskId: string, customerId?: string) 
 export const getCustomerTaskReasoning = (taskId: string, customerId?: string) => request<import('../contracts').CustomerTaskReasoning>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/reasoning', customerId));
 export const generateCustomerTaskReasoning = (taskId: string, expectedVersion: number, idempotencyKey: string, customerId?: string) => request<import('../contracts').CustomerTaskReasoning>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/reasoning', customerId), { expectedVersion, idempotencyKey });
 export const getCustomerContext = (id: string) => request<import('../contracts').CustomerContextView>('/customers/' + encodeURIComponent(id) + '/context');
+export async function getCustomerRecommendationFeedback(customerId: string) {
+  const result = await request<import('../contracts').RecommendationFeedbackWorkspace>('/customers/' + encodeURIComponent(customerId) + '/recommendation-feedback');
+  if (result.data.customerId !== customerId) throw new ApiError('UNAUTHORIZED', 'The recommendation feedback does not match this customer.');
+  return result;
+}
 export const getZapierCustomerSource = (customerId: string) => request<import('../contracts').ZapierCustomerSource>('/integrations/zapier?customerId=' + encodeURIComponent(customerId));
 export const createCustomerContext = (input: import('../contracts').CustomerContextInput) => request<import('../contracts').CustomerContextView>('/customers', input);
 export const updateCustomerContext = (id: string, input: import('../contracts').CustomerContextInput & { expectedRevision: number }) => request<import('../contracts').CustomerContextView>('/customers/' + encodeURIComponent(id) + '/context', input, 'PUT');

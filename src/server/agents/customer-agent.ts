@@ -4,7 +4,8 @@ import { getCustomer, getCatalogWithStock } from '../repositories/reads';
 import { rankRecommendations } from '../domain/recommendation-ranking';
 import { AppError } from '../errors';
 import { isDbConfigured, ORG_ID, rpc } from '../db';
-import { applyPurchaseSignals, getCustomerContext } from './customer-context';
+import { applyPurchaseSignals, getCustomerRecommendationSnapshot } from './customer-context';
+import { getRecommendationFeedback, recommendationFeedbackSignals } from './recommendation-feedback';
 
 export type CustomerAgent = {
   id: string;
@@ -341,15 +342,18 @@ async function proposalsCheckpoint(
     ...(styles ? { preferredStyles: styles } : {}),
     ...(colors ? { preferredColors: colors } : {}),
   };
-  const allInventory = await getCatalogWithStock();
   const contextEnabled = process.env.AMBASSADORS_CONTEXT_LAYER_ENABLED === 'true'
     && process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true';
-  const signals = contextEnabled
-    ? applyPurchaseSignals(scopedCustomer, (await getCustomerContext(principal, customer.id)).purchaseHistory, allInventory)
+  const snapshot = contextEnabled ? await getCustomerRecommendationSnapshot(principal, customer.id) : null;
+  const allInventory = snapshot?.inventory ?? await getCatalogWithStock();
+  const feedback = snapshot?.feedback ?? (process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true'
+    ? recommendationFeedbackSignals(await getRecommendationFeedback(principal, customer.id), allInventory) : []);
+  const signals = snapshot
+    ? applyPurchaseSignals(scopedCustomer, snapshot.context.purchaseHistory, allInventory)
     : { customer: scopedCustomer, inventory: allInventory };
   const inventory = signals.inventory.filter(({ product, onlineQty, storeQty }) =>
     product.priceCents <= customer.budgetCents && (onlineQty > 0 || storeQty > 0));
-  const { recommendations } = rankRecommendations(signals.customer, inventory);
+  const { recommendations } = rankRecommendations(signals.customer, inventory, feedback);
   const prices = new Map(inventory.map(({ product }) => [product.id, product.priceCents]));
   return {
     step: 'proposals_ready',

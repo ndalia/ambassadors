@@ -3,6 +3,10 @@ const mocks = vi.hoisted(() => ({ rpc: vi.fn(), inventory: vi.fn() }));
 vi.mock('../../src/server/db', () => ({ rpc: mocks.rpc }));
 vi.mock('../../src/server/repositories/reads', () => ({ getCatalogWithStock: mocks.inventory }));
 import { applyPurchaseSignals, customerContextInput, getCustomerContext, saveCustomerContext } from '../../src/server/agents/customer-context';
+vi.mock('../../src/server/agents/recommendation-feedback', () => ({
+  getRecommendationFeedback: vi.fn(async (_principal: unknown, customerId: string) => ({ customerId, revision: 0, feedback: [] })),
+  recommendationFeedbackSignals: (feedback: { feedback: { productId: string; value: string }[] }, inventory: { product: { id: string } }[]) => feedback.feedback.map(item => ({ product: inventory.find(row => row.product.id === item.productId)!.product, value: item.value })),
+}));
 const operator = { actorId: 'operator_demo', role: 'operator' as const, orgId: 'northline' as const, expiresAt: Date.now() + 60_000 };
 const input = { name: 'Alex Rivera', preferredStyles: ['technical'], preferredColors: ['olive'], size: 'M', budgetCents: 10000,
   notes: 'Prefers practical layers.', consented: true, idempotencyKey: 'context-create-test' };

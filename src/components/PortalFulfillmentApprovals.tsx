@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FulfillmentApproval, FulfillmentApprovalReceipt } from '../contracts';
-import { ApiError, createIdempotencyKey, errorMessage } from '../lib/api-client';
+import { ApiError, createIdempotencyKey, errorMessage, isUncertainMutationError } from '../lib/api-client';
 import { approvePortalFulfillment, getPortalFulfillmentApprovals } from '../lib/client/portal-api';
 import { fulfillmentBlockedReason } from '../lib/client/fulfillment-approval';
 import { productVisuals } from '../fixtures/product-visuals';
@@ -87,7 +87,7 @@ export function PortalFulfillmentApprovals({ customerId }: { customerId: string 
       setReceipt(result); setPending(null); refreshAfter = true;
     } catch (reason) {
       if (!active.current || currentCustomer.current !== customerId) return;
-      const uncertain = !(reason instanceof ApiError) || ['NETWORK_ERROR', 'INVALID_RESPONSE', 'HTTP_ERROR'].includes(reason.code);
+      const uncertain = isUncertainMutationError(reason);
       setPending(uncertain ? command : null); setError(uncertain ? 'The approval result is not confirmed. Recover the same request to check its original record.' : errorMessage(reason));
       refreshAfter = !uncertain;
     } finally { if (active.current && currentCustomer.current === customerId) { busyRef.current = false; setBusy(false); if (refreshAfter) void refresh(true); } }

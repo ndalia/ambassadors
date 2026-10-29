@@ -93,6 +93,7 @@ type TelegramApi = {
   answerCallbackQuery(config: TelegramConfig, id: string, text: string): Promise<void>;
 };
 type LocalTelegramStore = {
+  dispatchGuard(input: { orgId: 'northline'; actorId: string; taskId: string; taskVersion: number; receiptId: string; fingerprint: string; child: boolean }): Promise<unknown>;
   reserve(input: ReserveInput): Promise<unknown>;
   settle(input: SettleInput): Promise<unknown>;
   noteIntro?(input: SettleInput): Promise<unknown>;
@@ -106,6 +107,10 @@ type LocalTelegramStore = {
 };
 
 const defaultStore: LocalTelegramStore = {
+  dispatchGuard: input => rpc('ambassadors_local_recommendation_dispatch_guard', {
+    p_org: input.orgId, p_actor: input.actorId, p_task: input.taskId, p_task_version: input.taskVersion,
+    p_receipt: input.receiptId, p_fingerprint: input.fingerprint, p_child: input.child,
+  }),
   reserve: input => rpc('ambassadors_local_telegram_reserve', {
     p_org: input.orgId, p_actor: input.actorId, p_task: input.taskId, p_task_version: input.taskVersion,
     p_key: input.idempotencyKey, p_fingerprint: input.fingerprint, p_chat_hash: input.chatHash,
@@ -413,11 +418,15 @@ export function createLocalOutreachTelegramService(options: {
     settle: async input => { const result = await sourceStore.settle(input); await options.afterEffect?.(); return result; },
     childSettle: async input => { const result = await sourceStore.childSettle(input); await options.afterEffect?.(); return result; },
   };
-  const sourceApi = options.api ?? createTelegramApi(fetch);
-  const api: TelegramApi = { ...sourceApi,
-    sendMessage: async (...args) => { await options.beforeEffect?.(); return sourceApi.sendMessage(...args); },
-    sendPhoto: async (...args) => { await options.beforeEffect?.(); return sourceApi.sendPhoto(...args); },
-  };
+  const api = options.api ?? createTelegramApi(fetch);
+
+  async function guardDispatch(principal: Principal, taskId: string, taskVersion: number, receiptId: string,
+    fingerprint: string, child: boolean, snapshot: ContactSnapshot) {
+    await options.beforeEffect?.();
+    await currentContact(principal.customerId!, 'proactive', snapshot);
+    const permitted = await store.dispatchGuard({ orgId: 'northline', actorId: principal.actorId, taskId, taskVersion, receiptId, fingerprint, child });
+    if (permitted !== true) throw new AppError('CONFLICT', 'The recommendation is no longer current.', { reason: 'STALE_RECOMMENDATION' });
+  }
 
   async function requireProactiveMessaging(principal: Principal): Promise<void> {
     if (!principal.customerId) throw new AppError('UNAUTHORIZED', 'A customer profile is required for proactive messaging.');
@@ -561,48 +570,45 @@ export function createLocalOutreachTelegramService(options: {
       }
       return publicReceipt(row, config.recipientMasked);
     }
-    let introMessageId: string;
+    let introMessageId: string | null = null;
+    let providerStarted = false;
     try {
       await requireProactiveMessaging(principal);
-      await currentContact(principal.customerId!, 'proactive', snapshot);
+      if (!store.noteIntro) throw new AppError('NOT_CONFIGURED', 'Intro outcome storage is required.');
+      await guardDispatch(principal, rendered.taskId, taskVersion, row.id, fingerprint, false, snapshot);
+      providerStarted = true;
       introMessageId = (await api.sendMessage(config, rendered.message, inline)).messageId;
-      if (options.afterEffect) {
-        if (!store.noteIntro) throw new AppError('NOT_CONFIGURED', 'Durable intro outcome storage is required.');
-        await store.noteIntro({ ...reservationInput, status: 'accepted', messageId: introMessageId, errorCode: null });
-        await options.afterEffect();
-      }
+      await store.noteIntro({ ...reservationInput, status: 'accepted', messageId: introMessageId, errorCode: null });
+      await options.afterEffect?.();
     }
     catch (error) {
-      if (error instanceof AppError && error.code === 'CONSENT_REQUIRED') {
+      if (!providerStarted && error instanceof AppError && error.code === 'CONSENT_REQUIRED') {
         const settled = receiptSchema.safeParse(await store.settle({ ...reservationInput, status: 'failed', messageId: null, errorCode: 'CONSENT_REQUIRED' }));
         if (!settled.success) throw new AppError('INTERNAL_ERROR', 'The Telegram reservation could not be closed after preference changed.');
         throw error;
       }
-      if (error instanceof AppError && error.code === 'CONFLICT') {
-        await store.settle({ ...reservationInput, status: 'failed', messageId: null, errorCode: 'CONTACT_CHANGED' });
+      if (!providerStarted && error instanceof AppError && error.code === 'CONFLICT') {
+        await store.settle({ ...reservationInput, status: 'failed', messageId: null,
+          errorCode: (error.details as { reason?: string } | undefined)?.reason === 'STALE_RECOMMENDATION' ? 'STALE_RECOMMENDATION' : 'CONTACT_CHANGED' });
+        throw error;
+      }
+      if (!providerStarted) {
+        await store.settle({ ...reservationInput, status: 'failed', messageId: null, errorCode: 'DISPATCH_GUARD_FAILED' });
         throw error;
       }
       const rejected = error instanceof TelegramApiError && error.definitive;
       return publicReceipt(await store.settle({ ...reservationInput, status: rejected ? 'failed' : 'unknown',
-        messageId: null, errorCode: rejected ? errorCode(error) : 'TELEGRAM_RESULT_UNKNOWN' }), config.recipientMasked);
+        messageId: introMessageId, errorCode: rejected ? errorCode(error) : 'TELEGRAM_RESULT_UNKNOWN' }), config.recipientMasked);
     }
     if (!rendered.productCards?.length) {
       return publicReceipt(await store.settle({ ...reservationInput, status: 'accepted', messageId: introMessageId, errorCode: null }), config.recipientMasked);
     }
-    let outcomes: Array<'accepted' | 'failed' | 'unknown'>;
-    try { outcomes = await sendProductCards(principal, rendered.taskId, row.id, taskVersion, rendered.productCards, snapshot); }
-    catch (error) {
-      if (error instanceof AppError && error.code === 'CONSENT_REQUIRED') {
-        const settled = receiptSchema.safeParse(await store.settle({ ...reservationInput, status: 'failed', messageId: null, errorCode: 'CONSENT_REQUIRED' }));
-        if (!settled.success) throw new AppError('INTERNAL_ERROR', 'The Telegram reservation could not be closed after preference changed.');
-      }
-      throw error;
-    }
+    const outcomes = await sendProductCards(principal, rendered.taskId, row.id, taskVersion, rendered.productCards, snapshot);
     const failed = outcomes.some(outcome => outcome === 'failed');
     const unknown = outcomes.some(outcome => outcome === 'unknown');
     const finalStatus = unknown ? 'unknown' : failed ? 'failed' : 'accepted';
     return publicReceipt(await store.settle({ ...reservationInput, status: finalStatus,
-      messageId: finalStatus === 'accepted' ? introMessageId : null,
+      messageId: introMessageId,
       errorCode: finalStatus === 'accepted' ? null : unknown ? 'TELEGRAM_CARD_RESULT_UNKNOWN' : 'TELEGRAM_CARD_FAILED' }), config.recipientMasked);
   }
 
@@ -647,9 +653,11 @@ export function createLocalOutreachTelegramService(options: {
     if (row.parentReceiptId !== parentId || row.productId !== card.productId || row.taskVersion !== taskVersion
       || row.customerId !== principal.customerId) throw new AppError('UNAUTHORIZED', 'The product card reservation is outside this task.');
     if (!row.newlyReserved) return childOutcome.parse(row.status);
+    let providerStarted = false;
     try {
       await requireProactiveMessaging(principal);
-      await currentContact(principal.customerId!, 'proactive', snapshot);
+      await guardDispatch(principal, taskId, taskVersion, row.id, fingerprint, true, snapshot);
+      providerStarted = true;
       const sent = card.imageUrl
         ? await api.sendPhoto(config, card.imageUrl, caption, keyboard)
         : await api.sendMessage(config, caption, keyboard);
@@ -658,10 +666,21 @@ export function createLocalOutreachTelegramService(options: {
       if (!settled.success) throw new AppError('INTERNAL_ERROR', 'The Telegram product card result could not be persisted.');
       return childOutcome.parse(settled.data.status);
     } catch (error) {
-      if (error instanceof AppError && error.code === 'CONSENT_REQUIRED') {
+      if (!providerStarted && error instanceof AppError && error.code === 'CONFLICT') {
+        const settled = childReceiptSchema.safeParse(await store.childSettle({ orgId: 'northline', actorId: principal.actorId,
+          taskId: row.taskId, id: row.id, status: 'failed', messageId: null, errorCode: 'STALE_OR_CONTACT_CHANGED', ...snapshot }));
+        if (!settled.success) throw new AppError('INTERNAL_ERROR', 'The product card reservation could not be closed after it became stale.');
+        return 'failed';
+      }
+      if (!providerStarted && error instanceof AppError && error.code === 'CONSENT_REQUIRED') {
         const settled = childReceiptSchema.safeParse(await store.childSettle({ orgId: 'northline', actorId: principal.actorId,
           taskId: row.taskId, id: row.id, status: 'failed', messageId: null, errorCode: 'CONSENT_REQUIRED', ...snapshot }));
         if (!settled.success) throw new AppError('INTERNAL_ERROR', 'The product card reservation could not be closed after preference changed.');
+        throw error;
+      }
+      if (!providerStarted) {
+        await store.childSettle({ orgId: 'northline', actorId: principal.actorId, taskId: row.taskId,
+          id: row.id, status: 'failed', messageId: null, errorCode: 'DISPATCH_GUARD_FAILED', ...snapshot });
         throw error;
       }
       if (!(error instanceof TelegramApiError)) throw error;

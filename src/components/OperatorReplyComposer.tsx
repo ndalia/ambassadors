@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Send } from 'lucide-react';
 import { useDemoSession } from './DemoSessionProvider';
-import { acknowledgeCustomerReplyResponse, ApiError, createIdempotencyKey, errorMessage, getCustomerReplyResponse, isStaffPersona, sendCustomerReplyResponse } from '../lib/api-client';
+import { acknowledgeCustomerReplyResponse, ApiError, createIdempotencyKey, errorMessage, getCustomerReplyResponse, isStaffPersona, isUncertainMutationError, sendCustomerReplyResponse } from '../lib/api-client';
 import type { CustomerReplyResponse, CustomerReplyResponseWorkspace } from '../contracts';
 import styles from './OperatorReplyComposer.module.css';
 
@@ -79,7 +79,7 @@ export function OperatorReplyComposer({ replyId, customerId }: { replyId: string
       setWorkspace((previous) => previous ? { ...previous, canRespond: false, response: result.data } : previous); setPending(null); setConflict(false);
     } catch (reason) {
       if (!active.current || currentScope.current !== scope) return;
-      const uncertain = !(reason instanceof ApiError) || ['NETWORK_ERROR', 'INVALID_RESPONSE', 'HTTP_ERROR'].includes(reason.code);
+      const uncertain = isUncertainMutationError(reason);
       setPending(uncertain ? command : null); setConflict(reason instanceof ApiError && reason.code === 'CONFLICT');
       setSendError(uncertain ? 'The queue result is not confirmed. Check its status or recover this same request.' : reason instanceof ApiError && reason.code === 'CONFLICT' ? 'The reply or response state changed. Refresh response status before continuing.' : errorMessage(reason));
     } finally { if (active.current && currentScope.current === scope) { busyRef.current = false; setBusy(false); } }
@@ -101,7 +101,7 @@ export function OperatorReplyComposer({ replyId, customerId }: { replyId: string
       setWorkspace(result.data); setPendingReview(null); setReviewConflict(false); refreshAfter = true;
     } catch (reason) {
       if (!active.current || currentScope.current !== scope) return;
-      const uncertain = !(reason instanceof ApiError) || ['NETWORK_ERROR', 'INVALID_RESPONSE', 'HTTP_ERROR'].includes(reason.code);
+      const uncertain = isUncertainMutationError(reason);
       const changed = reason instanceof ApiError && reason.code === 'CONFLICT';
       setPendingReview(uncertain ? command : null); setReviewConflict(changed); refreshAfter = changed;
       setReviewError(uncertain ? 'The investigation record is not confirmed. Recover the same request to check its saved result.' : changed ? 'The response outcome or investigation changed. Refreshing the current record.' : errorMessage(reason));
