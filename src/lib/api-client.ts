@@ -175,6 +175,11 @@ export async function getZapierCatalogSource() {
   if (!Array.isArray(result.data.products) || !Array.isArray(result.data.receipts)) throw new ApiError('INVALID_RESPONSE', 'The catalog source returned an unreadable snapshot.');
   return result;
 }
+export async function getZapierStockSource() {
+  const result = await request<import('../contracts').ZapierStockSource>('/stock-source');
+  if (!Array.isArray(result.data.rows) || !Array.isArray(result.data.receipts)) throw new ApiError('INVALID_RESPONSE', 'The stock source returned an unreadable snapshot.');
+  return result;
+}
 export const getCatalog = () => request<Product[]>('/catalog');
 export const getDashboard = () => request<DashboardMetrics>('/dashboard');
 export const getRelationshipOutcomes = () => request<import('../contracts').RelationshipOutcomes>('/outcomes');
@@ -290,7 +295,9 @@ export const updateCustomerContext = (id: string, input: import('../contracts').
 
 export const getWorkflowWorkspace = () => request<import('../contracts').WorkflowWorkspace>('/workflows');
 export const updateWorkflowDefinition = (id: import('../contracts').WorkflowId, input: { expectedRevision: number; enabled: boolean; idempotencyKey: string }) => request<import('../contracts').WorkflowDefinition>('/workflows/' + encodeURIComponent(id), input, 'PUT');
-export const runPromotionWorkflow = (input: { customerId: string; idempotencyKey: string }) => request<import('../contracts').WorkflowRunResult>('/workflows/promotion_recommendations/run', input);
+export const enqueueCustomerExperience = (input: { customerId: string; idempotencyKey: string }) => request<import('../contracts').CustomerExperience>('/customer-experiences', input);
+export const getCustomerExperiences = (customerId?: string) => request<import('../contracts').CustomerExperienceList>('/customer-experiences' + (customerId ? '?customerId=' + encodeURIComponent(customerId) : ''));
+export const getCustomerExperience = (id: string) => request<import('../contracts').CustomerExperience>('/customer-experiences/' + encodeURIComponent(id));
 export const getShipmentRecoveryPreview = (customerId: string) => request<import('../contracts').ShipmentRecoveryPreview>('/workflows/shipment_recovery/preview?customerId=' + encodeURIComponent(customerId));
 
 export const getWorkflowJobs = () => request<import('../contracts').WorkflowJobList>('/workflow-jobs');

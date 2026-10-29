@@ -3,10 +3,6 @@ import type { LocalTelegramReceipt, TelegramContactPurpose, WorkflowDefinition, 
 import type { Principal } from './auth';
 import { ORG_ID, rpc } from './db';
 import { AppError } from './errors';
-import { staffCustomerPrincipal } from './agents/staff-agent';
-import * as agents from './agents/customer-agent';
-import { generateTaskReasoning } from './agents/task-reasoning';
-import { createLocalOutreachTelegramService } from './notifications/local-outreach-telegram';
 import { resolveTelegramContact } from './notifications/telegram-contacts';
 
 type WorkflowRun = { id: string; workflowId: WorkflowId; orderId: string; status: 'sending' | 'accepted' | 'failed' | 'unknown' | 'skipped';
@@ -124,55 +120,6 @@ export async function sendPurchaseConfirmation(principal: Principal, receiptId: 
     ...(state === 'accepted' ? {} : { reason: 'The confirmation was not accepted or its provider outcome is unresolved.' }) };
 }
 
-export async function runPromotionWorkflow(request: Request, staff: Principal, input: { customerId: string; idempotencyKey: string }): Promise<WorkflowRunResult> {
-  const principal = await staffCustomerPrincipal(staff, input.customerId);
-  const run = await rpc<{ id: string; status: string; newlyReserved: boolean; taskId?: string; receiptId?: string; reason?: string }>('ambassadors_local_workflow_promotion_reserve',
-    { p_org: ORG_ID, p_actor: staff.actorId, p_customer: input.customerId, p_key: input.idempotencyKey });
-  const result = (status: WorkflowRunResult['status'], extra: Partial<WorkflowRunResult> = {}): WorkflowRunResult => ({ workflowId: 'promotion_recommendations', customerId: input.customerId, ...extra, status });
-  if (run.status === 'skipped') return result('skipped', { reason: run.reason });
-  if (!run.newlyReserved) return result(run.status === 'accepted' ? 'accepted' : 'failed', { taskId: run.taskId, receiptId: run.receiptId,
-    ...(run.status === 'accepted' ? {} : { reason: run.reason ?? 'The previous promotion attempt is unresolved and will not be repeated.' }) });
-  const boundContact = await resolveWorkflowContact(input.customerId, 'proactive');
-  if (!boundContact) {
-    await rpc('ambassadors_local_workflow_promotion_settle', { p_org: ORG_ID, p_actor: staff.actorId, p_id: run.id, p_status: 'skipped', p_task: null, p_receipt: null,
-      p_reason: 'No current Telegram contact is configured for this customer.' });
-    return result('skipped', { reason: 'No current Telegram contact is configured for this customer.' });
-  }
-  let taskId: string | undefined;
-  try {
-    const key = `promotion-${run.id}`;
-    await agents.bootstrap(principal, `${key}-agent`);
-    let task = await agents.createTask(principal, { kind: 'prepare_recommendations', idempotencyKey: `${key}-task` });
-    taskId = task.id;
-    for (let step = 0; step < 2 && ['queued', 'running'].includes(task.state); step++) task = await agents.advanceTask(principal, task.id, { expectedVersion: task.version, idempotencyKey: `${key}-step-${step}` });
-    const expectedContact: ExpectedContact = { contactId: boundContact.id, contactRevision: boundContact.revision, contactPurpose: boundContact.purpose };
-    const assertBoundContact = async () => {
-      const currentContact = await resolveWorkflowContact(input.customerId, 'proactive', expectedContact);
-      if (!currentContact || currentContact.id !== boundContact.id || currentContact.revision !== boundContact.revision || currentContact.purpose !== boundContact.purpose) {
-        throw new AppError('CONFLICT', 'The Telegram contact changed before model generation.');
-      }
-    };
-    await assertBoundContact();
-    const reasoning = await generateTaskReasoning(principal, task.id, { expectedVersion: task.version, idempotencyKey: `${key}-reasoning` }, {
-      beforeEffect: assertBoundContact,
-      afterEffect: assertBoundContact,
-    });
-    if (reasoning.status !== 'ready') throw new AppError('CONFLICT', 'The personalized analysis needs attention before a promotion can be sent.');
-    const telegram = createLocalOutreachTelegramService({ resolvePrincipal: async () => principal,
-      resolveContact: async (customer, purpose, expected) => {
-        const contact = await resolveWorkflowContact(customer, purpose === 'transactional' ? 'transactional' : 'proactive', expected
-          ? { contactId: expected.contactId, contactRevision: expected.revision, contactPurpose: boundContact.purpose }
-          : expectedContact);
-        return contact && contact.id === boundContact.id && contact.revision === boundContact.revision ? contact : null;
-      } });
-    const receipt = await telegram.send(request, task.id, { expectedVersion: task.version, idempotencyKey: `${key}-telegram` });
-    const status = receipt.status === 'accepted' ? 'accepted' : 'unknown';
-    await rpc('ambassadors_local_workflow_promotion_settle', { p_org: ORG_ID, p_actor: staff.actorId, p_id: run.id, p_status: status,
-      p_task: task.id, p_receipt: receipt.id, p_reason: status === 'accepted' ? null : 'Provider acceptance is unresolved.' });
-    return result(status === 'accepted' ? 'accepted' : 'failed', { taskId: task.id, receiptId: receipt.id, ...(status === 'accepted' ? {} : { reason: 'Provider acceptance is unresolved.' }) });
-  } catch (error) {
-    const reason = error instanceof AppError ? error.message : 'The promotion could not reach a verified outcome.';
-    await rpc('ambassadors_local_workflow_promotion_settle', { p_org: ORG_ID, p_actor: staff.actorId, p_id: run.id, p_status: 'failed', p_task: taskId ?? null, p_receipt: null, p_reason: reason });
-    return result('failed', { taskId, reason });
-  }
+export async function runPromotionWorkflow(_request: Request, _staff: Principal, _input: { customerId: string; idempotencyKey: string }): Promise<WorkflowRunResult> {
+  throw new AppError('NOT_CONFIGURED', 'Manual promotion runs have moved to /api/v1/customer-experiences.');
 }

@@ -7,6 +7,7 @@ import { MerchantCatalogWorkspace } from '../../src/components/MerchantCatalogWo
 import { WorkspaceNav } from '../../src/components/WorkspaceNav';
 import type { ZapierCatalogSource, ZapierCatalogUpdateReceipt } from '../../src/contracts';
 const session = vi.hoisted(() => ({ persona: 'manager_demo' as string | null, selectedCustomerId: 'maya', workspaceRole: 'manager' }));
+vi.mock('../../src/components/MerchantStockWorkspace', () => ({ MerchantStockWorkspace: () => null }));
 vi.mock('../../src/components/DemoSessionProvider', () => ({ useDemoSession: () => session }));
 vi.mock('next/navigation', () => ({ usePathname: () => '/catalog' }));
 vi.mock('next/link', () => ({ default: (props: Record<string, unknown>) => createElement('a', props) }));

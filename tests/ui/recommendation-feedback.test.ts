@@ -58,6 +58,7 @@ function makeServer() {
   const fetchMock = vi.fn().mockImplementation(async (path: string, init: RequestInit) => {
     if (path === '/api/portal/session') return ok({ customerId: JSON.parse(init.body as string).customerId, role: 'customer', expiresAt: '2026-10-30T00:00:00Z', simulated: true });
     if (path === '/api/portal/catalog') return ok(products);
+    if (path.startsWith('/api/portal/catalog-availability?')) return ok({ customerId: new URLSearchParams(path.split('?')[1]).get('customerId'), checkedAt: '2026-10-29T18:00:00Z', products: products.map((product) => ({ productId: product.id, onlineAvailable: true, storeAvailable: true })) });
     if (path === '/api/portal/customers') return ok(Object.values(people).map(({ id, name }) => ({ id, name })));
     if (path.startsWith('/api/portal/customer?')) { if (contextFailure) throw new TypeError('Rank read failed'); return ok(context(new URLSearchParams(path.split('?')[1]).get('customerId')!)); }
     if (path.startsWith('/api/portal/recommendation-feedback?')) return ok(feedback[new URLSearchParams(path.split('?')[1]).get('customerId')!]);

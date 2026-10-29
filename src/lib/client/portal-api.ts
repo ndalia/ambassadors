@@ -17,6 +17,12 @@ export async function openPortalSession(customerId: string) {
 }
 export const getPortalCustomers = () => portalRequest<{ id: string; name: string }[]>('/customers');
 export const getPortalCatalog = () => portalRequest<Product[]>('/catalog');
+export async function getPortalCatalogAvailability(customerId: string) {
+  const result = await portalRequest<import('../../contracts').PortalCatalogAvailability>('/catalog-availability?customerId=' + encodeURIComponent(customerId));
+  if (result.customerId !== customerId) throw new ApiError('UNAUTHORIZED', 'The availability snapshot does not match this customer.');
+  if (!Array.isArray(result.products) || !Number.isFinite(Date.parse(result.checkedAt)) || result.products.some((product) => typeof product.productId !== 'string' || typeof product.onlineAvailable !== 'boolean' || typeof product.storeAvailable !== 'boolean') || new Set(result.products.map((product) => product.productId)).size !== result.products.length) throw new ApiError('INVALID_RESPONSE', 'The store returned an unreadable availability snapshot.');
+  return result;
+}
 export async function getPortalCustomer(customerId: string) {
   const view = await portalRequest<CustomerContextView>('/customer?customerId=' + encodeURIComponent(customerId));
   if (view.customer.id !== customerId) throw new ApiError('UNAUTHORIZED', 'The store session changed. Reload this customer view.');

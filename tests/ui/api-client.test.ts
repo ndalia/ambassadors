@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, getShipmentRecoveryPreview, runPromotionWorkflow, getWorkflowWorkspace, updateWorkflowDefinition, createCustomerContext, updateCustomerContext, getCustomerBrain, advanceCustomerAgentTask, createCustomerAgentTask, getCustomerOutreachDraft, getCustomerTaskReasoning, generateCustomerTaskReasoning, sendTelegramOutreach, createConsent, getCampaignRecommendations, getDashboard, isSentCampaignConflict, launchCampaign, selectDemoPersona } from '../../src/lib/api-client';
+import { ApiError, getShipmentRecoveryPreview, enqueueCustomerExperience, getWorkflowWorkspace, updateWorkflowDefinition, createCustomerContext, updateCustomerContext, getCustomerBrain, advanceCustomerAgentTask, createCustomerAgentTask, getCustomerOutreachDraft, getCustomerTaskReasoning, generateCustomerTaskReasoning, sendTelegramOutreach, createConsent, getCampaignRecommendations, getDashboard, isSentCampaignConflict, launchCampaign, selectDemoPersona } from '../../src/lib/api-client';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -210,12 +210,12 @@ it('surfaces a server role rejection instead of reporting a workflow as applied'
 });
 
 
-it('triggers promotion for the independently selected customer through the staff workflow endpoint', async () => {
-  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, data: { workflowId: 'promotion_recommendations', customerId: 'alex', status: 'skipped', reason: 'No messages.' } })));
+it('triggers promotion for the independently selected customer through the shared durable command endpoint', async () => {
+  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, data: { customerId: 'alex', state: 'skipped', reasonCode: 'PROMOTIONS_DISABLED' } })));
   vi.stubGlobal('fetch', fetchMock);
-  const result = await runPromotionWorkflow({ customerId: 'alex', idempotencyKey: 'promotion-stable-001' });
-  expect(result.data.status).toBe('skipped');
-  expect(fetchMock).toHaveBeenCalledWith('/api/v1/workflows/promotion_recommendations/run', expect.objectContaining({ method: 'POST', credentials: 'same-origin', body: JSON.stringify({ customerId: 'alex', idempotencyKey: 'promotion-stable-001' }) }));
+  const result = await enqueueCustomerExperience({ customerId: 'alex', idempotencyKey: 'promotion-stable-001' });
+  expect(result.data.state).toBe('skipped');
+  expect(fetchMock).toHaveBeenCalledWith('/api/v1/customer-experiences', expect.objectContaining({ method: 'POST', credentials: 'same-origin', body: JSON.stringify({ customerId: 'alex', idempotencyKey: 'promotion-stable-001' }) }));
 });
 
 

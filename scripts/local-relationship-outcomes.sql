@@ -79,6 +79,9 @@ declare v_result jsonb;begin
       and exists(select 1 from ambassadors_local_telegram.children c where c.parent_id=p.id and c.org_id=p.org_id and c.customer_id=p.customer_id
         and c.task_id=p.task_id and c.task_version=p.task_version and c.chat_hash=p.chat_hash and c.contact_id is not distinct from p.contact_id
         and c.contact_revision is not distinct from p.contact_revision and c.contact_purpose is not distinct from p.contact_purpose and c.status='accepted' and c.message_id is not null)
+    union all
+    select r.id,ambassadors_local_customer_experiences.accepted_at(r) from ambassadors_local_customer_experiences.commands r
+      where r.org_id=p_org and ambassadors_local_customer_experiences.delivery_proven(r)
   ), replies as (select * from ambassadors_local_replies.replies where org_id=p_org),
   unresolved_responses as (
     select r.* from ambassadors_local_replies.responses r where r.org_id=p_org

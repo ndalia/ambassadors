@@ -5,11 +5,12 @@ import { ArrowRight, Bell, LifeBuoy, Megaphone, MessageCircle, Pause, Play, Shop
 import { RecoveryCasePanel } from '@/components/RecoveryCasePanel';
 import { AutomationInvestigations } from '@/components/AutomationInvestigations';
 import { WorkflowRunInspector } from '@/components/WorkflowRunInspector';
+import { CustomerExperienceControl } from '@/components/CustomerExperienceControl';
 import { PageTitle } from '@/components/PageTitle';
 import { useDemoSession } from '@/components/DemoSessionProvider';
-import { createIdempotencyKey, errorMessage, getWorkflowWorkspace, getShipmentRecoveryPreview, runPromotionWorkflow, updateWorkflowDefinition } from '@/lib/api-client';
+import { createIdempotencyKey, errorMessage, getWorkflowWorkspace, getShipmentRecoveryPreview, updateWorkflowDefinition } from '@/lib/api-client';
 import { productVisuals } from '@/fixtures/product-visuals';
-import type { ShipmentRecoveryPreview, WorkflowId, WorkflowRunResult, WorkflowWorkspace } from '@/contracts';
+import type { ShipmentRecoveryPreview, WorkflowId, WorkflowWorkspace } from '@/contracts';
 
 export default function WorkflowsPage() {
   const { persona, workspaceRole, selectedCustomerId, customers } = useDemoSession();
@@ -18,9 +19,6 @@ export default function WorkflowsPage() {
   const [saving, setSaving] = useState<WorkflowId | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const keys = useRef(new Map<string, string>());
-  const [promotionBusy, setPromotionBusy] = useState(false);
-  const [promotionResults, setPromotionResults] = useState<Record<string, WorkflowRunResult>>({});
-  const [promotionError, setPromotionError] = useState<string | null>(null);
   const [recoveryEnabled, setRecoveryEnabled] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const [support, setSupport] = useState<ShipmentRecoveryPreview | null>(null);
@@ -28,7 +26,6 @@ export default function WorkflowsPage() {
   const [supportError, setSupportError] = useState<string | null>(null);
   const supportRequest = useRef(0);
   const selectedCustomer = customers.find((customer) => customer.id === selectedCustomerId);
-  const currentPromotion = promotionResults[selectedCustomerId];
   const canApply = workspaceRole === 'manager';
   const refresh = useCallback(async () => {
     if (!persona) return;
@@ -54,21 +51,6 @@ export default function WorkflowsPage() {
     finally { if (request === supportRequest.current) setSupportBusy(false); }
   }
 
-  async function runPromotion(fresh = false) {
-    if (!selectedCustomerId || promotionBusy) return;
-    const scope = 'promotion-' + selectedCustomerId;
-    if (fresh) {
-      keys.current.delete(scope);
-      setPromotionResults((current) => { const next = { ...current }; delete next[selectedCustomerId]; return next; });
-    }
-    let idempotencyKey = keys.current.get(scope);
-    if (!idempotencyKey) { idempotencyKey = createIdempotencyKey('promotion'); keys.current.set(scope, idempotencyKey); }
-    setPromotionBusy(true); setPromotionError(null);
-    try { const result = (await runPromotionWorkflow({ customerId: selectedCustomerId, idempotencyKey })).data; setPromotionResults((current) => ({ ...current, [result.customerId]: result })); if (result.status === 'skipped') keys.current.delete(scope); await refresh(); }
-    catch (reason) { setPromotionError(errorMessage(reason)); }
-    finally { setPromotionBusy(false); }
-  }
-
   async function apply(id: WorkflowId, expectedRevision: number, enabled: boolean) {
     if (!canApply || saving) return;
     const scope = id + '-v' + expectedRevision + '-' + enabled;
@@ -88,7 +70,7 @@ export default function WorkflowsPage() {
     <PageTitle eyebrow="WORKFLOWS" title="Define what happens next." description="One customer context across marketing, sales, and support. Every result improves the next recommendation." />
     {error && <div className="error-banner" role="alert">{error}</div>}{notice && <div className="workflow-notice" role="status">{notice}</div>}
     <section className="workflow-showcases" aria-label="Customer workflow examples">
-      <article><div className="showcase-heading"><Megaphone size={21} /><span className="tag">Manual trigger</span></div><div className="eyebrow">01 · MARKETING</div><h2>A promotion that feels personal.</h2><div className="showcase-flow"><span>Promotion begins</span><ArrowRight size={14} /><strong>Recommendation cards in Telegram</strong></div><p>Run the promotion for {selectedCustomer?.name ?? 'the selected customer'}. Their preferences shape the edit; contact preferences decide whether it is sent.</p><button className="button button-primary" type="button" disabled={promotionBusy || !selectedCustomer || currentPromotion?.status === 'accepted'} onClick={() => void runPromotion()}>{promotionBusy ? 'Preparing and sending…' : currentPromotion?.status === 'accepted' ? 'Telegram accepted this promotion' : 'Send promotion for ' + (selectedCustomer?.name.split(' ')[0] ?? 'selected customer')}<ArrowRight size={13} /></button>{currentPromotion && <p className="showcase-result" role="status">{currentPromotion.status === 'accepted' ? 'Personalized product cards were accepted by Telegram.' : currentPromotion.reason ?? (currentPromotion.status === 'skipped' ? 'The customer’s contact preference prevented this send.' : 'The promotion could not be sent.')}{currentPromotion.receiptId && <small>Receipt {currentPromotion.receiptId}</small>}</p>}{currentPromotion?.status === 'failed' && <div className="promotion-new-attempt"><button className="button button-secondary" type="button" disabled={promotionBusy} onClick={() => void runPromotion(true)}>Start a new promotion <ArrowRight size={13} /></button><small>Previous attempt remains recorded.</small></div>}{promotionError && <p className="error-text" role="alert">{promotionError}</p>}</article>
+      <article><div className="showcase-heading"><Megaphone size={21} /><span className="tag">Manual trigger</span></div><div className="eyebrow">01 · MARKETING</div><h2>A promotion that feels personal.</h2><div className="showcase-flow"><span>Promotion begins</span><ArrowRight size={14} /><strong>Recommendation cards in Telegram</strong></div><p>Run the promotion for {selectedCustomer?.name ?? 'the selected customer'}. Their preferences shape the edit; contact preferences decide whether it is sent.</p>{selectedCustomer && <CustomerExperienceControl customerId={selectedCustomer.id} customerName={selectedCustomer.name} persona={persona} />}</article>
       <article><div className="showcase-heading"><ShoppingBag size={21} /><span className="tag">Configured rules</span></div><div className="eyebrow">02 · SALES</div><h2>The relationship keeps going.</h2><div className="showcase-flow"><span>Purchase completes</span><ArrowRight size={14} /><strong>Confirmation + a relevant next step</strong></div><p>Confirm the order, then prepare a personalized follow-up when the customer has opted into recommendations.</p><a className="button button-secondary" href="#purchase-workflow-rules">Review purchase rules <ArrowRight size={13} /></a></article>
       <article><div className="showcase-heading"><LifeBuoy size={21} /><span className="tag">{recoveryEnabled ? 'Recovery case' : 'Recovery preview'}</span></div><div className="eyebrow">03 · SUPPORT</div><h2>A thoughtful response to a delay.</h2><div className="showcase-flow"><span>Shipment delay reported</span><ArrowRight size={14} /><strong>Matching alternatives + a goodwill proposal</strong></div><p>Review the customer's completed order, similar pieces in their style and color, and a proposed 10% goodwill offer requiring approval.</p><button className="button button-secondary" type="button" disabled={!selectedCustomer || supportBusy} onClick={() => recoveryEnabled ? document.getElementById('shipment-recovery-cases')?.scrollIntoView({ behavior: 'smooth' }) : void previewSupport()}>{recoveryEnabled ? 'Report shipment recovery' : 'Review shipment recovery'} <ArrowRight size={13} /></button></article>
     </section>

@@ -397,12 +397,10 @@ Revisions and receipts prevent stale or duplicate updates. Proposals use saved
 signals and do not activate themselves. These rules govern actual post-purchase
 behavior in the local storefront; they do not claim hosted automation support.
 
-`POST /api/v1/workflows/promotion_recommendations/run` accepts
-`{ customerId, idempotencyKey }` from authenticated staff and returns
-`Result<WorkflowRunResult>`. It checks the selected customer and proactive contact
-permission, creates a bounded recommendation task, and sends its saved analysis
-and product cards through the same Telegram service. Durable trigger and send
-receipts prevent a replay from duplicating the promotion.
+`POST /api/v1/workflows/promotion_recommendations/run` is retired by the durable
+manual customer experiences ADR below. It returns `NOT_CONFIGURED` with the new
+endpoint and performs no foreground effects. Historical manual-run receipts remain
+readable through existing activity and outcomes.
 
 `GET /api/v1/workflows/shipment_recovery/preview?customerId=:id` returns
 `Result<ShipmentRecoveryPreview>` for staff. It uses the customer's actual latest
@@ -1454,15 +1452,166 @@ receipts, saved profiles, votes, purchases, inventory, messaging and consent. Do
 not eagerly rewrite task snapshots or initiate provider calls. Already authorized
 provider effects retain their true outcomes; later dispatch uses current guards.
 
-For this bounded local workspace, take the customers table SHARE lock first to
-exclude concurrent customer insertion, then all tenant customers FOR UPDATE in
-ID order before product/private source/agent locks. Existing canonical writers
+For this bounded local workspace, take the customers table EXCLUSIVE lock first to
+exclude concurrent customer insertion and profile-edit table-lock upgrades, then
+all tenant customers FOR UPDATE in ID order before product/private source/agent locks. Existing canonical writers
 take customer locks before agents/products. Do not acquire a customer lock after
 holding product or agent locks. This broad invalidation transaction is explicitly
 local; a hosted catalog needs a separately designed scalable revision fence.
 Canonical checkout and pending fulfillment keep their existing current-price,
 consent and stock checks. Absolute stock imports require independent source and
 local-consumption reconciliation and are outside this contract.
+
+### Durable manual customer experiences (integrator-approved additive ADR, 2026-10-29)
+
+Agent Lab and Workflows submit the same persisted customer command. The integrator
+approves `CustomerExperienceReason`, `CustomerExperience`, and
+`CustomerExperienceList` in `src/contracts/index.ts`; existing historical
+`manual_runs` remain intact. No caller-supplied entry point, actor, agent, price,
+contact, task or provider key is accepted.
+
+| Endpoint | Input / result |
+|---|---|
+| `POST /api/v1/customer-experiences` | Strict `{customerId,idempotencyKey}` → `Result<CustomerExperience>` |
+| `GET /api/v1/customer-experiences` | Optional `customerId`; newest 50, `total` before bound → `Result<CustomerExperienceList>` |
+| `GET /api/v1/customer-experiences/:id` | `Result<CustomerExperience>` |
+
+All routes require authenticated local staff and a server-derived organization
+and actor. Mutations require exact same origin. Reads remain available when
+transport is disabled. The deprecated
+`POST /api/v1/workflows/promotion_recommendations/run` returns `NOT_CONFIGURED`
+with migration guidance and performs no task/model/message work. Its old
+terminal-only response contract is retired for execution.
+
+Enqueue checks exact actor/key replay before current policy and persists disabled
+or ineligible decisions. Under the customer lock, check profile consent and
+proactive messaging before canonically resolving a missing agent; never grant
+consent. Capture brain, feedback and optional memory-grant identity, exact verified
+contact/revision/purpose/bot identity, stable command-derived task/model/delivery
+keys, and a fifteen-minute deadline. A different key cannot create another command
+while this customer has queued/running/unresolved needs_attention work; return
+CONFLICT with reason CUSTOMER_EXPERIENCE_ACTIVE and commandId. The same key always
+resolves the same persisted command, including terminal decisions.
+
+The existing supervised worker adds the strict queue selector `manual_experience`.
+Private RPC prefix `ambassadors_local_customer_experience_` has:
+`enqueue(p_org,p_actor,p_customer,p_key,p_transport_enabled,p_bot_digest)`,
+`list(p_org,p_actor,p_customer default null)`, `get(p_org,p_actor,p_id)`,
+`claim(p_owner,p_lease_seconds)`, `guard(p_id,p_owner,p_fence)`,
+`checkpoint(p_id,p_owner,p_fence,p_checkpoint)`, and
+`finish(p_id,p_owner,p_fence,p_state,p_reason)`. Claim mirrors C11: command,
+owner/fence/leaseExpiresAt, contactId/contactRevision/contactPurpose/botDigest,
+taskKey/reasoningKey/deliveryKey, and strict checkpoint fields taskId/taskVersion,
+reasoningReceiptId/deliveryReceiptId/requiredProductIds/modelStarted/deliveryStarted.
+Persist an actual attempt counter; lease fences are not attempts.
+
+Resume safe canonical task preparation using stable keys. After modelStarted,
+reuse only a genuine exact ready receipt bound to the saved task/version and
+reasoning key; an unknown provider outcome never authorizes another model call.
+A late ready result can return to work only before deliveryStarted, within the
+original deadline and unchanged captured/current policy and transport context,
+using the same command and effect keys. Before each new effect recheck current
+consent, messaging, brain/feedback/memory, contact, bot and transport. After
+deliveryStarted, reconcile the introduction and every required initial card
+against saved reasoning/task/contact/keys. Partial or unknown sends stay
+needs_attention without resend. Complete historical proof takes precedence over
+later expiry, contact changes or revocation. Accepted means provider acceptance,
+not customer delivery or engagement; record the actual acceptance time.
+
+Public DTOs expose only sanitized metadata with a closed nullable reason-code
+union, recorded state separately from exact effectiveOutcome, and no contact,
+lease, provider credentials or raw chat content. Manager investigations extend C13
+with sourceKind manual_experience and workflowId customer_experience, preserving
+phase-scoped immutable notes and late-proof projection. Investigation grants no
+retry or resend authority. Proven promotion outcomes count once at actual
+acceptance timestamps. Install the new schema before investigations and outcomes.
+Both UI entry points restore persisted status after reload, retain a submission
+key after transport uncertainty, and provide no new-attempt bypass while work is
+active or unresolved. Existing task inspectors remain read-only for these managed
+commands. No commerce, profile, inventory, messaging preference or consent change
+is implied by this command.
+
+### Merchant stock adjustments (integrator-approved additive ADR, 2026-10-29)
+
+The integrator approves `StockLocation`, `ZapierStockRevision`,
+`ZapierStockAdjustmentReceipt`, and `ZapierStockSource` in `src/contracts/index.ts`.
+This local-only integration applies explicit signed stock movements to existing
+product/location mappings. It does not accept absolute inventory snapshots.
+
+- `POST /api/integrations/zapier/stock-adjustments`: strict `{eventId,productId,
+  locationId,occurredAt,expectedRevision,adjustment}`. Event IDs are trimmed 8–160
+  characters; locations are `ONLINE` or `SF-STORE`; adjustment is a nonzero integer
+  from -1,000,000 to 1,000,000; expectedRevision is a nonnegative int32; occurredAt
+  is an ISO timestamp with offset. Returns `Result<ZapierStockAdjustmentReceipt>`.
+- `GET /api/integrations/zapier/stock/:productId/:locationId/revision` returns
+  `Result<ZapierStockRevision>` with current canonical quantity. Both integration
+  routes use the existing local loopback bearer-token boundary, with dedicated
+  `AMBASSADORS_ZAPIER_STOCK_ADJUSTMENTS_ENABLED=true` capability.
+- `GET /api/v1/stock-source` requires local staff and accepts no query parameters.
+  It returns `Result<ZapierStockSource>`: at most 400 canonical mapped rows, total
+  before bound, and the latest 20 receipts. Managers can inspect mapping templates;
+  no browser stock mutation or token disclosure is introduced.
+
+Each canonical inventory quantity change, including a purchase, increments the
+private inventory revision through a trigger. Zero-change writes do not. Apply
+under customer → product → inventory → private revision lock order, with event
+advisory locking and an EXCLUSIVE customer-table fence before row locks. The
+local catalog ingester uses the same fence, preventing profile-edit lock upgrades
+from deadlocking with either ingestion path.
+Compare expectedRevision against that current inventory revision. Successful
+adjustments add to current quantity, advance revision exactly once, and invalidate
+existing agent brains once. Never replace canonical quantity from a source snapshot.
+
+Persist immutable receipts for applied and conflicting events. Exact normalized
+event replay returns its original receipt; event ID reuse with different normalized
+payload is CONFLICT. Revision mismatch, event time over five minutes in the future,
+negative resulting quantity, and int32 overflow return conflict receipts with
+REVISION_MISMATCH, EVENT_TIME_IN_FUTURE, INSUFFICIENT_STOCK, or QUANTITY_LIMIT.
+Conflict quantities remain equal and revision is the current observed revision.
+Missing product/location mappings return NOT_FOUND and create no inventory row.
+Applied receipts bind before/after quantities, delta, requested/current revisions,
+and timestamps. Older source timestamps are valid for distinct movements: do not
+drop additive events solely by occurrence order. lastSourceAt is the greatest
+accepted source timestamp. After a conflict, reconcile the source movement before
+submitting a new event ID with a refreshed revision; never blindly retry deltas.
+
+SQL RPCs: ambassadors_local_zapier_stock_adjustment(p_org,p_event_id,p_product,
+p_location,p_occurred_at,p_expected_revision,p_adjustment),
+ambassadors_local_zapier_stock_revision(p_org,p_product,p_location), and
+ambassadors_local_zapier_stock_source(p_org,p_actor). Installation is guarded to the
+existing local demo database and is repeatable without rebasing revisions. No
+provider calls, consent changes, payments, new products, or remote deployment.
+
+### Storefront availability (integrator-approved additive ADR, 2026-10-29)
+
+`GET /api/portal/catalog-availability?customerId=:id` returns
+`Result<PortalCatalogAvailability>`. Require the portal customer cookie and exact
+expected customer match; missing, duplicate, or additional query parameters are
+INVALID_INPUT. Use the configured canonical database and fail NOT_CONFIGURED
+rather than returning fixture stock when unavailable. Existing `/api/portal/catalog`
+continues returning `Product[]` unchanged.
+
+The snapshot contains server-derived customerId, checkedAt, and one row per
+catalog product with productId, onlineAvailable and storeAvailable booleans from
+current ONLINE/SF-STORE quantities greater than zero. No quantities, inventory
+revisions, merchant event IDs, receipts, or provider data are exposed. A snapshot
+is informational and does not reserve stock or grant purchase authority.
+
+The storefront refreshes availability with its existing guarded refresh cycle and
+discards late responses for a previous customer/session. Show online availability,
+store availability, out of stock, or an explicit unknown/unavailable state.
+Store stock does not promise pickup or immediate fulfillment: existing policy and
+operator-review rules still apply. A failed availability read clears eligibility
+for new checkout rather than presenting an old snapshot as current.
+
+Disable new purchase entry for known unavailable or unknown availability. Preserve
+an already open checkout's item, amount, confirmation and idempotency keys while
+refreshing. The canonical server still decides current stock at submission.
+Crucially, a saved attempt with orderSubmitted=true remains recoverable with its
+original keys even if availability is now zero or unknown: the previous attempt
+may have consumed the last unit. Label that action as checking the previous order;
+never start a fresh purchase to recover an uncertain outcome. Do not hide historical
+orders, rewrite existing consent, or introduce a client-side authority bypass.
 
 ### Reply-linked customer context (additive local ADR, 2026-10-29)
 

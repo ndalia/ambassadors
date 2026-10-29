@@ -18,7 +18,7 @@ function validToken(): string | undefined {
   const token = process.env.AMBASSADORS_ZAPIER_TOKEN;
   return token && token.length >= 32 && token.trim() === token ? token : undefined;
 }
-export function assertZapierRequest(request: Request, capability: 'customer_updates' | 'order_events' | 'catalog_updates' = 'customer_updates'): void {
+export function assertZapierRequest(request: Request, capability: 'customer_updates' | 'order_events' | 'catalog_updates' | 'stock_adjustments' = 'customer_updates'): void {
   const url = new URL(request.url);
   const host = request.headers.get('host') || url.host;
   const expectedOrigin = process.env.AMBASSADORS_APP_ORIGIN;
@@ -36,7 +36,8 @@ export function assertZapierRequest(request: Request, capability: 'customer_upda
   }
   const token = validToken();
   const enabled = capability === 'customer_updates' ? process.env.AMBASSADORS_ZAPIER_CUSTOMER_UPDATES_ENABLED
-    : capability === 'order_events' ? process.env.AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED : process.env.AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED;
+    : capability === 'order_events' ? process.env.AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED
+    : capability === 'catalog_updates' ? process.env.AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED : process.env.AMBASSADORS_ZAPIER_STOCK_ADJUSTMENTS_ENABLED;
   if (enabled !== 'true' || !token || !isDbConfigured()) {
     throw new AppError('NOT_CONFIGURED', 'The Zapier integration is not configured.');
   }

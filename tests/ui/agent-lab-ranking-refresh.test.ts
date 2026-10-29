@@ -12,14 +12,15 @@ vi.mock('../../src/components/TelegramDeliveryPanel', () => ({ TelegramDeliveryP
 const people: Customer[] = [{ id: 'maya', name: 'Maya Chen', segment: 'loyal', preferredStyles: ['minimal'], preferredColors: ['cream'], size: 'M', budgetCents: 15000, consented: true }, { id: 'jordan', name: 'Jordan Lee', segment: 'loyal', preferredStyles: ['technical'], preferredColors: ['olive'], size: 'L', budgetCents: 20000, consented: true }];
 const view = (id: string, productName = 'Initial pick', feedbackRevision = 0): CustomerContextView => ({ customer: people.find((person) => person.id === id)!, notes: '', revision: 2, feedbackRevision, updatedAt: '', source: 'manual', messagePreference: 'proactive', purchaseHistory: [], recommendations: [{ product: { id: 'product-' + productName, name: productName, category: 'Outerwear', color: 'olive', tags: [], priceCents: 8800, isSale: false, imageHint: '' }, score: 80, reason: 'A canonical current match.', factors: { style: 10, color: 10, budget: 10, stock: 10, sale: 0, feedback: 5 } }] });
 const ok = (data: unknown) => new Response(JSON.stringify({ ok: true, data }), { headers: { 'Content-Type': 'application/json' } });
-let root: Root; let container: HTMLDivElement; const fetchMock = vi.fn(); let contextHandler: (id: string) => Response | Promise<Response>;
+let root: Root; let container: HTMLDivElement; let experienceState: 'empty' | 'needs_attention' | 'unavailable'; const fetchMock = vi.fn(); let contextHandler: (id: string) => Response | Promise<Response>;
 const contextCalls = () => fetchMock.mock.calls.filter(([path]) => path.endsWith('/context'));
 async function render() { await act(async () => root.render(createElement(AgentLab))); }
 async function refresh() { await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.trim() === 'Refresh state')!.click()); }
 function card(id = 'maya') { return container.querySelectorAll<HTMLElement>('.experience-person')[id === 'maya' ? 0 : 1]; }
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.useFakeTimers(); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); session.persona = 'operator_demo'; session.selectedCustomerId = 'maya'; session.customers = people; localStorage.clear(); sessionStorage.clear(); contextHandler = (id) => ok(view(id)); fetchMock.mockReset();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.useFakeTimers(); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); session.persona = 'operator_demo'; session.selectedCustomerId = 'maya'; session.customers = people; experienceState = 'empty'; localStorage.clear(); sessionStorage.clear(); contextHandler = (id) => ok(view(id)); fetchMock.mockReset();
   fetchMock.mockImplementation((path: string) => {
+    if (path.startsWith('/api/v1/customer-experiences?')) { const id = new URLSearchParams(path.split('?')[1]).get('customerId'); if (experienceState === 'unavailable') return new Response(JSON.stringify({ ok: false, error: { code: 'NOT_CONFIGURED', message: 'Unavailable' } }), { status: 503 }); return ok({ customerId: id, commands: experienceState === 'empty' ? [] : [{ id: 'experience-' + id, customerId: id, customerName: id, state: 'needs_attention', effectiveOutcome: null, version: 4, attempt: 1, step: 'delivery', reasonCode: 'PROVIDER_OUTCOME_UNKNOWN', taskId: null, taskVersion: null, reasoningReceiptId: null, deliveryReceiptId: null, createdAt: '2026-10-29T17:00:00Z', updatedAt: '2026-10-29T17:00:00Z', expiresAt: '2026-10-29T17:15:00Z' }], total: experienceState === 'empty' ? 0 : 1, limit: 50 }); }
     if (path.endsWith('/context')) return contextHandler(path.split('/')[4]);
     if (path.endsWith('/brain')) return new Response(JSON.stringify({ ok: false, error: { code: 'NOT_FOUND', message: 'No brain yet' } }), { status: 404 });
     if (path.endsWith('/catalog')) return ok([]);
@@ -46,4 +47,18 @@ it('discards deferred customer and role results and rejects a response for the w
   let finishOperator!: (response: Response) => void; contextHandler = (id) => id === 'jordan' ? new Promise<Response>((resolve) => { finishOperator = resolve; }) : ok(view(id)); await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
   session.persona = 'manager_demo'; contextHandler = (id) => ok(view(id, 'Manager current', 3)); await render(); await act(async () => finishOperator(ok(view('jordan', 'Late operator', 9)))); expect(container.textContent).not.toContain('Late operator'); expect(card('jordan').textContent).toContain('Manager current');
   contextHandler = () => ok(view('maya', 'Wrong customer')); await act(async () => { await vi.advanceTimersByTimeAsync(5000); }); expect(card('jordan').textContent).toContain('Manager current'); expect(card('jordan').textContent).not.toContain('Wrong customer'); expect(container.textContent).toContain('does not match this customer');
+});
+
+it('keeps the managed inspector read-only while saved status is unavailable or uncertain', async () => {
+  experienceState = 'unavailable'; await render(); const workflowButton = (label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((item) => item.textContent === label);
+  expect(workflowButton('Run agent')?.disabled).toBe(true); expect(workflowButton('Step through with A2UI')?.disabled).toBe(true);
+  experienceState = 'needs_attention'; await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  expect(container.textContent).toContain('managed by the worker'); expect(workflowButton('Run agent')?.disabled).toBe(true); expect(workflowButton('Step through with A2UI')?.disabled).toBe(true);
+  expect(fetchMock.mock.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true);
+});
+
+it('blocks legacy inspector effects while an unconfirmed durable submission survives reload', async () => {
+  localStorage.setItem('ambassadors.customerExperience.pending.operator_demo.maya', 'pending-maya-request'); await render();
+  expect(card().textContent).toContain('Recover saved experience request');
+  for (const label of ['Run agent', 'Step through with A2UI']) expect(Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((item) => item.textContent === label)?.disabled).toBe(true);
 });
