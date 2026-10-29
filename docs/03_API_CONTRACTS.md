@@ -1406,3 +1406,60 @@ new-phase work or substitute for its current GET.
 The shared metadata projection uses attempt:null for Telegram refreshes, which do
 not persist an attempt counter. Do not invent zero or derive a counter from lease
 fences. Other source families retain their recorded attempt count.
+
+### Merchant catalog updates through Zapier (additive local ADR, 2026-10-29)
+
+`POST /api/integrations/zapier/catalog-updates` accepts strict JSON
+`{eventId,productId,occurredAt,expectedRevision,patch}`. The patch is nonempty
+and contains only `priceCents` (integer 1..1,000,000), `isSale` (boolean), or
+`tags` (at most 12 strings, each trimmed/lowercased, 1..40 characters, deduplicated
+and sorted). Product IDs map to existing canonical products. Names, colors,
+categories, artwork, stock, customers, consent and caller-owned authority fields
+are rejected. Reuse the local loopback/server-only bearer boundary with a separate
+default-off `AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED` capability.
+
+`GET /api/integrations/zapier/catalog/:productId/revision` returns
+`ZapierCatalogRevision` under that same integration boundary. Revision is the
+product's integration source revision, not a stock revision. `eventId` is the
+mutation idempotency key. Exact normalized replay returns its immutable receipt;
+changed payload with the same event ID conflicts. The receipt follows
+`ZapierCatalogUpdateReceipt`; `appliedFields` contains only fields whose canonical
+values actually changed. A newer accepted no-op advances revision and watermark,
+has empty appliedFields, and leaves agent brains unchanged.
+
+Source timestamps must carry a timezone and normalize to UTC milliseconds. An
+event at or before the last accepted source time is ignored_stale with
+SOURCE_EVENT_NOT_NEWER. Expected revision mismatch, future event time or drift
+from the saved canonical product fingerprint produces a durable conflict with
+REVISION_MISMATCH, EVENT_TIME_IN_FUTURE or CATALOG_DRIFT. Never automatically rebase
+a conflicting event. Check exact replay before current state/policy projection.
+Fingerprint the canonical product metadata, excluding inventory; initialize
+existing baselines once without overwriting them on reinstall. A product-insert
+trigger may initialize the baseline for newly seeded products without touching
+agent brains. Reads do not initialize or mutate state.
+
+`GET /api/v1/catalog-source` is local staff-only and returns `ZapierCatalogSource`:
+current products sorted by name/ID, at most 200, total before that bound, each
+with source revision and last accepted source time, plus the newest twenty
+global integration receipts. Configuration readiness is boolean; never return
+the credential. The endpoint and revisionEndpointTemplate are safe setup metadata.
+History stays readable when ingest is disabled. The global Catalog page shows
+current values and bounded source history; Managers also see a placeholder setup
+template for the selected exact product ID. Operators have read-only access.
+
+An effective catalog change updates the product and increments every existing
+customer agent's brain revision once in the same transaction, invalidating old
+recommendation authority through existing guards. Preserve tasks, model/delivery
+receipts, saved profiles, votes, purchases, inventory, messaging and consent. Do
+not eagerly rewrite task snapshots or initiate provider calls. Already authorized
+provider effects retain their true outcomes; later dispatch uses current guards.
+
+For this bounded local workspace, take the customers table SHARE lock first to
+exclude concurrent customer insertion, then all tenant customers FOR UPDATE in
+ID order before product/private source/agent locks. Existing canonical writers
+take customer locks before agents/products. Do not acquire a customer lock after
+holding product or agent locks. This broad invalidation transaction is explicitly
+local; a hosted catalog needs a separately designed scalable revision fence.
+Canonical checkout and pending fulfillment keep their existing current-price,
+consent and stock checks. Absolute stock imports require independent source and
+local-consumption reconciliation and are outside this contract.

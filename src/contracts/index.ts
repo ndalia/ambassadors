@@ -446,6 +446,21 @@ export type CustomerReplyResponseWorkspace = {
 };
 
 export type ZapierCustomerPreferencePatch = Partial<Pick<Customer, 'preferredStyles' | 'preferredColors' | 'size' | 'budgetCents'>>;
+export type ZapierCatalogPatch = Partial<Pick<Product, 'priceCents' | 'isSale' | 'tags'>>;
+export type ZapierCatalogRevision = { productId: ID; revision: number };
+export type ZapierCatalogUpdateReceipt = {
+  id: ID; eventId: string; productId: ID;
+  status: 'applied' | 'ignored_stale' | 'conflict';
+  reason: null | 'SOURCE_EVENT_NOT_NEWER' | 'REVISION_MISMATCH' | 'EVENT_TIME_IN_FUTURE' | 'CATALOG_DRIFT';
+  expectedRevision: number; revision: number;
+  appliedFields: (keyof ZapierCatalogPatch)[];
+  occurredAt: string; receivedAt: string; appliedAt: string | null;
+};
+export type ZapierCatalogSource = {
+  enabled: boolean; configured: boolean; endpoint: string; revisionEndpointTemplate: string;
+  products: { product: Product; revision: number; lastSourceAt: string | null }[];
+  total: number; limit: 200; receipts: ZapierCatalogUpdateReceipt[];
+};
 export type ZapierCustomerRevision = { customerId: ID; revision: number };
 export type ZapierCustomerUpdateReceipt = {
   id: ID;

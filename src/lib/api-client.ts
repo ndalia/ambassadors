@@ -59,8 +59,12 @@ export function isSentCampaignConflict(error: unknown, campaignId: string): erro
 }
 
 export type ApiResponse<T> = { data: T; dataMode: DataMode };
+export const DEMO_SESSION_EXPIRED_EVENT = 'ambassadors:demo-session-expired';
+let demoSessionGeneration = 0;
+const localSessionErrors = new Set(['Select a local demo persona first.', 'Invalid demo session.', 'Invalid or expired demo session.']);
 
 async function request<T>(path: string, input?: unknown, method?: 'POST' | 'PUT'): Promise<ApiResponse<T>> {
+  const sessionGeneration = demoSessionGeneration;
   let response: Response;
   try {
     response = await fetch('/api/v1' + path, {
@@ -85,7 +89,12 @@ async function request<T>(path: string, input?: unknown, method?: 'POST' | 'PUT'
   if (!result || typeof result !== 'object' || !('ok' in result)) {
     throw new ApiError('INVALID_RESPONSE', 'The local demo server returned an unexpected response.');
   }
-  if (!result.ok) throw new ApiError(result.error.code, result.error.message, result.error.details);
+  if (!result.ok) {
+    if (path !== '/demo/session' && sessionGeneration > 0 && sessionGeneration === demoSessionGeneration && result.error.code === 'UNAUTHORIZED' && localSessionErrors.has(result.error.message) && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(DEMO_SESSION_EXPIRED_EVENT));
+    }
+    throw new ApiError(result.error.code, result.error.message, result.error.details);
+  }
   if (!response.ok) throw new ApiError('HTTP_ERROR', 'The local demo server could not complete the request.');
 
   const header = response.headers.get('x-data-mode')?.toLowerCase();
@@ -123,8 +132,11 @@ export async function getAgentCard(): Promise<unknown> {
   }
 }
 
-export const selectDemoPersona = (persona: DemoPersona) =>
-  request<DemoSessionInfo>('/demo/session', { persona });
+export async function selectDemoPersona(persona: DemoPersona) {
+  const result = await request<DemoSessionInfo>('/demo/session', { persona });
+  demoSessionGeneration++;
+  return result;
+}
 export const getCustomers = () => request<Customer[]>('/customers');
 export const getCustomer = (id: string) => request<Customer>('/customers/' + encodeURIComponent(id));
 export const getCustomerReplies = (customerId?: string) => request<import('../contracts').CustomerReplyList>('/customer-replies' + (customerId ? '?customerId=' + encodeURIComponent(customerId) : ''));
@@ -146,6 +158,11 @@ export async function getAutomationReview(sourceKind: import('../contracts').Aut
 export async function acknowledgeAutomationReview(sourceKind: import('../contracts').AutomationSourceKind, sourceId: string, input: { expectedSourceVersion: number; expectedReviewVersion: 0; notes: string; idempotencyKey: string }) {
   const result = await request<import('../contracts').AutomationReviewReceipt>('/automation-reviews/' + encodeURIComponent(sourceKind) + '/' + encodeURIComponent(sourceId) + '/acknowledge', input);
   if (result.data.sourceKind !== sourceKind || result.data.sourceId !== sourceId || result.data.sourceVersion !== input.expectedSourceVersion || result.data.reviewVersion !== 1 || result.data.notes !== input.notes) throw new ApiError('INVALID_RESPONSE', 'The investigation receipt does not match this request.');
+  return result;
+}
+export async function getZapierCatalogSource() {
+  const result = await request<import('../contracts').ZapierCatalogSource>('/catalog-source');
+  if (!Array.isArray(result.data.products) || !Array.isArray(result.data.receipts)) throw new ApiError('INVALID_RESPONSE', 'The catalog source returned an unreadable snapshot.');
   return result;
 }
 export const getCatalog = () => request<Product[]>('/catalog');
