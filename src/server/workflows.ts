@@ -20,11 +20,6 @@ export function proposeWorkflowChanges(workflows: WorkflowDefinition[], signals:
         rationale: 'Completed purchases provide an actual trigger, and eligible customers permit this contact policy.', expectedRevision: workflow.revision, enabled: true,
         evidence: [{ label: 'Completed purchases in the last 24 hours', count: signals.completedPurchases },
           { label: 'Customers permitting this message type', count: workflow.id === 'purchase_confirmation' ? signals.proactiveCustomers + signals.transactionalCustomers : signals.proactiveCustomers }] });
-    } else if (workflow.id === 'personalized_followup' && workflow.enabled && signals.transactionalCustomers + signals.optedOutCustomers > 0) {
-      proposals.push({ id: `${workflow.id}-pause-r${workflow.revision}`, workflowId: workflow.id, title: 'Review optional post-purchase follow-ups',
-        rationale: 'Some customers have declined proactive messages. You can pause this optional workflow while reviewing contact choices; customer preferences are enforced on every send.',
-        expectedRevision: workflow.revision, enabled: false,
-        evidence: [{ label: 'Transactional-only customers', count: signals.transactionalCustomers }, { label: 'Customers with messaging disabled', count: signals.optedOutCustomers }] });
     }
   }
   return proposals;
