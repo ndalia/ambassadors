@@ -132,6 +132,22 @@ export const reviewCustomerReply = (id: string, input: { status: 'reviewed' | 'r
 export const getCustomerReplyResponse = (id: string) => request<import('../contracts').CustomerReplyResponseWorkspace>('/customer-replies/' + encodeURIComponent(id) + '/response');
 export const sendCustomerReplyResponse = (id: string, input: { text: string; expectedReplyVersion: number; idempotencyKey: string }) => request<import('../contracts').CustomerReplyResponse>('/customer-replies/' + encodeURIComponent(id) + '/response', input);
 export const acknowledgeCustomerReplyResponse = (id: string, input: { expectedReviewVersion: 0; notes: string; idempotencyKey: string }) => request<import('../contracts').CustomerReplyResponseWorkspace>('/customer-replies/' + encodeURIComponent(id) + '/response/review', input);
+export async function getAutomationReviews(customerId?: string, filter: import('../contracts').AutomationReviewFilter = 'unreviewed') {
+  const query = new URLSearchParams({ filter }); if (customerId) query.set('customerId', customerId);
+  const result = await request<import('../contracts').AutomationReviewList>('/automation-reviews?' + query.toString());
+  if (result.data.customerId !== (customerId ?? null) || result.data.filter !== filter || !Array.isArray(result.data.items) || (customerId && result.data.items.some((item) => item.customerId !== customerId))) throw new ApiError('INVALID_RESPONSE', 'Automation reviews do not match this workspace scope.');
+  return result;
+}
+export async function getAutomationReview(sourceKind: import('../contracts').AutomationSourceKind, sourceId: string) {
+  const result = await request<import('../contracts').AutomationReviewItem>('/automation-reviews/' + encodeURIComponent(sourceKind) + '/' + encodeURIComponent(sourceId));
+  if (result.data.sourceKind !== sourceKind || result.data.sourceId !== sourceId) throw new ApiError('INVALID_RESPONSE', 'The investigation does not match this automation.');
+  return result;
+}
+export async function acknowledgeAutomationReview(sourceKind: import('../contracts').AutomationSourceKind, sourceId: string, input: { expectedSourceVersion: number; expectedReviewVersion: 0; notes: string; idempotencyKey: string }) {
+  const result = await request<import('../contracts').AutomationReviewReceipt>('/automation-reviews/' + encodeURIComponent(sourceKind) + '/' + encodeURIComponent(sourceId) + '/acknowledge', input);
+  if (result.data.sourceKind !== sourceKind || result.data.sourceId !== sourceId || result.data.sourceVersion !== input.expectedSourceVersion || result.data.reviewVersion !== 1 || result.data.notes !== input.notes) throw new ApiError('INVALID_RESPONSE', 'The investigation receipt does not match this request.');
+  return result;
+}
 export const getCatalog = () => request<Product[]>('/catalog');
 export const getDashboard = () => request<DashboardMetrics>('/dashboard');
 export const getRelationshipOutcomes = () => request<import('../contracts').RelationshipOutcomes>('/outcomes');

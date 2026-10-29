@@ -26,13 +26,15 @@ insert into public.orders(org_id,customer_id,product_id,run_id,quantity,unit_pri
   select 'northline',f.customer,'tee-black-01',r.id,1,3200,3200,'simulated_completed','unreceipted-'||r.id from fixture f join public.agent_runs r on r.customer_id=f.customer and r.task='Unreceipted fixture';
 create temporary table parents(label text primary key,id uuid);
 create function pg_temp.followup(p_label text,p_partial boolean default false) returns void language plpgsql as $$
-declare f record;p record;v_job uuid:=gen_random_uuid();v_task uuid:=gen_random_uuid();v_parent uuid:=gen_random_uuid();v_time timestamptz;begin
+declare f record;p record;v_job uuid:=gen_random_uuid();v_task uuid:=gen_random_uuid();v_reasoning uuid:=gen_random_uuid();v_parent uuid:=gen_random_uuid();v_time timestamptz;begin
   select * into f from fixture;select * into p from purchases where label=p_label;v_time:=case when p_label='old' then f.old else f.recent end;
   insert into ambassadors_local_workflows.deliveries(org_id,customer_id,workflow_id,receipt_id,order_id,chat_hash,status,contact_id,contact_revision,contact_purpose,bot_digest,updated_at)
     values('northline',f.customer,'personalized_followup',p.receipt,p.order_id,f.chat_hash,'unknown',f.contact,1,'transactional_and_proactive',f.bot,f.recent);
+  insert into ambassadors_local_reasoning.receipts(id,org_id,customer_id,task_id,task_version,brain_revision,idempotency_key,fingerprint,status,result_json)
+    values(v_reasoning,'northline',f.customer,v_task,2,0,'job-'||v_job||'-reasoning',repeat('a',64),'ready','{"message":"fixture","summary":"fixture","candidateRationales":[{"productId":"initial-a"},{"productId":"initial-b"}]}');
   insert into ambassadors_local_workflow_jobs.jobs(id,org_id,customer_id,order_id,source_receipt_id,source_run_id,workflow_id,rule_revision,state,step,contact_id,contact_revision,contact_purpose,checkpoint_data,updated_at)
     values(v_job,'northline',f.customer,p.order_id,p.receipt,p.run_id,'personalized_followup',1,'needs_attention','delivery',f.contact,1,'transactional_and_proactive',
-      jsonb_build_object('taskId',v_task,'taskVersion',2,'requiredProductIds',jsonb_build_array('initial-a','initial-b')),f.recent);
+      jsonb_build_object('taskId',v_task,'taskVersion',2,'reasoningReceiptId',v_reasoning,'reasoningReady',true,'requiredProductIds',jsonb_build_array('initial-a','initial-b')),f.recent);
   insert into ambassadors_local_telegram.receipts(id,org_id,customer_id,task_id,task_version,idempotency_key,fingerprint,chat_hash,status,message_id,contact_id,contact_revision,contact_purpose,updated_at)
     values(v_parent,'northline',f.customer,v_task,2,'job-'||v_job||'-telegram',repeat('a',64),f.chat_hash,'unknown','5101',f.contact,1,'transactional_and_proactive',v_time);
   insert into parents values(p_label,v_parent);

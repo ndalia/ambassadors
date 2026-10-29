@@ -192,6 +192,18 @@ drop trigger if exists ambassadors_enqueue_purchase_workflows on public.action_r
 create trigger ambassadors_enqueue_purchase_workflows after insert on public.action_receipts for each row execute function ambassadors_local_workflow_jobs.enqueue_receipt();
 
 -- Only exact saved provider outcomes are recoverable. No provider call occurs during reconciliation.
+-- Historical model/card binding; current agent/contact policy must not erase accepted effects.
+create or replace function ambassadors_local_workflow_jobs.model_proven(j ambassadors_local_workflow_jobs.jobs)
+returns boolean language sql stable security invoker set search_path=pg_catalog as $$
+ select exists(select 1 from ambassadors_local_reasoning.receipts rr
+   where rr.id=(j.checkpoint_data->>'reasoningReceiptId')::uuid and rr.org_id=j.org_id and rr.customer_id=j.customer_id
+     and rr.task_id=(j.checkpoint_data->>'taskId')::uuid and rr.task_version=(j.checkpoint_data->>'taskVersion')::integer
+     and rr.idempotency_key='job-'||j.id::text||'-reasoning' and rr.status='ready' and rr.result_json is not null
+     and jsonb_typeof(rr.result_json->'candidateRationales')='array'
+     and jsonb_array_length(coalesce(j.checkpoint_data->'requiredProductIds','[]'::jsonb)) between 1 and 3
+     and j.checkpoint_data->'requiredProductIds'=(select jsonb_agg(x.value->>'productId' order by x.n)
+       from jsonb_array_elements(rr.result_json->'candidateRationales') with ordinality x(value,n) where x.n<=3));
+$$;
 create or replace function ambassadors_local_workflow_jobs.delivery_proven(j ambassadors_local_workflow_jobs.jobs)
 returns boolean language sql stable security invoker set search_path=pg_catalog as $$
   select case when j.workflow_id='purchase_confirmation' then exists(
@@ -202,7 +214,7 @@ returns boolean language sql stable security invoker set search_path=pg_catalog 
     select 1 from ambassadors_local_workflow_jobs.recovery_deliveries d where d.org_id=j.org_id and d.customer_id=j.customer_id
       and d.job_id=j.id and d.offer_id=j.source_offer_id and d.offer_version=j.source_offer_version and d.status='accepted' and d.message_id is not null
       and d.contact_id=j.contact_id and d.contact_revision=j.contact_revision and d.contact_purpose=j.contact_purpose)
-  else exists(select 1 from ambassadors_local_telegram.receipts d where d.org_id=j.org_id and d.customer_id=j.customer_id
+  else ambassadors_local_workflow_jobs.model_proven(j) and exists(select 1 from ambassadors_local_telegram.receipts d where d.org_id=j.org_id and d.customer_id=j.customer_id
     and d.task_id=(j.checkpoint_data->>'taskId')::uuid and d.task_version=(j.checkpoint_data->>'taskVersion')::integer
     and d.idempotency_key='job-'||j.id::text||'-telegram' and d.message_id is not null
       and d.contact_id=j.contact_id and d.contact_revision=j.contact_revision and d.contact_purpose=j.contact_purpose
@@ -404,6 +416,11 @@ begin
   data:=j.checkpoint_data||p_data;terminal:=p_state;
   if coalesce((data->>'reasoningReady')::boolean,false) and not exists(select 1 from ambassadors_local_reasoning.receipts rr
     where rr.id=(data->>'reasoningReceiptId')::uuid and rr.task_id=(data->>'taskId')::uuid and rr.task_version=(data->>'taskVersion')::integer and rr.customer_id=j.customer_id and rr.org_id=j.org_id and rr.idempotency_key='job-'||j.id::text||'-reasoning' and rr.status='ready') then raise exception 'CONFLICT'; end if;
+  if data ? 'requiredProductIds' then
+    if jsonb_typeof(data->'requiredProductIds') is distinct from 'array' then raise exception 'INVALID_INPUT';end if;
+    j.checkpoint_data:=data;
+    if j.workflow_id='personalized_followup' and not ambassadors_local_workflow_jobs.model_proven(j) then raise exception 'CONFLICT';end if;
+  end if;
   if terminal='accepted' then
     j.checkpoint_data:=data;
     if not ambassadors_local_workflow_jobs.delivery_proven(j) then raise exception 'CONFLICT'; end if;

@@ -88,14 +88,16 @@ begin
 end $$;
 -- Verified exact required child receipts recover acceptance; arbitrary extra children never substitute.
 do $$
-declare receipt uuid:=pg_temp.purchase();j ambassadors_local_workflow_jobs.jobs%rowtype;parent uuid:=gen_random_uuid();task uuid:=gen_random_uuid();agent uuid;brain bigint;data jsonb;
+declare receipt uuid:=pg_temp.purchase();j ambassadors_local_workflow_jobs.jobs%rowtype;parent uuid:=gen_random_uuid();task uuid:=gen_random_uuid();reasoning uuid:=gen_random_uuid();agent uuid;brain bigint;data jsonb;
 begin
   select id,brain_revision into agent,brain from public.customer_agents where org_id='northline' and customer_id='maya';
   insert into public.agent_tasks(id,org_id,customer_agent_id,customer_id,kind,state,version,brain_revision,checkpoint_json,receipt_json,idempotency_key)
     values(task,'northline',agent,'maya','prepare_recommendations','input_required',2,brain,'{"step":"proposals_ready"}','{}','workflow-regression-'||task);
   select * into j from ambassadors_local_workflow_jobs.jobs where source_receipt_id=receipt and workflow_id='personalized_followup';
   update ambassadors_local_workflow_jobs.jobs set state='cancelled' where source_receipt_id=receipt and workflow_id='purchase_confirmation';
-  data:=jsonb_build_object('taskId',task,'taskVersion',2,'requiredProductIds',jsonb_build_array('tee-black-01'),'requiredCardCount',1);
+  insert into ambassadors_local_reasoning.receipts(id,org_id,customer_id,task_id,task_version,brain_revision,idempotency_key,fingerprint,status,result_json)
+    values(reasoning,'northline','maya',task,2,brain,'job-'||j.id||'-reasoning',repeat('a',64),'ready','{"message":"model fixture","summary":"fixture","candidateRationales":[{"productId":"tee-black-01","rationale":"fixture"}]}');
+  data:=jsonb_build_object('taskId',task,'taskVersion',2,'reasoningReceiptId',reasoning,'reasoningReady',true,'requiredProductIds',jsonb_build_array('tee-black-01'),'requiredCardCount',1);
   update ambassadors_local_workflow_jobs.jobs set state='running',step='delivery',delivery_started=true,effect_inflight=true,lease_owner=gen_random_uuid(),lease_until=clock_timestamp()-interval '1 second',checkpoint_data=data where id=j.id;
   insert into ambassadors_local_telegram.receipts(id,org_id,customer_id,task_id,task_version,idempotency_key,fingerprint,chat_hash,contact_id,contact_revision,contact_purpose,status,message_id)
     values(parent,'northline','maya',task,2,'job-'||j.id||'-telegram',repeat('a',64),encode(public.digest('987654321','sha256'),'hex'),j.contact_id,j.contact_revision,j.contact_purpose,'sending','intro-fixture');
