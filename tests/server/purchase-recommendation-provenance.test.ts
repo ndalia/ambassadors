@@ -8,6 +8,7 @@ import { rankRecommendations } from '../../src/server/domain/recommendation-rank
 import { getCustomerContext } from '../../src/server/agents/customer-context';
 import { advanceTask } from '../../src/server/agents/customer-agent';
 import { getRecoveryCase } from '../../src/server/agents/recovery-offers';
+import { generateOpenAIReasoning } from '../../src/server/agents/openai-reasoning';
 
 const customer: Customer = { id: 'maya', name: 'Alex', segment: 'new', preferredStyles: ['technical'], preferredColors: ['olive'], size: 'M', budgetCents: 10000, consented: true };
 const product = (id: string, tags: string[], priceCents = 5000, color = 'olive'): Product => ({ id, name: id, category: 'layers', tags, priceCents, color, isSale: false, imageHint: '' });
@@ -112,9 +113,10 @@ describe('purchase-derived recommendation explanations', () => {
     expect(result.matches.every(item => item.product.color === 'olive' && item.product.id !== 'checkout-item' && item.product.id !== 'merchant-item' && item.product.id !== 'expensive' && item.product.id !== 'sold-out')).toBe(true);
   });
 
-  it('keeps longer purchase-aware task explanations within the canonical 500-character limit', async () => {
+  it.each(['x', '🧥'])('keeps longer task explanations valid for both checkpoint and reasoning limits (%s)', async character => {
     source = 'checkout';
     const tags = Array.from({ length: 10 }, (_, index) => ('history-' + index + '-').padEnd(31, 'x'));
+    tags[0] = character + tags[0]!.slice(1);
     const stock = [{ product: product('checkout-item', tags), onlineQty: 1, storeQty: 0 }, { product: product('candidate', ['technical', ...tags]), onlineQty: 1, storeQty: 0 }];
     m.inventory.mockResolvedValue(stock);
     const signals = applyPurchaseSignals(customer, [history('checkout-item')], stock);
@@ -126,5 +128,14 @@ describe('purchase-derived recommendation explanations', () => {
     expect(Array.from(reason).length).toBeLessThanOrEqual(500);
     expect(reason.endsWith('…')).toBe(true);
     expect(reason).toContain('recorded purchase history');
+    const create = vi.fn(async () => ({ id: 'response-test', model: 'test-model', status: 'completed',
+      output_text: JSON.stringify({ summary: 'A layer that fits your style.', candidateRationales: [{ candidateRef: 'candidate_1', rationale: 'A comfortable layer.' }] }),
+      usage: { input_tokens: 1, output_tokens: 1 } }));
+    await expect(generateOpenAIReasoning({ customer: { firstName: customer.name, preferredStyles: customer.preferredStyles,
+      preferredColors: customer.preferredColors, budgetCents: customer.budgetCents },
+      candidates: [{ productId: 'candidate', productName: 'candidate', priceCents: 5000, color: 'olive', tags: ['technical', ...tags], rationale: reason }] },
+    { client: { responses: { create } } as never })).resolves.toMatchObject({ topProductId: 'candidate' });
+    expect(create).toHaveBeenCalledOnce();
+    expect(reason).not.toMatch(/[\uD800-\uDBFF]…$/u);
   });
 });

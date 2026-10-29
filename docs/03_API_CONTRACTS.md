@@ -2008,3 +2008,19 @@ role switching, malformed responses and unavailable storage cannot clear the
 journal or create a fresh request. Member rows have inspection links, not resend
 or unrelated manual-experience controls. A new campaign is a separate explicit
 action. No dispatcher, draft CRUD or new hosted rollout is introduced.
+
+## C31: recommendation explanation sources and observed freshness
+
+Fresh first-party context, task and recovery recommendations distinguish styles
+present before purchase enrichment from styles inferred from recorded purchases.
+Purchase affinities use current canonical catalog tags; missing catalog entries
+do not infer styles from product names. Overlapping styles belong to the original
+preference once. This internal metadata changes explanation prose only, without
+changing public DTOs, scores, feedback factors, ordering, eligibility or profiles.
+Task rationales retain the canonical 500-code-point bound. Historical task and
+receipt reads keep their stored explanations; external A2A public prose is unchanged.
+
+Conversations records a client-observed successful ranking check time only after
+customer/scope validation. Pending or failed reads retain the prior snapshot and
+time, explicitly labeled as checking or unavailable. The timestamp describes a
+completed client read, not a server snapshot version or provider delivery.
