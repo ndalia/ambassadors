@@ -1327,3 +1327,82 @@ decisions). Show recorded source facts, merchant-reported amounts and the two
 independent outcomes; no fake orders or arbitrary sales counters. Manager setup
 uses placeholders and current customer mapping, with no credential disclosure.
 This is a local adapter; no cloud Zapier connectivity or hosted exposure is claimed.
+
+### Manager investigations for automation attention (additive local ADR, 2026-10-29)
+
+Extend the existing human-investigation pattern to three closed source kinds:
+purchase_workflow (canonical durable jobs), telegram_refresh, and
+merchant_notification. Keep operator-response investigation in its existing inbox.
+No provider call, retry, resend, cancellation, policy change or execution-state
+transition is authorized by this investigation.
+
+Staff-only GET /api/v1/automation-reviews accepts optional customerId and
+filter=unreviewed|reviewed|all, default unreviewed. Return
+Result<AutomationReviewList>: scoped counts before the fifty-item bound, matching
+total, and oldest matching records first. Missing customerId means all customers
+in the server-owned organization; a supplied customer must exist. GET
+/api/v1/automation-reviews/:sourceKind/:sourceId returns Result<AutomationReviewItem>.
+Expose metadata, saved review and exact proven outcome only, never contact IDs,
+recipient details, lease secrets, prompts or provider credentials.
+
+Manager-only POST /api/v1/automation-reviews/:sourceKind/:sourceId/acknowledge
+accepts {expectedSourceVersion,expectedReviewVersion:0,notes,idempotencyKey}. Require
+trimmed notes of ten to two thousand characters, exact current source version,
+current needs_attention state, no previous review for the current phase and no
+known terminal provider outcome. Reads and review remain available when transport is disabled. The actor,
+organization, customer and source identity are derived from the authorized source.
+Return only Result<AutomationReviewReceipt>, immutable and replayable. Clients GET
+current source/evidence after recording or recovering this command; a saved replay
+receipt must not mask a later known outcome.
+
+One service-only review table uses exactly one of three nullable source foreign
+keys, matching the kind, uniqueness per source and review phase, and cascade reset
+ownership. Command
+receipts reference the review. Notes/commands are immutable; public audit contains
+source IDs and review identity without notes. Acknowledgment changes no source
+state, lease, checkpoint, retry eligibility or provider receipt. Serialize reviews
+per source and respect existing settlement lock ordering; current proof is checked
+before acknowledgment. A subsequent late proof may control the read projection
+while preserving the prior investigation record.
+
+Use each source's exact historical proof. Strengthen the existing canonical
+follow-up helper/checkpoint first: saved ready model receipt with exact organization,
+customer, task/version and stable job reasoning key; required cards equal the first
+at most three candidateRationales IDs; all those accepted children belong to its
+exact introduction/contact/task scope. Do not require today's policy, contact or
+brain for already-authorized historical effects. Partial/missing card proof stays
+unconfirmed. Recognize only exact definitive failure; failed wrappers do not prove
+that all child effects are known.
+
+Preserve recorded state separately from effectiveOutcome. In particular, old
+accepted records without captured binding proof are shown as recorded accepted but
+verification unavailable, never backfilled or promoted to a proven acceptance.
+Acknowledgment eligibility remains limited to current needs_attention. Default
+attention excludes acknowledged uncertainty for the current phase. Reviewed retains
+all acknowledged sources, including later known outcomes; reviewedAttention counts
+only current acknowledged uncertainty. All activity keeps actual recorded/known
+outcomes visible.
+
+The Workflows page adds this review panel without replacing existing rules or job
+controls. Default scope follows the selected customer, with an explicit all-customer
+view. Operator reads; Manager acknowledges. Lost/unknown writes retain original
+notes, versions and key across within-page source/filter/customer/role switching,
+without displaying another source's draft. GET polls never overwrite notes, and
+explicit post-write/conflict reads must not be dropped behind an in-flight poll.
+No confidential investigation notes enter model reasoning or public events.
+
+A workflow can recover an uncertain model result and then encounter a distinct
+delivery problem. Investigation is scoped to a server-derived closed reviewPhase:
+delivery when deliveryStarted, otherwise reasoning when modelStarted, otherwise
+preparing. Existing phase acknowledgments must not hide a later phase needing
+review. No caller chooses the phase; expected source version and phase are read
+atomically. Current review.version is zero or one per phase. Item and receipt expose
+reviewPhase; item.reviewHistory contains all immutable phase receipts including
+current, at most three. Reviewed filters sources with any history, while needsReview
+and reviewedAttention use only the current phase. Preserve and recover old-phase
+unknown commands with their original body/key; an old receipt cannot acknowledge
+new-phase work or substitute for its current GET.
+
+The shared metadata projection uses attempt:null for Telegram refreshes, which do
+not persist an attempt counter. Do not invent zero or derive a counter from lease
+fences. Other source families retain their recorded attempt count.

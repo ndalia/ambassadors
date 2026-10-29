@@ -142,6 +142,7 @@ try {
   sql(readFileSync(`${root}/scripts/local-telegram-feedback.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-customer-replies.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-zapier-order-events.sql`, 'utf8'));
+  sql(readFileSync(`${root}/scripts/local-automation-reviews.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-fulfillment-approvals.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-relationship-outcomes.sql`, 'utf8'));
   const customerRepliesEnabled = localEnv.AMBASSADORS_CUSTOMER_REPLIES_ENABLED?.trim().toLowerCase() !== 'false';

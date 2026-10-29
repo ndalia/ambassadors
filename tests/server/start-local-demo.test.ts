@@ -52,7 +52,9 @@ describe('local demo boot safety', () => {
     const { calls } = run(['--reset-only'], { exists: true, initialized: true, tables: 1 });
     const replyIndex = calls.findIndex(call => call.input.includes('create schema if not exists ambassadors_local_replies'));
     const merchantIndex = calls.findIndex(call => call.input.includes('create schema if not exists ambassadors_local_merchant'));
+    const reviewIndex = calls.findIndex(call => call.input.includes('create schema if not exists ambassadors_local_automation_reviews'));
     expect(replyIndex).toBeGreaterThanOrEqual(0); expect(merchantIndex).toBeGreaterThan(replyIndex);
+    expect(reviewIndex).toBeGreaterThan(merchantIndex);
     const source = readFileSync(script, 'utf8');
     const expression = source.match(/const zapierOrderEventsEnabled = ([\s\S]*?);/)?.[1];
     expect(expression).toBeTruthy();

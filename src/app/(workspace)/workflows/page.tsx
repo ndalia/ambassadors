@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Bell, LifeBuoy, Megaphone, MessageCircle, Pause, Play, ShoppingBag, X } from 'lucide-react';
 import { RecoveryCasePanel } from '@/components/RecoveryCasePanel';
+import { AutomationInvestigations } from '@/components/AutomationInvestigations';
 import { WorkflowRunInspector } from '@/components/WorkflowRunInspector';
 import { PageTitle } from '@/components/PageTitle';
 import { useDemoSession } from '@/components/DemoSessionProvider';
@@ -102,6 +103,7 @@ export default function WorkflowsPage() {
       </>}</>}
     </section>}
     <RecoveryCasePanel key={selectedCustomerId + '-' + workspaceRole} onAvailability={setRecoveryEnabled} />
+    <AutomationInvestigations />
     <WorkflowRunInspector />
     {!workspace ? <p className="loading-state" role="status">Loading workflow rules and activity…</p> : <>
       <div className="workflow-workspace" id="purchase-workflow-rules"><section className="workflow-definitions" aria-label="Workflow definitions">{workspace.workflows.map((workflow) => <article className="workflow-definition" key={workflow.id}><div className="workflow-definition-heading"><div className="workflow-action-icon">{workflow.id === 'purchase_confirmation' ? <Bell size={21} /> : <MessageCircle size={21} />}</div><div><h2>{workflow.name}</h2><p>{workflow.description}</p></div><span className={'workflow-state ' + (workflow.enabled ? 'active' : 'paused')}>{workflow.enabled ? 'Active' : 'Paused'}</span></div>

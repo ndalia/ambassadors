@@ -401,6 +401,32 @@ export type CustomerReplyResponse = {
   acceptedAt: string | null;
   reasonCode: string | null;
 };
+export type AutomationSourceKind = 'purchase_workflow' | 'telegram_refresh' | 'merchant_notification';
+export type AutomationReviewFilter = 'unreviewed' | 'reviewed' | 'all';
+export type AutomationReviewPhase = 'preparing' | 'reasoning' | 'delivery';
+export type AutomationReviewReceipt = {
+  id: ID; sourceKind: AutomationSourceKind; sourceId: ID; sourceVersion: number; customerId: ID;
+  reviewPhase: AutomationReviewPhase; reviewVersion: 1; notes: string; reviewedBy: ID; reviewedAt: string;
+};
+export type AutomationReviewItem = {
+  sourceKind: AutomationSourceKind; sourceId: ID; sourceVersion: number; customerId: ID; customerName: string;
+  reviewPhase: AutomationReviewPhase; reviewHistory: AutomationReviewReceipt[];
+  workflowId: WorkflowId | 'shipment_recovery_offer' | 'recommendation_refresh';
+  state: WorkflowJobState; effectiveOutcome: 'accepted' | 'failed' | null; step: WorkflowJobStep; attempt: number | null;
+  reasonCode: string | null; taskId: ID | null; taskVersion: number | null;
+  reasoningReceiptId: ID | null; deliveryReceiptId: ID | null; createdAt: string; updatedAt: string;
+  review: {
+    version: 0 | 1; status: 'unreviewed' | 'acknowledged'; receiptId: ID | null; notes: string | null;
+    reviewedBy: ID | null; reviewedAt: string | null; canAcknowledge: boolean;
+    blockedReason: 'MANAGER_REQUIRED' | 'OUTCOME_KNOWN' | 'ALREADY_ACKNOWLEDGED' | 'NOT_UNCERTAIN' | null;
+  };
+};
+export type AutomationReviewList = {
+  customerId: ID | null; filter: AutomationReviewFilter;
+  counts: { needsReview: number; reviewedAttention: number; activity: number };
+  total: number; limit: number; items: AutomationReviewItem[];
+};
+
 export type CustomerReplyResponseWorkspace = {
   replyId: ID;
   replyVersion: number;
