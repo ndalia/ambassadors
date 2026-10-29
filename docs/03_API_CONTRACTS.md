@@ -2115,3 +2115,8 @@ the original request actually settles. Unmounting a delivery panel must not
 release a still-pending send or enable another workflow through a different key.
 This is an in-page pending-request guard, not new reload durability or a global
 legacy-provider reconciliation protocol.
+Use the existing local-origin guard for Next.js requests: URL and Host must both
+remain loopback and the Host-derived origin must match configuration. A normalized
+internal `localhost` URL may differ from the configured `127.0.0.1` spelling;
+optional browser Origin and fetch-site evidence still must be same-origin. A
+public URL with a forged loopback Host remains denied.

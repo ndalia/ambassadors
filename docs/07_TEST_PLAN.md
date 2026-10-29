@@ -131,3 +131,5 @@ Mount the real delivery panel with an unmanaged legacy task, dispatch a held sen
 and close inspection. Start experience must remain disabled until that request
 settles. New customer/role delivery controls must remain blocked too, and the old
 completion must not paint its receipt into the new scope.
+Cover Next.js's normalized localhost request URL with a configured 127.0.0.1
+browser Host, while denying a public request URL even with a forged loopback Host.

@@ -649,7 +649,12 @@ in-page scope changes, while late receipt UI stays fenced. A mounted held-send
 test failed before repair and passes afterward; no broader reload or global
 legacy-send durability claim is made.
 
-Integrated Node 24 verification passed 1,551 tests with 109 environment skips,
+The first actual HTTP check exposed Next.js's internal localhost normalization:
+an extra textual URL-origin equality rejected a valid configured 127.0.0.1 Host.
+The reader now uses the existing loopback/origin guard; normalized local requests
+are covered, and public URLs with forged loopback Hosts remain denied.
+
+Integrated Node 24 verification passed 1,553 tests with 109 environment skips,
 production build, sequential typecheck and diff check. Astra cleared the frozen
 backend/contract patch. The guarded local reader installed twice with the same
 function identity/definition; seventeen relevant table counts and fingerprints

@@ -228,6 +228,15 @@ describe('recommendation preview HTTP boundary', () => {
     expect((await route(request('operator_demo', '', { origin, 'sec-fetch-site': 'same-origin' }))).status).toBe(200);
   });
 
+  it('accepts Next-normalized localhost URLs with the configured loopback Host and Origin', async () => {
+    expect((await route(request('operator_demo', '', { host: '127.0.0.1:3000', origin }, 'http://localhost:3000'))).status).toBe(200);
+  });
+
+  it('denies a public URL with a forged configured loopback Host before reads', async () => {
+    expect((await route(request('operator_demo', '', { host: '127.0.0.1:3000', origin }, 'https://public.invalid'))).status).toBe(403);
+    expect(mocks.rpc).not.toHaveBeenCalled(); expect(mocks.inventory).not.toHaveBeenCalled();
+  });
+
   it('denies a public configured origin even with a valid local Operator cookie', async () => {
     vi.stubEnv('AMBASSADORS_APP_ORIGIN', 'https://hosted.invalid');
     expect((await route(request('operator_demo', '', {}, 'https://hosted.invalid'))).status).toBe(403);

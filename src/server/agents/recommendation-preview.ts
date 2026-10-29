@@ -56,8 +56,7 @@ export function recommendationPreviewRequest(request: Request, customerId: Promi
     const expected = process.env.AMBASSADORS_APP_ORIGIN;
     const origin = request.headers.get('origin');
     const site = request.headers.get('sec-fetch-site');
-    if (url.origin !== expected
-      || (origin !== null && origin !== expected) || (site !== null && site !== 'same-origin')) {
+    if ((origin !== null && origin !== expected) || (site !== null && site !== 'same-origin')) {
       throw new AppError('UNAUTHORIZED', 'Recommendation preview requires the configured local app origin.');
     }
     if (url.searchParams.size) throw new AppError('INVALID_INPUT', 'Recommendation preview does not accept query parameters.');
