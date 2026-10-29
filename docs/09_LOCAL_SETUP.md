@@ -85,6 +85,11 @@ does not send provider messages or reset customer activity.
 
 Workflows provides two runnable examples: a completed purchase triggers its
 confirmation/follow-up policies, and staff can send a personalized promotional
-edit for the selected customer. A third support scenario previews a shipment-delay
-response using an actual completed order and matching colors/styles. Its goodwill
-offer requires review; carrier events and discount redemption are not implemented.
+edit for the selected customer. Shipment recovery starts with an operator-reported
+delay against a completed order and ranks same-color alternatives. A separate
+manager can approve a fixed 10%, one-item, 24-hour goodwill offer. The customer
+then gives fresh consent for the discounted purchase in their storefront; the
+original order continues separately. The durable notification respects proactive
+contact permission. Carrier events and real payment processing remain separate
+integrations. The local launcher enables recovery unless
+`AMBASSADORS_RECOVERY_OFFERS_ENABLED=false` is explicitly set.

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { PageTitle } from '@/components/PageTitle';
+import { RecoveryApprovalQueue } from '@/components/RecoveryApprovalQueue';
 import { PlaybookReviewCard } from '@/components/PlaybookReviewCard';
 import { useDemoSession } from '@/components/DemoSessionProvider';
 import { errorMessage, getCases, getDashboard, getPlaybooks, getRun, isStaffPersona, notifyWorkflowChanged, type DataMode } from '@/lib/api-client';
@@ -74,14 +75,15 @@ export default function ApprovalsPage() {
   const pending = playbooks.filter((item) => item.status === 'proposed');
   const canDecide = persona === 'manager_demo' && dataMode === 'live_demo';
   return <>
-    <PageTitle eyebrow="MANAGER REVIEW" title="Decide what can run next." description="Review operator evidence and the exact limits of each proposed playbook before approving future matching requests." />
-    <div className={styles.toolbar}><div><strong>{loaded ? pending.length + (pending.length === 1 ? ' proposal awaiting review' : ' proposals awaiting review') : 'Loading review queue…'}</strong><span>{persona === 'manager_demo' ? 'Your decisions are recorded with review notes.' : 'Read-only review · Manager applies decisions.'}</span></div><button type="button" className="button button-secondary" disabled={Boolean(busy)} onClick={() => void refresh()}><RefreshCw size={13} />Refresh queue</button></div>
+    <PageTitle eyebrow="MANAGER REVIEW" title="Decide what can run next." description="Review operator evidence and the exact scope of proposed playbooks and goodwill offers before approval." />
+    <RecoveryApprovalQueue key={persona ?? 'loading'} />
+    <div className={styles.toolbar}><div><strong>{loaded ? pending.length + (pending.length === 1 ? ' playbook proposal awaiting review' : ' playbook proposals awaiting review') : 'Loading review queue…'}</strong><span>{persona === 'manager_demo' ? 'Your decisions are recorded with review notes.' : 'Read-only review · Manager applies decisions.'}</span></div><button type="button" className="button button-secondary" disabled={Boolean(busy)} onClick={() => void refresh()}><RefreshCw size={13} />Refresh queue</button></div>
     {!persona && <p className="notice" role="status">Choose Operator or Manager under Role to load the review queue.</p>}
     {error && <div className="error-banner" role="alert">{error}</div>}
     {loaded && dataMode !== 'live_demo' && <p className="notice">{dataMode === 'seeded' ? 'Illustrative proposals are read-only. Decisions require persisted workflow data.' : 'Data provenance was not reported. Decisions are unavailable.'}</p>}
     {lastDecision && <div className={styles.result} role="status"><strong>Decision recorded: {lastDecision.status}.</strong><p>{formatCode(lastDecision.code)} is {lastDecision.enabled ? 'enabled' : 'inactive'}{lastDecision.approvedBy ? ' · recorded by ' + lastDecision.approvedBy : ''}. No customer order was placed by this review.</p></div>}
     {isStaffPersona(persona) && !loaded && !error && <div className="panel loading-state" role="status">Loading proposals and source evidence…</div>}
-    {loaded && pending.length === 0 && <section className={styles.empty}><h2>The review queue is clear.</h2><p>When an operator resolves an exception and proposes a playbook, its evidence and scope appear here for manager review.</p><Link href="/operator" className="button button-secondary">Open exception inbox</Link><Link href="/intelligence" className="button button-tertiary">View recorded outcomes</Link></section>}
+    {loaded && pending.length === 0 && <section className={styles.empty}><h2>No playbooks awaiting review.</h2><p>When an operator resolves an exception and proposes a playbook, its evidence and scope appear here for manager review.</p><Link href="/operator" className="button button-secondary">Open exception inbox</Link><Link href="/intelligence" className="button button-tertiary">View recorded outcomes</Link></section>}
     {isStaffPersona(persona) && pending.map((playbook) => { const sourceCase = cases.find((item) => item.id === playbook.sourceCaseId); return <PlaybookReviewCard key={playbook.id} playbook={playbook} sourceCase={sourceCase} sourceRun={sourceCase ? runs[sourceCase.runId] : undefined} traceError={sourceCase ? traceErrors[sourceCase.runId] : undefined} customerName={customers.find((customer) => customer.id === sourceCase?.customerId)?.name ?? sourceCase?.customerId ?? 'Not reported'} canDecide={canDecide} busy={busy?.id === playbook.id ? busy.decision : null} disabled={Boolean(busy)} notes={notes[playbook.id] ?? ''} reviewedScope={reviewed[playbook.id]} error={decisionErrors[playbook.id]} onNotes={(value) => setNotes((current) => ({ ...current, [playbook.id]: value }))} onReview={(value) => setReviewed((current) => ({ ...current, [playbook.id]: value }))} onDecision={(decision) => void decide(playbook, decision)} />; })}
   </>;
 }

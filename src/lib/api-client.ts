@@ -220,3 +220,10 @@ export const getWorkflowJobs = () => request<import('../contracts').WorkflowJobL
 export const getWorkflowJob = (id: string) => request<import('../contracts').WorkflowJobDetail>('/workflow-jobs/' + encodeURIComponent(id));
 export const retryWorkflowJob = (id: string, input: { expectedVersion: number; idempotencyKey: string }) => request<import('../contracts').WorkflowJobDetail>('/workflow-jobs/' + encodeURIComponent(id) + '/retry', input);
 export const cancelWorkflowJob = (id: string, input: { expectedVersion: number; idempotencyKey: string }) => request<import('../contracts').WorkflowJobDetail>('/workflow-jobs/' + encodeURIComponent(id) + '/cancel', input);
+
+export const getRecoveryCases = (customerId?: string) => request<import('../contracts').RecoveryCaseList>('/recovery-cases' + (customerId ? '?customerId=' + encodeURIComponent(customerId) : ''));
+export const getRecoveryCase = (id: string) => request<import('../contracts').RecoveryCaseDetail>('/recovery-cases/' + encodeURIComponent(id));
+export const reportRecoveryCase = (input: { orderId: string; delayEvidence: string; idempotencyKey: string }) => request<import('../contracts').RecoveryCaseDetail>('/recovery-cases', input);
+export const proposeRecoveryOffer = (id: string, input: { productId: string; expectedVersion: number; idempotencyKey: string }) => request<import('../contracts').RecoveryCaseDetail>('/recovery-cases/' + encodeURIComponent(id) + '/proposals', input);
+export const decideRecoveryOffer = (id: string, input: { decision: 'approve' | 'reject'; expectedVersion: number; reviewNotes: string; idempotencyKey: string }) => request<import('../contracts').RecoveryCaseDetail>('/recovery-offers/' + encodeURIComponent(id) + '/decision', input);
+export const revokeRecoveryOffer = (id: string, input: { expectedVersion: number; reviewNotes: string; idempotencyKey: string }) => request<import('../contracts').RecoveryCaseDetail>('/recovery-offers/' + encodeURIComponent(id) + '/revoke', input);

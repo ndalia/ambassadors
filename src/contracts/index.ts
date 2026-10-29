@@ -194,12 +194,14 @@ export type WorkflowJobState = 'queued' | 'running' | 'accepted' | 'skipped' | '
 export type WorkflowJobStep = 'queued' | 'preparing' | 'reasoning' | 'delivery' | 'done';
 export type WorkflowJob = {
   id: ID;
-  workflowId: WorkflowId;
+  workflowId: WorkflowId | 'shipment_recovery_offer';
   customerId: ID;
   orderId: ID;
   sourceReceiptId: ID;
   sourceRunId: ID;
   ruleRevision: number;
+  sourceOfferId?: ID;
+  sourceOfferVersion?: number;
   state: WorkflowJobState;
   step: WorkflowJobStep;
   version: number;
@@ -275,3 +277,47 @@ export type ShipmentRecoveryPreview = {
   matches: { product: Product; reason: string; score: number; suggestedDiscountPercent: number; suggestedPriceCents: number }[];
   requiresManagerApproval: true;
 };
+
+export type RecoveryOfferStatus = 'proposed' | 'approved' | 'rejected' | 'revoked' | 'redeemed';
+export type RecoveryOffer = {
+  id: ID;
+  caseId: ID;
+  customerId: ID;
+  product: Product;
+  catalogPriceCents: number;
+  priceCents: number;
+  discountPercent: 10;
+  qty: 1;
+  status: RecoveryOfferStatus;
+  version: number;
+  expiresAt: string;
+  proposedBy: ID;
+  approvedBy?: ID;
+  reviewNotes?: string;
+  notificationJobId?: ID;
+  redemption?: { orderId: ID; receiptId: ID; totalCents: number };
+  createdAt: string;
+  updatedAt: string;
+};
+export type RecoveryCase = {
+  id: ID;
+  customerId: ID;
+  customerName: string;
+  version: number;
+  state: 'reported' | RecoveryOfferStatus;
+  order: { orderId: ID; receiptId: ID; runId: ID; productId: ID; productName: string; totalCents: number; color: string; purchasedAt: string };
+  delayEvidence: string;
+  reportedBy: ID;
+  offer?: RecoveryOffer;
+  createdAt: string;
+  updatedAt: string;
+};
+export type RecoveryCaseDetail = { recoveryCase: RecoveryCase; matches: ShipmentRecoveryPreview['matches'] };
+export type RecoveryCaseList = { cases: RecoveryCase[] };
+export type CustomerRecoveryOffer = Omit<RecoveryOffer, 'proposedBy' | 'approvedBy' | 'reviewNotes'> & {
+  originalOrderId: ID;
+  originalProductName: string;
+  canPurchase: boolean;
+  blockedReason?: string;
+};
+export type PortalRecoveryOffers = { customerId: ID; offers: CustomerRecoveryOffer[] };
