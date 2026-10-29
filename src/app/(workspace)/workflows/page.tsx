@@ -6,6 +6,7 @@ import { RecoveryCasePanel } from '@/components/RecoveryCasePanel';
 import { AutomationInvestigations } from '@/components/AutomationInvestigations';
 import { WorkflowRunInspector } from '@/components/WorkflowRunInspector';
 import { CustomerExperienceControl } from '@/components/CustomerExperienceControl';
+import { WorkerHealthPanel } from '@/components/WorkerHealthPanel';
 import { PageTitle } from '@/components/PageTitle';
 import { useDemoSession } from '@/components/DemoSessionProvider';
 import { createIdempotencyKey, errorMessage, getWorkflowWorkspace, getShipmentRecoveryPreview, updateWorkflowDefinition } from '@/lib/api-client';
@@ -68,6 +69,7 @@ export default function WorkflowsPage() {
 
   return <>
     <PageTitle eyebrow="WORKFLOWS" title="Define what happens next." description="One customer context across marketing, sales, and support. Every result improves the next recommendation." />
+    <WorkerHealthPanel />
     {error && <div className="error-banner" role="alert">{error}</div>}{notice && <div className="workflow-notice" role="status">{notice}</div>}
     <section className="workflow-showcases" aria-label="Customer workflow examples">
       <article><div className="showcase-heading"><Megaphone size={21} /><span className="tag">Manual trigger</span></div><div className="eyebrow">01 · MARKETING</div><h2>A promotion that feels personal.</h2><div className="showcase-flow"><span>Promotion begins</span><ArrowRight size={14} /><strong>Recommendation cards in Telegram</strong></div><p>Run the promotion for {selectedCustomer?.name ?? 'the selected customer'}. Their preferences shape the edit; contact preferences decide whether it is sent.</p>{selectedCustomer && <CustomerExperienceControl customerId={selectedCustomer.id} customerName={selectedCustomer.name} persona={persona} />}</article>

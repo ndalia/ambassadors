@@ -202,3 +202,28 @@ The product should close one useful loop for a real merchant before expanding th
 6. Operate through failures: queue-age/error alerts, safe retry controls, dead-letter review, provider timeouts, backup/restore drills and a reproducible rollback. Test the supported hosted topology independently of the local launcher.
 
 The distinguishing behavior is observable in the loop: a support event changes what the customer should receive, sales uses their actual current context, and a human's successful resolution can become a narrowly reviewed reusable procedure. More dashboard pages or model calls do not prove that behavior.
+
+## Cycle 19 — worker liveness and queue visibility
+
+Workflows now shows persisted local worker heartbeats, the latest finite client
+observed dispatch result, and five canonical queue summaries. Reporting indicates
+process liveness; dispatch handling does not establish successful fulfillment.
+Staff can inspect queued/running/expired-lease/needs-attention counts and the
+oldest waiting timestamp. Failed reads preserve an explicitly historical view.
+
+A boot UUID and increasing heartbeat sequence protect one current observation per
+process. Current exact replay preserves timestamps; changed or older sequences
+conflict, and stopped processes cannot revive. Independent fifteen-second
+heartbeats continue during a blocked dispatch. Dispatch snapshots use a separate
+sequence, safe codes, and server observation timestamps. No queue control is added.
+
+Verified locally on 2026-10-29 with Node 24: 1,231 tests passed, 108 environment
+skips; typecheck and production build passed. The guarded SQL installer ran twice
+and rollback regressions passed. Live HTTP verified staff/customer/anonymous and
+strict-query boundaries. The actual supervised worker reported, was briefly
+paused to show Heartbeat overdue and zero active processes in the browser, then
+resumed. Operator and Manager views and the contained 375px queue table were
+checked. Orders (11), model receipts (24), and workflow jobs (8) stayed unchanged.
+No provider call was initiated by verification. Per-queue polling progress remains
+deferred; only the latest client dispatch observation is shown. GitHub CI remains
+unable to start because of the account billing limit.

@@ -1678,3 +1678,42 @@ in localStorage. On full reload, GET recovers an existing committed application;
 the database's unique reply application prevents fresh-key duplicate application.
 Do not silently adopt newer revisions after a conflict: show refreshed current
 values and require explicit review before another apply.
+
+## C19 ADR: local worker liveness and queue facts
+
+Integrator-approved additive contract: `GET /api/workflows/health`, staff-only,
+no query, returns `WorkerHealth` in the existing result envelope. This local-demo
+extension fails closed when storage is unavailable; it never returns fixtures.
+Server configuration determines enabled state per queue. A single database
+snapshot supplies asOf, raw queued/running/needs_attention counts, oldest queued
+created_at, and expired leases (running with missing or elapsed lease_until).
+Expired leases are a subset of running. No identities or message data are exposed.
+
+An authenticated loopback-only `POST /api/internal/workflows/heartbeat` accepts
+strict `{processId: UUID, sequence: positive integer, stopped: boolean}`. A process
+uses a fresh UUID per boot and sends independently every 15 seconds, including
+while a dispatch request waits. Server timestamps are stored only for increasing
+sequences; exact replay of the current sequence retains the timestamp. Older
+sequences are rejected as stale. Only the current observation is retained per
+process. A stopped process cannot revive.
+The internal heartbeat is an idempotent current observation keyed by processId+sequence,
+not a business action. No job, lease, event, provider, or purchase is changed.
+
+The staff response counts fresh non-stopped processes within 45 seconds. Status is
+disabled when the local durable worker is disabled, unknown with no observation,
+reporting with at least one fresh process, otherwise stale. lastSeenAt is historical.
+Reporting proves process liveness only; it does not prove queue dispatch progress,
+message delivery, or successful fulfillment. Per-queue poll progress is deferred.
+There are no poll-completion health writes, so late dispatch completion cannot
+replace newer observations. GET never refreshes health. No controls are added.
+
+Heartbeat also accepts required nullable `lastDispatch`:
+`{queue,outcome,errorCode}` with the closed WorkerQueueId enum, outcome
+idle|processed|error, and errorCode HTTP_ERROR|TIMEOUT|INVALID_RESPONSE|TRANSPORT_ERROR
+only for error (otherwise null). It includes an integer `dispatchSequence` that
+increases only for completed client observations (zero with null dispatch).
+Storage stamps observedAt only when that sequence increases; repeated heartbeat
+snapshots preserve it. Staff GET returns the latest process's lastDispatch.
+Worker validates HTTP200 envelope ok:true plus boolean data.processed; malformed
+JSON/envelope is INVALID_RESPONSE. The visible dispatch result is distinct from
+liveness and business success. No request/provider bodies or raw errors are saved.
