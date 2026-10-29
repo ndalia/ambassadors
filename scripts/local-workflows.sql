@@ -114,16 +114,20 @@ begin
 end $$;
 create or replace function public.ambassadors_local_workflow_signals(p_org text)
 returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
-begin
+declare v_result jsonb;begin
   if p_org is distinct from 'northline' then raise exception 'UNAUTHORIZED'; end if;
-  return jsonb_build_object('periodHours',24,
-    'completedPurchases',(select count(*) from public.orders where org_id=p_org and status='simulated_completed' and created_at>=clock_timestamp()-interval '24 hours'),
+  with anchor as (select statement_timestamp() as as_of,statement_timestamp()-interval '24 hours' as window_start),
+    accepted as (select * from ambassadors_local_outcomes.accepted_workflows(p_org)),
+    failed as (select * from ambassadors_local_outcomes.failed_workflows(p_org))
+  select jsonb_build_object('periodHours',24,
+    'completedPurchases',(select count(distinct o.id) from public.orders o join public.action_receipts r on r.order_id=o.id and r.org_id=o.org_id where o.org_id=p_org and o.status='simulated_completed' and r.created_at between a.window_start and a.as_of),
     'proactiveCustomers',(select count(*) from public.customers c left join ambassadors_local_context.profiles x on x.customer_id=c.id and x.org_id=c.org_id where c.org_id=p_org and c.consented and coalesce(x.message_preference,'proactive')='proactive'),
     'transactionalCustomers',(select count(*) from public.customers c left join ambassadors_local_context.profiles x on x.customer_id=c.id and x.org_id=c.org_id where c.org_id=p_org and c.consented and x.message_preference='transactional'),
     'optedOutCustomers',(select count(*) from public.customers c left join ambassadors_local_context.profiles x on x.customer_id=c.id and x.org_id=c.org_id where c.org_id=p_org and c.consented and x.message_preference='none'),
-    'confirmationsAccepted',(select count(*) from public.agent_events where org_id=p_org and event_type='workflow_accepted' and redacted_data->>'workflowId'='purchase_confirmation' and created_at>=clock_timestamp()-interval '24 hours'),
-    'followupsAccepted',(select count(*) from public.agent_events where org_id=p_org and event_type='workflow_accepted' and redacted_data->>'workflowId'='personalized_followup' and created_at>=clock_timestamp()-interval '24 hours'),
-    'failedDeliveries',(select count(*) from public.agent_events where org_id=p_org and event_type in ('workflow_failed','workflow_unknown') and created_at>=clock_timestamp()-interval '24 hours'));
+    'confirmationsAccepted',(select count(*) from accepted where workflow_id='purchase_confirmation' and accepted_at between a.window_start and a.as_of),
+    'followupsAccepted',(select count(*) from accepted where workflow_id='personalized_followup' and accepted_at between a.window_start and a.as_of),
+    'failedDeliveries',(select count(*) from failed where failed_at between a.window_start and a.as_of)) into v_result from anchor a;
+  return v_result;
 end $$;
 drop function if exists public.ambassadors_local_workflow_reserve(text,text,text,uuid,text);
 create or replace function public.ambassadors_local_workflow_reserve(p_org text,p_customer text,p_workflow text,p_receipt uuid,p_chat_hash text,p_contact_id uuid,p_contact_revision integer,p_contact_purpose text)

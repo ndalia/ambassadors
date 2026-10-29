@@ -9,7 +9,7 @@ import type { CustomerReply, CustomerReplyResponse, CustomerReplyResponseWorkspa
 
 const session = vi.hoisted(() => ({ persona: 'operator_demo' as string | null, selectedCustomerId: 'maya', customers: [{ id: 'maya', name: 'Maya Chen' }], selectCustomer: vi.fn() }));
 vi.mock('../../src/components/DemoSessionProvider', () => ({ useDemoSession: () => session }));
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 const reply: CustomerReply = { id: 'incoming-1', customerId: 'maya', customerName: 'Maya Chen', text: 'Can you help with the delayed item?', source: { kind: 'operator_reply', id: 'old-response', referenceId: 'old-incoming' }, status: 'resolved', version: 3, receivedAt: '2026-10-29T05:00:00Z', reviewNotes: 'Delay reviewed.', reviewedBy: 'operator_demo', reviewedAt: '2026-10-29T05:01:00Z' };
 const workspace: CustomerReplyResponseWorkspace = { replyId: 'incoming-1', replyVersion: 3, customerId: 'maya', canRespond: true, blockedReason: null, response: null };
 const response: CustomerReplyResponse = { id: 'response-1', replyId: 'incoming-1', customerId: 'maya', text: 'I checked your order and can help with the next step.', status: 'queued', createdBy: 'operator_demo', createdAt: '2026-10-29T05:02:00Z', updatedAt: '2026-10-29T05:02:00Z', acceptedAt: null, reasonCode: null };

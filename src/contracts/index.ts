@@ -382,3 +382,25 @@ export type ZapierCustomerSource = {
   revision: number;
   receipts: ZapierCustomerUpdateReceipt[];
 };
+
+export type RelationshipAttentionItem = {
+  kind: 'incoming_reply' | 'operator_response' | 'recovery_offer' | 'fulfillment_case';
+  id: ID;
+  customerId: ID;
+  customerName: string;
+  referenceId: ID;
+  replyStatus: CustomerReply['status'] | null;
+  status: 'open' | 'reviewed' | 'needs_attention' | 'proposed' | 'pending' | 'in_progress';
+  reasonCode: string | null;
+  createdAt: string;
+};
+export type RelationshipOutcomes = {
+  asOf: string;
+  windowStart: string;
+  periodHours: 24;
+  sales: { completedOrders: number };
+  marketing: { promotionsAccepted: number; followupsAccepted: number };
+  support: { repliesReceived: number; repliesResolved: number; operatorRepliesAccepted: number; recoveryPurchasesCompleted: number };
+  backlog: { unresolvedReplies: number; pendingResponses: number; responseAttention: number; pendingRecoveryApprovals: number; fulfillmentCases: number };
+  attention: RelationshipAttentionItem[];
+};
