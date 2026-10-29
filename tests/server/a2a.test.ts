@@ -6,6 +6,7 @@ import { AppError } from '../../src/server/errors';
 import { CHECKPOINT_EXTENSION_URI } from '../../src/server/protocols/a2a/checkpoint-context';
 
 const mocks = vi.hoisted(() => ({
+  feedback: vi.fn(),
   isDbConfigured: vi.fn(),
   rpc: vi.fn(),
   getCustomer: vi.fn(),
@@ -55,6 +56,8 @@ const inventory = [
 ];
 
 const originalEnvironment = {
+  mode: process.env.AMBASSADORS_AUTH_MODE,
+  demo: process.env.AMBASSADORS_LOCAL_DEMO,
   token: process.env.AMBASSADORS_AGENT_TOKEN,
   customerId: process.env.AMBASSADORS_AGENT_CUSTOMER_ID,
   expiresAt: process.env.AMBASSADORS_AGENT_EXPIRES_AT,
@@ -179,15 +182,19 @@ function checkpointEnvelope(job: any, claimState: 'claimed' | 'busy' | 'replay' 
 }
 
 beforeEach(() => {
+  process.env.AMBASSADORS_AUTH_MODE = 'local';
+  process.env.AMBASSADORS_LOCAL_DEMO = 'true';
   process.env.AMBASSADORS_AGENT_TOKEN = bearerToken;
   process.env.AMBASSADORS_AGENT_CUSTOMER_ID = 'maya';
   process.env.AMBASSADORS_AGENT_EXPIRES_AT = new Date(Date.now() + 60_000).toISOString();
   delete process.env.AMBASSADORS_AGENT_ALLOW_PURCHASES;
+  mocks.feedback.mockResolvedValue({ customerId: 'maya', revision: 0, feedback: [] });
   mocks.isDbConfigured.mockReturnValue(true);
   mocks.taskSnapshots.clear();
   mocks.checkpointJobs.clear();
   mocks.checkpointMessages.clear();
   mocks.rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+    if (name === 'ambassadors_local_a2a_feedback_get') return mocks.feedback(args);
     const taskKey = `${args.p_org}:${args.p_customer}:${args.p_task_id}`;
     if (name === 'ambassadors_a2a_checkpoint_claim') {
       const orgId = String(args.p_org);
@@ -354,6 +361,8 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const [key, value] of Object.entries({
+    AMBASSADORS_AUTH_MODE: originalEnvironment.mode,
+    AMBASSADORS_LOCAL_DEMO: originalEnvironment.demo,
     AMBASSADORS_AGENT_TOKEN: originalEnvironment.token,
     AMBASSADORS_AGENT_CUSTOMER_ID: originalEnvironment.customerId,
     AMBASSADORS_AGENT_EXPIRES_AT: originalEnvironment.expiresAt,
@@ -705,5 +714,85 @@ describe('A2A JSON-RPC adapter', () => {
     } as RequestInit & { duplex: 'half' }));
     expect(chunked.status).toBe(413);
     expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+});
+
+describe('local A2A feedback generation', () => {
+  beforeEach(() => { vi.stubEnv('AMBASSADORS_AUTH_MODE', 'local'); vi.stubEnv('AMBASSADORS_LOCAL_DEMO', 'true'); mocks.getCatalogWithStock.mockResolvedValue(inventory.map(item => ({ ...item, storeQty: 1 }))); });
+  afterEach(() => vi.unstubAllEnvs());
+  const vote = (productId: string, value: 'more_like_this' | 'not_for_me') => ({ productId, productName: 'PRIVATE ANCHOR NAME', value, updatedAt: '2026-10-29T00:00:00Z' });
+  function votes(feedback: ReturnType<typeof vote>[]) { mocks.feedback.mockResolvedValue({ customerId: 'maya', revision: 37, feedback }); }
+  function proposals(task: Task) {
+    const content = task.artifacts.find(item => item.artifactId === 'recommendation-proposals')?.parts[0].content;
+    if (content?.$case !== 'data') throw new Error('Missing proposals');
+    return content.value.proposals as { productId: string; priceCents: number; rationale: string }[];
+  }
+  async function send() {
+    const client = await makeClient(bearerToken);
+    const task = await client.sendMessage(sendRequest({}, recommendationRequest()));
+    if (!('status' in task)) throw new Error('Missing task');
+    return { client, task };
+  }
+  it('preserves no-feedback ranking and applies likes/clear without exposing private explanations', async () => {
+    const baseline = await send();
+    expect(proposals(baseline.task).map(p => p.productId)).toEqual(['denim-wide-01', 'cardigan-cream-01']);
+    votes([vote('cardigan-cream-01', 'more_like_this')]);
+    const liked = await send();
+    expect(proposals(liked.task)[0].productId).toBe('cardigan-cream-01');
+    const saved = await liked.client.getTask({ tenant: 'northline', id: liked.task.id });
+    for (const output of [liked.task, saved, ...mocks.rpc.mock.calls.filter(([name, args]) => name === 'ambassadors_a2a_checkpoint_advance' && args.p_step === 'proposals_ready').map(([, args]) => args.p_response)]) {
+      const wire = JSON.stringify(output);
+      for (const privateValue of ['PRIVATE ANCHOR NAME', 'more_like_this', 'feedback', 'revision', 'score']) expect(wire).not.toContain(privateValue);
+    }
+    expect(proposals(liked.task).every(p => Array.from(p.rationale).length > 0 && Array.from(p.rationale).length <= 300)).toBe(true);
+    votes([]);
+    expect(proposals((await send()).task).map(p => p.productId)).toEqual(proposals(baseline.task).map(p => p.productId));
+  });
+  it.each([{ priceCents: 99999, onlineQty: 1, storeQty: 1 }, { priceCents: 6800, onlineQty: 0, storeQty: 0 }])('uses a full catalog anchor outside candidate eligibility %j', async (scope) => {
+    const anchor = { ...inventory[1], product: { ...inventory[1].product, id: 'private-anchor', name: 'SECRET LIKED ITEM', priceCents: scope.priceCents }, onlineQty: scope.onlineQty, storeQty: scope.storeQty };
+    mocks.getCatalogWithStock.mockResolvedValue([...inventory.map(item => ({ ...item, storeQty: 1 })), anchor]);
+    votes([vote('private-anchor', 'more_like_this')]);
+    const { task, client } = await send();
+    expect(proposals(task)[0].productId).toBe('cardigan-cream-01');
+    expect(proposals(task).some(p => p.productId === 'private-anchor')).toBe(false);
+    expect(JSON.stringify(task)).not.toContain('SECRET LIKED ITEM');
+    expect(JSON.stringify(await client.getTask({ tenant: 'northline', id: task.id }))).not.toContain('SECRET LIKED ITEM');
+  });
+  it('returns valid empty proposals when every candidate is disliked', async () => {
+    votes(inventory.map(item => vote(item.product.id, 'not_for_me')));
+    const { task } = await send();
+    expect(task.status?.state).toBe(TaskState.TASK_STATE_COMPLETED);
+    expect(proposals(task)).toEqual([]);
+  });
+  it('reads current feedback only after profile pause and never re-reads terminal replay/history', async () => {
+    const client = await makeClient(bearerToken);
+    const first = await client.sendMessage(checkpointRequest({ messageId: 'feedback-pause' }), checkpointOptions);
+    if (!('status' in first)) throw new Error('Missing task');
+    expect(mocks.feedback).not.toHaveBeenCalled();
+    votes([vote('denim-wide-01', 'not_for_me')]);
+    const request = checkpointRequest({ messageId: 'feedback-resume', taskId: first.id, contextId: first.contextId, expectedVersion: 1 });
+    const completed = await client.sendMessage(request, checkpointOptions);
+    if (!('status' in completed)) throw new Error('Missing task');
+    expect(proposals(completed).map(p => p.productId)).toEqual(['cardigan-cream-01']);
+    expect(mocks.feedback).toHaveBeenCalledTimes(1);
+    votes(inventory.map(item => vote(item.product.id, 'not_for_me')));
+    const replay = await client.sendMessage(request, checkpointOptions);
+    const saved = await client.getTask({ tenant: 'northline', id: first.id });
+    expect('status' in replay && proposals(replay)).toEqual(proposals(completed));
+    expect(proposals(saved)).toEqual(proposals(completed));
+    expect(mocks.feedback).toHaveBeenCalledTimes(1);
+  });
+  it.each(['missing RPC', 'foreign', 'malformed', 'unconfigured', 'demo disabled', 'unset mode', 'mixed mode', 'padded mode'])('fails closed on %s without final proposals', async (failure) => {
+    if (failure === 'missing RPC') mocks.feedback.mockRejectedValue(new Error('missing RPC'));
+    if (failure === 'foreign') mocks.feedback.mockResolvedValue({ customerId: 'other', revision: 0, feedback: [] });
+    if (failure === 'malformed') mocks.feedback.mockResolvedValue({ customerId: 'maya', revision: -1, feedback: [] });
+    if (failure === 'unconfigured') mocks.isDbConfigured.mockReturnValue(false);
+    if (failure === 'unset mode') vi.stubEnv('AMBASSADORS_AUTH_MODE', undefined);
+    if (failure === 'mixed mode') vi.stubEnv('AMBASSADORS_AUTH_MODE', 'LOCAL');
+    if (failure === 'padded mode') vi.stubEnv('AMBASSADORS_AUTH_MODE', ' local ');
+    if (failure === 'demo disabled') vi.stubEnv('AMBASSADORS_LOCAL_DEMO', 'false');
+    if (failure === 'unconfigured') await expect(send()).rejects.toThrow(/not configured/);
+    else { const { task } = await send(); expect(task.status?.state).toBe(TaskState.TASK_STATE_FAILED); }
+    expect(mocks.rpc.mock.calls.some(([name, args]) => name === 'ambassadors_a2a_checkpoint_advance' && args.p_step === 'proposals_ready')).toBe(false);
   });
 });

@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   getCatalogWithStock: vi.fn(),
 }));
 
-vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', rpc: mocks.rpc }));
+vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', rpc: mocks.rpc, isDbConfigured: () => true }));
 vi.mock('../../src/server/repositories/reads', () => ({
   getCustomer: mocks.getCustomer,
   getCatalogWithStock: mocks.getCatalogWithStock,
@@ -186,6 +186,7 @@ function makeContext(): ServerCallContext {
 
 function configureBoundary(): void {
   mocks.rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+    if (name === 'ambassadors_local_a2a_feedback_get') return { customerId: 'maya', revision: 0, feedback: [] };
     if (name === 'ambassadors_a2a_checkpoint_claim') {
       onClaim?.(claimReplies.length);
       const next = claimReplies.shift();
@@ -208,6 +209,7 @@ function configureBoundary(): void {
 }
 
 beforeEach(() => {
+  vi.stubEnv('AMBASSADORS_AUTH_MODE', 'local'); vi.stubEnv('AMBASSADORS_LOCAL_DEMO', 'true');
   durableTask = undefined;
   claimReplies = [];
   advanceReplies = [];
@@ -218,7 +220,7 @@ beforeEach(() => {
   configureBoundary();
 });
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => { vi.clearAllMocks(); vi.unstubAllEnvs(); });
 
 describe('A2A checkpoint process recovery', () => {
   it('recreates handlers after a committed profile checkpoint and replays completion without rerunning proposals', async () => {

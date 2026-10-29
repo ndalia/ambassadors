@@ -3,8 +3,10 @@ import { TaskNotCancelableError } from '@a2a-js/sdk/errors';
 import { AgentEvent, type AgentExecutor, type ExecutionEventBus, type RequestContext } from '@a2a-js/sdk/server';
 import { z } from 'zod';
 import { AppError } from '../../errors';
+import { isSupabaseAuthMode } from '../../auth';
 import type { Customer, PersonalAgentRequest, PersonalAgentResponse } from '../../../contracts';
 import { getCatalogWithStock, getCustomer } from '../../repositories/reads';
+import { getExternalAgentRecommendationFeedback, recommendationFeedbackSignals } from '../../agents/recommendation-feedback';
 import { rankRecommendations } from '../../domain/recommendation-ranking';
 import { getA2ADelegationId, type ExternalAgentPrincipal } from '../../policies/external-agent';
 import { advanceA2ACheckpoint, assertA2ACheckpointAuthority } from './checkpoint-service';
@@ -94,17 +96,17 @@ function publishStatus(eventBus: ExecutionEventBus, task: Task): void {
   }));
 }
 
-function buildProposals(customer: Customer, input: PersonalAgentRequest, inventory: Awaited<ReturnType<typeof getCatalogWithStock>>): PersonalAgentResponse {
+function buildProposals(customer: Customer, input: PersonalAgentRequest, inventory: Awaited<ReturnType<typeof getCatalogWithStock>>, feedback: ReturnType<typeof recommendationFeedbackSignals>, local: boolean): PersonalAgentResponse {
   const inScopeCustomer = { ...customer, budgetCents: input.budgetCents, preferredStyles: input.preferredStyles };
   const available = inventory.filter(({ product, onlineQty, storeQty }) => (
     product.priceCents <= input.budgetCents && (onlineQty > 0 || storeQty > 0)
   ));
-  const ranked = rankRecommendations(inScopeCustomer, available).recommendations;
+  const ranked = rankRecommendations(inScopeCustomer, available, feedback).recommendations;
   const productsById = new Map(inventory.map(({ product }) => [product.id, product]));
   return {
     proposals: ranked.slice(0, 3).flatMap(({ productId, reason }) => {
       const product = productsById.get(productId);
-      return product ? [{ productId, priceCents: product.priceCents, rationale: reason }] : [];
+      return product ? [{ productId, priceCents: product.priceCents, rationale: local ? 'This item fits your approved budget and is currently available. Separate customer approval is required.' : reason }] : [];
     }),
     requiresCustomerApproval: true,
     simulated: true,
@@ -142,8 +144,10 @@ export class RecommendationExecutor implements AgentExecutor {
       const freshCustomer = await getCustomer(principal.customerId);
       assertRecommendationAuthorized(input, principal, freshCustomer);
       const inventory = await getCatalogWithStock();
+      const local = !isSupabaseAuthMode();
+      const feedback = local ? recommendationFeedbackSignals(await getExternalAgentRecommendationFeedback(principal), inventory) : [];
       await assertA2ACheckpointAuthority(principal, activeClaim);
-      const response = buildProposals(freshCustomer, input, inventory);
+      const response = buildProposals(freshCustomer, input, inventory, feedback, local);
       const completed = await advanceA2ACheckpoint(principal, activeClaim, 'proposals_ready', response);
       eventBus.publish(AgentEvent.artifactUpdate({
         taskId: completed.task.id,

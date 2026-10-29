@@ -198,3 +198,17 @@ describe('executor authority loss', () => {
     expect(mocks.getCatalogWithStock).toHaveBeenCalledTimes(denyAt === 3 ? 1 : 0);
   });
 });
+
+it('preserves hosted proposal generation without consulting the local feedback dependency', async () => {
+  mocks.getCatalogWithStock.mockResolvedValue([{ product: { id: 'denim', name: 'Denim', category: 'denim', color: 'navy', tags: ['wide-leg'], priceCents: 5000, isSale: false }, onlineQty: 1, storeQty: 0 }]);
+  mocks.rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+    if (name === 'ambassadors_a2a_check_with_delegation') return null;
+    if (name === 'ambassadors_a2a_advance_with_delegation') return { ...claim, checkpointStep: args.p_step, version: 1 };
+    throw new Error('Unexpected RPC');
+  });
+  const publish = vi.fn();
+  await new RecommendationExecutor().execute({ context: context(), userMessage: request().message } as RequestContext, { publish } as unknown as ExecutionEventBus);
+  const completed = mocks.rpc.mock.calls.find(([name, args]) => name === 'ambassadors_a2a_advance_with_delegation' && args.p_step === 'proposals_ready');
+  expect(completed?.[1].p_response).toMatchObject({ proposals: [{ productId: 'denim', priceCents: 5000, rationale: 'Recommended because it matches your wide-leg style, comes in a preferred navy color, fits your budget, is available online.' }] });
+  expect(mocks.rpc.mock.calls.some(([name]) => name === 'ambassadors_local_a2a_feedback_get')).toBe(false);
+});
