@@ -62,6 +62,62 @@ create or replace function ambassadors_local_replies.dto(p ambassadors_local_rep
     'text',p.text,'source',jsonb_build_object('kind',p.source_kind,'id',p.source_id,'referenceId',p.reference_id),
     'status',p.status,'version',p.version,'receivedAt',p.received_at,'reviewNotes',p.review_notes,'reviewedBy',p.reviewed_by,'reviewedAt',p.reviewed_at);
 $$;
+-- Outgoing support turns stay private and independent of incoming review state.
+alter table ambassadors_local_replies.replies drop constraint if exists replies_source_kind_check;
+alter table ambassadors_local_replies.replies drop constraint if exists customer_reply_source_kind_check;
+alter table ambassadors_local_replies.replies add constraint customer_reply_source_kind_check check(source_kind in ('recommendation','product_card','order_confirmation','recovery_offer','operator_reply'));
+create table if not exists ambassadors_local_replies.responses(
+  id uuid primary key default gen_random_uuid(),org_id text not null,reply_id uuid not null unique references ambassadors_local_replies.replies(id) on delete cascade,
+  customer_id text not null references public.customers(id) on delete cascade,text text not null check(length(text) between 1 and 4096 and length(trim(text))>0),
+  created_by text not null check(created_by='operator_demo'),source_version integer not null,
+  contact_id uuid not null,contact_revision integer not null,contact_purpose text not null check(contact_purpose in ('transactional','transactional_and_proactive')),
+  bot_digest text not null,chat_hash text not null,reply_message_id text not null,
+  status text not null default 'queued' check(status in ('queued','running','accepted','failed','skipped','needs_attention')),
+  reason_code text,lease_owner uuid,lease_until timestamptz,fence bigint not null default 0,attempt integer not null default 0,
+  created_at timestamptz not null default clock_timestamp(),updated_at timestamptz not null default clock_timestamp(),accepted_at timestamptz,recovery_checked_at timestamptz
+);
+create table if not exists ambassadors_local_replies.response_commands(
+  org_id text not null,actor_id text not null,key text not null,fingerprint text not null,
+  response_id uuid not null references ambassadors_local_replies.responses(id) on delete cascade,response_json jsonb not null,
+  primary key(org_id,actor_id,key)
+);
+create table if not exists ambassadors_local_replies.response_reservations(
+  response_id uuid primary key references ambassadors_local_replies.responses(id) on delete cascade,
+  owner uuid not null,fence bigint not null,fingerprint text not null,created_at timestamptz not null default clock_timestamp()
+);
+create table if not exists ambassadors_local_replies.response_evidence(
+  id uuid primary key default gen_random_uuid(),response_id uuid not null references ambassadors_local_replies.response_reservations(response_id) on delete cascade,
+  status text not null check(status in ('accepted','failed','unknown')),message_id text,error_code text,created_at timestamptz not null default clock_timestamp(),
+  unique(response_id,status),check((status='accepted')=(message_id is not null)),check(message_id is null or message_id ~ '^[1-9][0-9]{0,19}$')
+);
+create table if not exists ambassadors_local_replies.response_audit(
+  id uuid primary key default gen_random_uuid(),response_id uuid not null references ambassadors_local_replies.responses(id) on delete cascade,
+  action text not null,reason_code text,owner uuid,fence bigint not null,created_at timestamptz not null default clock_timestamp()
+);
+create index if not exists operator_reply_queue on ambassadors_local_replies.responses(status,created_at);
+do $$ declare v_table text;begin
+  foreach v_table in array array['responses','response_commands','response_reservations','response_evidence','response_audit'] loop
+    execute format('alter table ambassadors_local_replies.%I enable row level security',v_table);
+    execute format('revoke all on ambassadors_local_replies.%I from public,anon,authenticated',v_table);
+    execute format('grant select,insert on ambassadors_local_replies.%I to service_role',v_table);
+    if v_table='responses' then execute format('grant update on ambassadors_local_replies.%I to service_role',v_table);
+    else
+      execute format('drop trigger if exists operator_reply_immutable on ambassadors_local_replies.%I',v_table);
+      execute format('create trigger operator_reply_immutable before update or delete on ambassadors_local_replies.%I for each row execute function public.ambassadors_reject_event_mutation()',v_table);
+    end if;
+    if not exists(select 1 from pg_policies where schemaname='ambassadors_local_replies' and tablename=v_table and policyname='service_only') then
+      execute format('create policy service_only on ambassadors_local_replies.%I for all to service_role using(true) with check(true)',v_table);
+    end if;
+  end loop;
+end $$;
+create or replace function ambassadors_local_replies.freeze_response() returns trigger language plpgsql security invoker set search_path=pg_catalog as $$ begin
+  if (to_jsonb(new)-array['status','reason_code','lease_owner','lease_until','fence','attempt','updated_at','accepted_at','recovery_checked_at']) is distinct from
+    (to_jsonb(old)-array['status','reason_code','lease_owner','lease_until','fence','attempt','updated_at','accepted_at','recovery_checked_at']) then raise exception 'IMMUTABLE_OPERATOR_REPLY';end if;
+  return new;
+end $$;
+drop trigger if exists operator_reply_source_immutable on ambassadors_local_replies.responses;
+create trigger operator_reply_source_immutable before update on ambassadors_local_replies.responses for each row execute function ambassadors_local_replies.freeze_response();
+
 create or replace function public.ambassadors_local_customer_reply_intake(p_bot_digest text,p_update_id bigint,p_chat_id text,p_sender_id text,p_message_id text,p_reply_message_id text,p_reply_from_bot boolean,p_private boolean,p_text text)
 returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
 declare v_hash text;v_reason text;v_source jsonb;v_sources jsonb;v_contact ambassadors_local_contacts.contacts%rowtype;v_customer public.customers%rowtype;
@@ -99,6 +155,10 @@ begin
       select 'recovery_offer',r.id,r.offer_id::text,r.customer_id,r.contact_id,r.contact_revision,r.contact_purpose
         from ambassadors_local_workflow_jobs.recovery_deliveries r where r.org_id='northline' and r.chat_hash=v_hash and r.message_id=p_reply_message_id
           and r.status='accepted' and r.bot_digest=p_bot_digest
+      union all
+      select 'operator_reply',r.id,r.reply_id::text,r.customer_id,r.contact_id,r.contact_revision,r.contact_purpose
+        from ambassadors_local_replies.responses r join ambassadors_local_replies.response_evidence e on e.response_id=r.id and e.status='accepted'
+        where r.org_id='northline' and r.chat_hash=v_hash and e.message_id=p_reply_message_id and r.bot_digest=p_bot_digest
     ) source;
     if jsonb_array_length(v_sources)<>1 then v_reason:=case when jsonb_array_length(v_sources)=0 then 'SOURCE_NOT_FOUND' else 'AMBIGUOUS_SOURCE' end;
     else
@@ -149,6 +209,158 @@ declare v_reply ambassadors_local_replies.replies%rowtype;v_request jsonb;v_resu
   insert into ambassadors_local_replies.review_receipts(reply_id,org_id,actor_id,idempotency_key,fingerprint,response_json) values(p_reply,p_org,p_actor,p_key,v_fingerprint,v_result);
   return v_result;
 end $$;
+create or replace function ambassadors_local_replies.response_dto(p ambassadors_local_replies.responses) returns jsonb language sql stable security invoker set search_path=pg_catalog as $$
+  select jsonb_build_object('id',p.id,'replyId',p.reply_id,'customerId',p.customer_id,'text',p.text,'status',p.status,'createdBy',p.created_by,
+    'createdAt',p.created_at,'updatedAt',p.updated_at,'acceptedAt',p.accepted_at,'reasonCode',p.reason_code);
+$$;
+create or replace function ambassadors_local_replies.response_context(p ambassadors_local_replies.responses) returns jsonb language sql stable security invoker set search_path=pg_catalog as $$
+  select jsonb_build_object('response',ambassadors_local_replies.response_dto(p),'owner',p.lease_owner,'fence',p.fence,
+    'contactId',p.contact_id,'contactRevision',p.contact_revision,'contactPurpose',p.contact_purpose,'botDigest',p.bot_digest,
+    'chatId',(select chat_id from ambassadors_local_contacts.contacts where id=p.contact_id),'replyMessageId',p.reply_message_id);
+$$;
+create or replace function ambassadors_local_replies.reply_send_policy(p ambassadors_local_replies.replies,p_bot_digest text) returns text language plpgsql security invoker set search_path=pg_catalog,public as $$
+declare v_contact ambassadors_local_contacts.contacts%rowtype;v_customer public.customers%rowtype;v_preference text;v_config ambassadors_local_workflow_jobs.config%rowtype;begin
+  if p.id is null or p.org_id<>'northline' then return 'SOURCE_UNAVAILABLE';end if;
+  select * into v_config from ambassadors_local_workflow_jobs.config where id for share;
+  if not coalesce(v_config.enabled,false) then return 'TRANSPORT_DISABLED';end if;
+  if p_bot_digest is distinct from p.bot_digest or v_config.bot_digest is distinct from p.bot_digest then return 'CONTACT_CHANGED';end if;
+  select * into v_contact from ambassadors_local_contacts.contacts where id=p.contact_id and org_id=p.org_id for share;
+  select * into v_customer from public.customers where id=p.customer_id and org_id=p.org_id for share;
+  if v_customer.id is null then return 'SOURCE_UNAVAILABLE';end if;
+  if not v_customer.consented then return 'CONSENT_WITHDRAWN';end if;
+  select message_preference into v_preference from ambassadors_local_context.profiles where customer_id=p.customer_id and org_id=p.org_id for share;
+  if coalesce(v_preference,'proactive')='none' then return 'MESSAGING_DISABLED';end if;
+  if v_contact.id is null or v_contact.status<>'active' or v_contact.customer_id is distinct from p.customer_id
+    or v_contact.revision is distinct from p.contact_revision or v_contact.purpose is distinct from p.contact_purpose
+    or v_contact.bot_digest is distinct from p.bot_digest or encode(public.digest(v_contact.chat_id,'sha256'),'hex') is distinct from p.chat_hash
+    or v_contact.chat_id!~'^[1-9][0-9]{0,19}$'
+    or (v_contact.mode='customer_linked' and (v_contact.verified_at is null or v_contact.sender_id is distinct from v_contact.chat_id)) then return 'CONTACT_CHANGED';end if;
+  return null;
+end $$;
+create or replace function ambassadors_local_replies.response_policy(p ambassadors_local_replies.responses) returns text language plpgsql security invoker set search_path=pg_catalog,public as $$
+declare v_reply ambassadors_local_replies.replies%rowtype;begin
+  select * into v_reply from ambassadors_local_replies.replies where id=p.reply_id;
+  if not found or row(p.org_id,p.customer_id,p.contact_id,p.contact_revision,p.contact_purpose,p.bot_digest,p.chat_hash,p.reply_message_id)
+    is distinct from row(v_reply.org_id,v_reply.customer_id,v_reply.contact_id,v_reply.contact_revision,v_reply.contact_purpose,v_reply.bot_digest,v_reply.chat_hash,v_reply.message_id) then return 'SOURCE_UNAVAILABLE';end if;
+  return ambassadors_local_replies.reply_send_policy(v_reply,p.bot_digest);
+end $$;
+create or replace function ambassadors_local_replies.response_event(p ambassadors_local_replies.responses,p_action text) returns void language plpgsql security invoker set search_path=pg_catalog,public as $$ begin
+  insert into ambassadors_local_replies.response_audit(response_id,action,reason_code,owner,fence) values(p.id,p_action,p.reason_code,p.lease_owner,p.fence);
+  perform public.ambassadors_emit_event(p.org_id,null,'operator_reply_'||p_action,case when p_action='queued' then 'operator' else 'brand_agent' end,
+    case when p.status in ('failed','skipped','needs_attention') then 'blocked' else 'ok' end,'customer_reply.response',null,null,
+    'An operator-authored Telegram response changed delivery state.',jsonb_build_object('responseId',p.id,'replyId',p.reply_id,'customerId',p.customer_id,'status',p.status,'reasonCode',p.reason_code));
+end $$;
+create or replace function public.ambassadors_local_customer_reply_response_get(p_org text,p_actor text,p_reply uuid) returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
+declare v_reply ambassadors_local_replies.replies%rowtype;v_response ambassadors_local_replies.responses%rowtype;v_reason text;begin
+  if p_org is distinct from 'northline' or p_actor is null or p_actor not in ('operator_demo','manager_demo') then raise exception 'UNAUTHORIZED';end if;
+  select * into v_reply from ambassadors_local_replies.replies where id=p_reply and org_id=p_org;if not found then raise exception 'NOT_FOUND';end if;
+  select * into v_response from ambassadors_local_replies.responses where reply_id=p_reply;
+  v_reason:=case when p_actor<>'operator_demo' then 'OPERATOR_REQUIRED' when v_response.id is not null then 'RESPONSE_EXISTS' else ambassadors_local_replies.reply_send_policy(v_reply,v_reply.bot_digest) end;
+  return jsonb_build_object('replyId',p_reply,'replyVersion',v_reply.version,'customerId',v_reply.customer_id,'canRespond',v_reason is null,'blockedReason',v_reason,
+    'response',case when v_response.id is null then null else ambassadors_local_replies.response_dto(v_response) end);
+end $$;
+create or replace function public.ambassadors_local_customer_reply_response_enqueue(p_org text,p_actor text,p_reply uuid,p_expected_version integer,p_text text,p_key text,p_bot_digest text)
+returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
+declare v_reply ambassadors_local_replies.replies%rowtype;v_response ambassadors_local_replies.responses%rowtype;v_request jsonb;v_fingerprint text;v_saved text;v_result jsonb;v_reason text;begin
+  if p_org is distinct from 'northline' or p_actor is distinct from 'operator_demo' then raise exception 'UNAUTHORIZED';end if;
+  if p_reply is null or p_expected_version is null or p_expected_version<1 or p_text is null or length(p_text) not between 1 and 4096 or length(trim(p_text))=0
+    or p_key is null or length(p_key) not between 8 and 160 or p_bot_digest is null or p_bot_digest!~'^[a-f0-9]{64}$' then raise exception 'INVALID_INPUT';end if;
+  v_request:=jsonb_build_object('replyId',p_reply,'expectedReplyVersion',p_expected_version,'text',p_text,'botDigest',p_bot_digest);
+  v_fingerprint:=encode(public.digest(v_request::text,'sha256'),'hex');
+  perform pg_advisory_xact_lock(hashtextextended('operator-reply-command:'||p_org||':'||p_actor||':'||p_key,0));
+  select fingerprint,response_json into v_saved,v_result from ambassadors_local_replies.response_commands where org_id=p_org and actor_id=p_actor and key=p_key;
+  if found then if v_saved<>v_fingerprint then raise exception 'CONFLICT';end if;return v_result;end if;
+  select * into v_reply from ambassadors_local_replies.replies where id=p_reply and org_id=p_org for update;
+  if not found then raise exception 'NOT_FOUND';end if;
+  if v_reply.version<>p_expected_version or exists(select 1 from ambassadors_local_replies.responses where reply_id=p_reply) then raise exception 'CONFLICT';end if;
+  v_reason:=ambassadors_local_replies.reply_send_policy(v_reply,p_bot_digest);
+  if v_reason='TRANSPORT_DISABLED' then raise exception 'NOT_CONFIGURED';elsif v_reason is not null then raise exception 'CONSENT_REQUIRED';end if;
+  insert into ambassadors_local_replies.responses(org_id,reply_id,customer_id,text,created_by,source_version,contact_id,contact_revision,contact_purpose,bot_digest,chat_hash,reply_message_id)
+    values(p_org,p_reply,v_reply.customer_id,p_text,p_actor,v_reply.version,v_reply.contact_id,v_reply.contact_revision,v_reply.contact_purpose,v_reply.bot_digest,v_reply.chat_hash,v_reply.message_id) returning * into v_response;
+  v_result:=ambassadors_local_replies.response_dto(v_response);
+  insert into ambassadors_local_replies.response_commands(org_id,actor_id,key,fingerprint,response_id,response_json) values(p_org,p_actor,p_key,v_fingerprint,v_response.id,v_result);
+  perform ambassadors_local_replies.response_event(v_response,'queued');return v_result;
+end $$;
+create or replace function public.ambassadors_local_customer_reply_response_claim(p_owner uuid,p_lease_seconds integer default 120) returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
+declare v_response ambassadors_local_replies.responses%rowtype;v_evidence ambassadors_local_replies.response_evidence%rowtype;v_reserved boolean;v_status text;v_reason text;begin
+  if p_owner is null or p_lease_seconds is null or p_lease_seconds not between 30 and 180 then raise exception 'INVALID_INPUT';end if;
+  if not coalesce((select enabled from ambassadors_local_workflow_jobs.config where id),false) then return null;end if;
+  for v_response in select * from ambassadors_local_replies.responses where (status='running' and lease_until<=clock_timestamp()) or status='needs_attention'
+    order by case when status='running' then 0 else 1 end,coalesce(recovery_checked_at,created_at),id for update skip locked limit 25 loop
+    select * into v_evidence from ambassadors_local_replies.response_evidence where response_id=v_response.id order by case status when 'accepted' then 0 when 'failed' then 1 else 2 end limit 1;
+    v_reserved:=exists(select 1 from ambassadors_local_replies.response_reservations where response_id=v_response.id);
+    v_status:=case when v_evidence.status='accepted' then 'accepted' when v_evidence.status='failed' then 'failed' when v_reserved then 'needs_attention' else 'queued' end;
+    v_reason:=case when v_evidence.status='accepted' then null when v_evidence.status='failed' then v_evidence.error_code when v_reserved then coalesce(v_evidence.error_code,'LEASE_EXPIRED_AFTER_RESERVATION') else 'LEASE_EXPIRED_BEFORE_SEND' end;
+    if v_response.status='needs_attention' and v_status='needs_attention' then
+      update ambassadors_local_replies.responses set recovery_checked_at=clock_timestamp() where id=v_response.id;continue;
+    end if;
+    update ambassadors_local_replies.responses set status=v_status,reason_code=v_reason,lease_owner=null,lease_until=null,fence=fence+1,
+      accepted_at=case when v_status='accepted' then v_evidence.created_at else accepted_at end,updated_at=clock_timestamp(),recovery_checked_at=clock_timestamp() where id=v_response.id returning * into v_response;
+    perform ambassadors_local_replies.response_event(v_response,'recovered');
+  end loop;
+  select * into v_response from ambassadors_local_replies.responses where status='queued' order by created_at,id for update skip locked limit 1;
+  if not found then return null;end if;
+  update ambassadors_local_replies.responses set status='running',lease_owner=p_owner,lease_until=clock_timestamp()+make_interval(secs=>p_lease_seconds),
+    fence=fence+1,attempt=attempt+1,updated_at=clock_timestamp(),reason_code=null where id=v_response.id returning * into v_response;
+  perform ambassadors_local_replies.response_event(v_response,'claimed');return ambassadors_local_replies.response_context(v_response);
+end $$;
+create or replace function public.ambassadors_local_customer_reply_response_guard(p_id uuid,p_owner uuid,p_fence bigint) returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
+declare v_response ambassadors_local_replies.responses%rowtype;v_reason text;begin
+  select * into v_response from ambassadors_local_replies.responses where id=p_id for update;
+  if not found or p_owner is null or p_fence is null or v_response.lease_owner is distinct from p_owner or v_response.fence<>p_fence or v_response.lease_until is null or v_response.lease_until<=clock_timestamp() then raise exception 'CONFLICT';end if;
+  if v_response.status<>'running' then return ambassadors_local_replies.response_context(v_response);end if;
+  v_reason:=ambassadors_local_replies.response_policy(v_response);
+  if v_reason is not null then
+    update ambassadors_local_replies.responses set status=case when exists(select 1 from ambassadors_local_replies.response_reservations where response_id=p_id) then 'needs_attention' else 'skipped' end,
+      reason_code=v_reason,updated_at=clock_timestamp() where id=p_id returning * into v_response;
+    perform ambassadors_local_replies.response_event(v_response,'policy_blocked');
+  end if;
+  return ambassadors_local_replies.response_context(v_response);
+end $$;
+create or replace function public.ambassadors_local_customer_reply_response_reserve(p_id uuid,p_owner uuid,p_fence bigint) returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
+declare v_context jsonb;v_response ambassadors_local_replies.responses%rowtype;v_new boolean:=false;begin
+  v_context:=public.ambassadors_local_customer_reply_response_guard(p_id,p_owner,p_fence);
+  select * into v_response from ambassadors_local_replies.responses where id=p_id for update;
+  if v_response.status='running' and not exists(select 1 from ambassadors_local_replies.response_reservations where response_id=p_id) then
+    insert into ambassadors_local_replies.response_reservations(response_id,owner,fence,fingerprint)
+      values(p_id,p_owner,p_fence,encode(public.digest(jsonb_build_object('id',v_response.id,'replyId',v_response.reply_id,'customerId',v_response.customer_id,'text',v_response.text,
+        'contactId',v_response.contact_id,'contactRevision',v_response.contact_revision,'contactPurpose',v_response.contact_purpose,'botDigest',v_response.bot_digest,'chatHash',v_response.chat_hash,'replyMessageId',v_response.reply_message_id)::text,'sha256'),'hex'));
+    v_new:=true;perform ambassadors_local_replies.response_event(v_response,'reserved');
+  end if;
+  return ambassadors_local_replies.response_context(v_response)||jsonb_build_object('newlyReserved',v_new);
+end $$;
+create or replace function public.ambassadors_local_customer_reply_response_settle(p_id uuid,p_owner uuid,p_fence bigint,p_status text,p_message_id text,p_error_code text) returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
+declare v_reservation ambassadors_local_replies.response_reservations%rowtype;v_existing ambassadors_local_replies.response_evidence%rowtype;v_evidence ambassadors_local_replies.response_evidence%rowtype;begin
+  if p_id is null or p_owner is null or p_fence is null or p_status is null or p_status not in ('accepted','failed','unknown') then raise exception 'INVALID_INPUT';end if;
+  if (p_status='accepted' and (p_message_id is null or p_message_id!~'^[1-9][0-9]{0,19}$' or p_error_code is not null))
+    or (p_status<>'accepted' and (p_message_id is not null or p_error_code is null or p_error_code not in ('CONTACT_CHANGED','CONSENT_WITHDRAWN','MESSAGING_DISABLED','TRANSPORT_DISABLED','PROVIDER_REJECTED','PROVIDER_OUTCOME_UNKNOWN'))) then raise exception 'INVALID_INPUT';end if;
+  perform pg_advisory_xact_lock(hashtextextended('operator-reply-evidence:'||p_id::text,0));
+  select * into v_reservation from ambassadors_local_replies.response_reservations where response_id=p_id;
+  if not found or v_reservation.owner<>p_owner or v_reservation.fence<>p_fence then raise exception 'CONFLICT';end if;
+  select * into v_existing from ambassadors_local_replies.response_evidence where response_id=p_id order by case status when 'accepted' then 0 when 'failed' then 1 else 2 end limit 1;
+  if found and v_existing.status in ('accepted','failed') and v_existing.status<>p_status then raise exception 'CONFLICT';end if;
+  select * into v_evidence from ambassadors_local_replies.response_evidence where response_id=p_id and status=p_status;
+  if found then
+    if v_evidence.message_id is distinct from p_message_id or v_evidence.error_code is distinct from p_error_code then raise exception 'CONFLICT';end if;
+  else
+    insert into ambassadors_local_replies.response_evidence(response_id,status,message_id,error_code) values(p_id,p_status,p_message_id,p_error_code) returning * into v_evidence;
+  end if;
+  -- Append exact original-reservation evidence only. This never grants or advances a lease.
+  return jsonb_build_object('status',v_evidence.status,'messageId',v_evidence.message_id);
+end $$;
+create or replace function public.ambassadors_local_customer_reply_response_finish(p_id uuid,p_owner uuid,p_fence bigint) returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
+declare v_response ambassadors_local_replies.responses%rowtype;v_evidence ambassadors_local_replies.response_evidence%rowtype;begin
+  select * into v_response from ambassadors_local_replies.responses where id=p_id for update;
+  if not found or p_owner is null or p_fence is null or v_response.lease_owner is distinct from p_owner or v_response.fence<>p_fence
+    or v_response.lease_until is null or v_response.lease_until<=clock_timestamp() or v_response.status not in ('running','needs_attention') then raise exception 'CONFLICT';end if;
+  if not exists(select 1 from ambassadors_local_replies.response_reservations where response_id=p_id) then raise exception 'CONFLICT';end if;
+  select * into v_evidence from ambassadors_local_replies.response_evidence where response_id=p_id order by case status when 'accepted' then 0 when 'failed' then 1 else 2 end limit 1;
+  update ambassadors_local_replies.responses set status=case when v_evidence.status='accepted' then 'accepted' when v_evidence.status='failed' then 'failed' else 'needs_attention' end,
+    reason_code=case when v_evidence.status='accepted' then null else coalesce(v_evidence.error_code,'PROVIDER_OUTCOME_UNKNOWN') end,
+    accepted_at=case when v_evidence.status='accepted' then v_evidence.created_at else null end,lease_owner=null,lease_until=null,updated_at=clock_timestamp() where id=p_id returning * into v_response;
+  perform ambassadors_local_replies.response_event(v_response,'completed');return ambassadors_local_replies.response_dto(v_response);
+end $$;
+
 revoke all on all functions in schema ambassadors_local_replies from public,anon,authenticated;
 grant execute on all functions in schema ambassadors_local_replies to service_role;
 do $$ declare f record;begin

@@ -11,6 +11,10 @@ if (!url || url.protocol !== 'http:' || !loopbackHosts.has(url.hostname) || !tok
   throw new Error('The durable workflow worker requires the configured local demo environment.');
 }
 
+const responseQueueEnabled = process.env.AMBASSADORS_OPERATOR_REPLIES_ENABLED === 'true' && process.env.AMBASSADORS_CUSTOMER_REPLIES_ENABLED === 'true';
+const responseUrl = new URL(url);
+responseUrl.searchParams.set('queue', 'customer_reply');
+let nextResponseQueue = false;
 let stopped = false;
 let activeController;
 const stop = () => {
@@ -25,7 +29,9 @@ while (!stopped) {
   activeController = controller;
   let processed = false;
   try {
-    const response = await fetch(url, {
+    const selectedUrl = responseQueueEnabled && nextResponseQueue ? responseUrl : url;
+    if (responseQueueEnabled) nextResponseQueue = !nextResponseQueue;
+    const response = await fetch(selectedUrl, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}` },
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(110_000)]),

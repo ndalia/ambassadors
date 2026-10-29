@@ -604,6 +604,59 @@ Require local mode and `AMBASSADORS_CUSTOMER_REPLIES_ENABLED=true`; the launcher
 enables it after installing the matching schema. This does not authorize a hosted
 rollout or a staff reply composer.
 
+### Operator Telegram responses (additive local ADR, 2026-10-28)
+
+An Operator can author one support response to an incoming customer reply,
+including a reviewed or resolved reply. Response delivery is independent of case
+review, preferences, models and commerce. Managers inspect read-only.
+
+| Endpoint | Contract |
+|---|---|
+| `GET /api/v1/customer-replies/:id/response` | Staff `Result<CustomerReplyResponseWorkspace>` |
+| `POST /api/v1/customer-replies/:id/response` | Operator `{ text, expectedReplyVersion, idempotencyKey }` → `Result<CustomerReplyResponse>` |
+
+Preserve the submitted plain text (1–4096 characters, nonblank). Queue creation
+checks the incoming reply's version. Later review changes do not invalidate the
+queued text or mutate the incoming reply. A unique source-reply binding permits
+one response per incoming message: exact command replay returns the original
+enqueue receipt; changed replay conflicts, and a new key cannot bypass an
+existing response, including an unknown outcome. There is no retry/edit/cancel
+API in this bounded slice; every outcome stays visible. A customer's next message
+creates the next incoming turn.
+
+Customer and destination derive exclusively from the source reply's immutable
+contact snapshot. Require current customer consent, message preference other than
+`none`, and the same active contact ID/revision/purpose/bot/chat. Either contact
+purpose permits this transactional support reply; relinking never retargets an
+old response. Check at enqueue, reservation and immediately before the provider
+request. Do not send marketing, attachments, cards, model-generated content or
+an unthreaded fallback. Telegram receives plain text with `reply_parameters`
+targeting the persisted incoming message ID and
+`allow_sending_without_reply: false`. Verify returned chat/message/target before
+recording acceptance.
+
+Use a private outbox with fenced leases and a separate immutable send reservation.
+An expired unreserved lease may safely resume; a reserved ambiguous outcome moves
+to `needs_attention` and never automatically sends again. Persist exact late
+acceptance against the original reservation owner/fence without granting a lease;
+current-lease completion or recovery reconciles that evidence. The public DTO
+contains the human text, IDs, status, author, timestamps and a safe reason code;
+it omits provider message IDs, destinations and credentials. Private command
+receipts and audit follow the source customer on reset. Public events omit text.
+
+The existing authenticated worker endpoint accepts one strict optional selector,
+`queue=customer_reply`; no selector retains purchase behavior. The same supervised
+daemon alternates the two fixed queues to avoid support starvation. It processes
+one response per selected support cycle. Enable sending only in the local inbox
+and durable-worker environment with `AMBASSADORS_OPERATOR_REPLIES_ENABLED=true`.
+The launcher enables it after installing the matching private schema unless
+explicitly disabled. GET retains existing delivery history while sending is off.
+
+An accepted response becomes a valid reply-intake source with
+`source.kind='operator_reply'`, `source.id` equal to the response ID and
+`referenceId` equal to the original incoming reply ID. The usual exact bot/chat
+and current-contact checks apply, so shared chats remain customer-specific.
+
 ### Zapier customer preferences (additive local ADR, 2026-10-28)
 
 Zapier is the first merchant integration layer. This slice updates four explicit

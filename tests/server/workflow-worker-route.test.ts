@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ process: vi.fn() }));
+const mocks = vi.hoisted(() => ({ process: vi.fn(), response: vi.fn() }));
+vi.mock('../../src/server/notifications/operator-reply-telegram', () => ({ processNextOperatorReply: mocks.response }));
 vi.mock('../../src/server/workflow-jobs', () => ({ processNextWorkflowJob: mocks.process }));
 import { POST } from '../../src/app/api/internal/workflows/run/route';
 
@@ -16,6 +17,7 @@ beforeEach(() => {
   vi.stubEnv('AMBASSADORS_APP_ORIGIN', origin);
   vi.stubEnv('AMBASSADORS_WORKFLOW_WORKER_TOKEN', token);
   mocks.process.mockResolvedValue({ processed: false });
+  mocks.response.mockResolvedValue({ processed: false });
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -53,6 +55,18 @@ describe('durable workflow worker route boundary', () => {
       expect(response.status).toBe(403);
     }
     expect(mocks.process).not.toHaveBeenCalled();
+  });
+
+  it('dispatches exactly one fixed support queue and rejects every other selector shape', async () => {
+    const response = await POST(new Request(`${origin}/api/internal/workflows/run?queue=customer_reply`, { method: 'POST', headers: { authorization } }));
+    expect(response.status).toBe(200); expect(mocks.response).toHaveBeenCalledOnce(); expect(mocks.process).not.toHaveBeenCalled();
+    mocks.response.mockClear();
+    for (const query of ['queue=purchase','queue=unknown','queue=','queue=customer_reply&queue=customer_reply','queue=customer_reply&extra=1','extra=1']) {
+      expect((await POST(new Request(`${origin}/api/internal/workflows/run?${query}`, { method: 'POST', headers: { authorization } }))).status).toBe(400);
+    }
+    expect(mocks.response).not.toHaveBeenCalled(); expect(mocks.process).not.toHaveBeenCalled();
+    expect((await POST(new Request(`${origin}/api/internal/workflows/run?queue=customer_reply`, { method: 'POST', headers: { authorization: 'Bearer forged' } }))).status).toBe(403);
+    expect(mocks.response).not.toHaveBeenCalled();
   });
 
   it('fails closed when durable workflows are disabled or hosted mode is active', async () => {
