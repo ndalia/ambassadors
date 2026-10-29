@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowUpRight, BrainCircuit, ChartNoAxesCombined, CheckCheck, ContactRound, Inbox, Layers3, LifeBuoy, MessagesSquare, ShoppingBag, Workflow } from 'lucide-react';
+import { ArrowUpRight, BrainCircuit, ChartNoAxesCombined, CheckCheck, ContactRound, Inbox, Layers3, LifeBuoy, Megaphone, MessagesSquare, ShoppingBag, Workflow } from 'lucide-react';
 import { useDemoSession } from '@/components/DemoSessionProvider';
 
 export function WorkspaceNav() {
@@ -13,11 +13,12 @@ export function WorkspaceNav() {
   const workflows = { href: '/workflows', label: 'Workflows', icon: Workflow };
   const replies = { href: '/customer-replies', label: 'Customer replies', icon: Inbox };
   const catalog = { href: '/catalog', label: 'Catalog', icon: Layers3 };
+  const campaigns = { href: '/campaigns/queued', label: 'Campaigns', icon: Megaphone };
   const outcomes = { href: '/dashboard', label: 'Team outcomes', icon: ChartNoAxesCombined };
   const links = workspaceRole === 'manager' ? [
     { href: '/approvals', label: 'Approvals', icon: CheckCheck }, workflows,
     { href: '/intelligence', label: 'Intelligence & playbooks', icon: BrainCircuit },
-    outcomes, customers, catalog, conversations, replies,
-  ] : [conversations, replies, customers, { href: '/operator', label: 'Exception inbox', icon: LifeBuoy }, workflows, catalog, outcomes];
+    outcomes, campaigns, customers, catalog, conversations, replies,
+  ] : [conversations, replies, customers, campaigns, { href: '/operator', label: 'Exception inbox', icon: LifeBuoy }, workflows, catalog, outcomes];
   return <nav aria-label="Workspace">{links.map(({ href, label, icon: Icon }) => <Link key={href} href={href} aria-current={pathname === href || href === '/customers' && pathname.startsWith('/customers/') ? 'page' : undefined}><Icon size={17} />{label}</Link>)}<a className="storefront-nav-link" href={'/shop/' + encodeURIComponent(selectedCustomerId)} target="_blank" rel="noreferrer"><ShoppingBag size={17} />Open storefront<ArrowUpRight size={13} /></a></nav>;
 }

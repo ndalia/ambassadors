@@ -261,6 +261,14 @@ export type CustomerExperience = {
 };
 export type CustomerExperienceList = { customerId: ID | null; commands: CustomerExperience[]; total: number; limit: 50 };
 
+export type QueuedCampaignReceipt = {
+  id: ID; name: string; createdAt: string;
+  recipients: Array<{ customerId: ID; commandId: ID }>;
+};
+export type QueuedCampaignSnapshot = { receipt: QueuedCampaignReceipt; members: CustomerExperience[] };
+export type QueuedCampaignDetail = QueuedCampaignSnapshot & { asOf: string };
+export type QueuedCampaignList = { asOf: string; campaigns: QueuedCampaignSnapshot[]; total: number; limit: 20 };
+
 export type PortalOrderResult = {
   order: OrderAttempt;
   workflowJobs?: WorkflowJob[];
