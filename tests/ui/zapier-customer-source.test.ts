@@ -17,7 +17,7 @@ const source: Source = { enabled: true, configured: true, endpoint: '/api/integr
   { id: 'receipt-b', eventId: 'source-update-16', customerId: 'maya', status: 'ignored_stale', reason: 'SOURCE_EVENT_NOT_NEWER', expectedRevision: 3, revision: 4, appliedFields: [], occurredAt: '2026-10-29T04:10:00Z', receivedAt: '2026-10-29T04:22:00Z', appliedAt: null },
   { id: 'receipt-c', eventId: 'source-update-18', customerId: 'maya', status: 'conflict', reason: 'REVISION_MISMATCH', expectedRevision: 3, revision: 4, appliedFields: [], occurredAt: '2026-10-29T04:25:00Z', receivedAt: '2026-10-29T04:26:00Z', appliedAt: null },
 ] };
-const context: CustomerContextView = { customer, notes: 'Saved profile context', revision: 3, updatedAt: '2026-10-29T04:00:00Z', source: 'manual', messagePreference: 'proactive', purchaseHistory: [], recommendations: [] };
+const context: CustomerContextView = { customer, notes: 'Saved profile context', revision: 3, feedbackRevision: 0, updatedAt: '2026-10-29T04:00:00Z', source: 'manual', messagePreference: 'proactive', purchaseHistory: [], recommendations: [] };
 const ok = (data: unknown) => new Response(JSON.stringify({ ok: true, data }), { headers: { 'Content-Type': 'application/json', 'x-data-mode': 'live_demo' } });
 const fail = (code: string, message: string) => new Response(JSON.stringify({ ok: false, error: { code, message } }), { status: 409, headers: { 'Content-Type': 'application/json' } });
 let root: Root;
@@ -143,7 +143,7 @@ it.each(['customer', 'persona'] as const)('ignores a deferred save result after 
 });
 
 it('labels recommendation cards with the loaded profile revision instead of claiming they are current', async () => {
-  const withMatches: CustomerContextView = { ...context, recommendations: [{ product: { id: 'test-top', name: 'Loaded profile top', category: 'tops', color: 'cream', tags: ['minimal'], priceCents: 5500, isSale: false, imageHint: 'cream top' }, score: 10, reason: 'Matches the loaded cream preference.', factors: { style: 1, color: 1, budget: 1, sale: 0, stock: 1 } }] };
+  const withMatches: CustomerContextView = { ...context, recommendations: [{ product: { id: 'test-top', name: 'Loaded profile top', category: 'tops', color: 'cream', tags: ['minimal'], priceCents: 5500, isSale: false, imageHint: 'cream top' }, score: 10, reason: 'Matches the loaded cream preference.', factors: { style: 1, color: 1, budget: 1, sale: 0, stock: 1, feedback: 0 } }] };
   vi.stubGlobal('fetch', vi.fn().mockImplementation(async (path: string) => path === '/api/v1/catalog' ? ok([]) : path.includes('/context') ? ok(withMatches) : ok(source)));
   await act(async () => root.render(createElement(CustomersPage)));
   const matches = container.querySelector('.context-matches')!; expect(matches.textContent).toContain('Matches from loaded profile'); expect(matches.textContent).toContain('Context revision 3'); expect(container.textContent).toContain('Current context revision 4');

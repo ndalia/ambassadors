@@ -58,6 +58,7 @@ create or replace function public.ambassadors_local_telegram_child_reserve(
 declare parent ambassadors_local_telegram.receipts%rowtype;r ambassadors_local_telegram.children%rowtype;cb jsonb;t record;message_preference text;contact jsonb;
 begin
   if p_org is distinct from 'northline' or not exists(select 1 from public.customers c where c.org_id=p_org and c.id=p_actor) then raise exception 'UNAUTHORIZED'; end if;
+  perform 1 from public.customers where org_id=p_org and id=p_actor for update;
   select p.message_preference into message_preference from ambassadors_local_context.profiles p
     where p.org_id=p_org and p.customer_id=p_actor for update;
   if found and message_preference<>'proactive' then raise exception 'CONSENT_REQUIRED'; end if;
@@ -144,6 +145,7 @@ returns jsonb language plpgsql security invoker set search_path=pg_catalog,publi
 declare t record;r ambassadors_local_telegram.selections%rowtype;v_price integer;
 begin
   if p_org is distinct from 'northline' or not exists(select 1 from public.customers c where c.org_id=p_org and c.id=p_actor) then raise exception 'UNAUTHORIZED'; end if;
+  perform 1 from public.customers where org_id=p_org and id=p_actor for update;
   select x.version,x.state,x.brain_revision,a.brain_revision as current_brain,c.consented,c.budget_cents into t from public.agent_tasks x
     join public.customer_agents a on a.id=x.customer_agent_id join public.customers c on c.id=x.customer_id and c.org_id=x.org_id
     where x.id=p_task and x.org_id=p_org and x.customer_id=p_actor for update of x,a,c;
@@ -168,6 +170,49 @@ begin
   return jsonb_build_object('id',r.id,'taskId',r.task_id,'taskVersion',r.task_version,'customerId',r.customer_id,'productId',r.product_id,
     'priceCents',r.price_cents,'state','selected','purchaseApprovalRequired',true,'createdAt',r.created_at);
 end $$;
+
+-- Mandatory final authorization for a newly reserved recommendation provider call.
+-- This is a database authorization boundary, not a lock held across the network.
+create or replace function public.ambassadors_local_recommendation_dispatch_guard(
+  p_org text,p_actor text,p_task uuid,p_task_version integer,p_receipt uuid,p_fingerprint text,p_child boolean
+) returns boolean language plpgsql security invoker set search_path=pg_catalog,public as $$
+declare v_customer public.customers%rowtype;v_agent public.customer_agents%rowtype;v_task public.agent_tasks%rowtype;
+  v_parent ambassadors_local_telegram.receipts%rowtype;v_child ambassadors_local_telegram.children%rowtype;
+  v_contact uuid;v_contact_revision integer;v_purpose text;v_chat_hash text;v_consent uuid;
+begin
+  if p_org is distinct from 'northline' or p_actor is null or p_task is null or p_task_version is null or p_receipt is null
+    or p_fingerprint is null or p_fingerprint !~ '^[a-f0-9]{64}$' or p_child is null then return false;end if;
+  select * into v_customer from public.customers where org_id=p_org and id=p_actor for update;
+  if not found or not v_customer.consented then return false;end if;
+  select * into v_agent from public.customer_agents where org_id=p_org and customer_id=p_actor for update;
+  if not found or v_agent.status<>'active' then return false;end if;
+  select * into v_task from public.agent_tasks where id=p_task and org_id=p_org and customer_id=p_actor and customer_agent_id=v_agent.id for update;
+  if not found or v_task.version<>p_task_version or v_task.brain_revision<>v_agent.brain_revision
+    or v_task.state='canceled' then return false;end if;
+  if p_child and (v_task.state<>'input_required' or v_task.checkpoint_json->>'step' is distinct from 'proposals_ready') then return false;end if;
+  select id into v_consent from public.agent_memory_consents where org_id=p_org and customer_id=p_actor and customer_agent_id=v_agent.id
+    and purpose='recommendations' and revoked_at is null and expires_at>clock_timestamp() order by created_at desc,id desc limit 1;
+  if v_task.memory_consent_id is distinct from v_consent or (p_child and v_consent is null) then return false;end if;
+  if coalesce((select message_preference from ambassadors_local_context.profiles where org_id=p_org and customer_id=p_actor),'proactive')<>'proactive' then return false;end if;
+  if p_child then
+    select * into v_child from ambassadors_local_telegram.children where id=p_receipt and org_id=p_org and customer_id=p_actor and task_id=p_task for update;
+    if not found or v_child.task_version<>p_task_version or v_child.fingerprint<>p_fingerprint or v_child.status<>'sending' or v_child.message_id is not null then return false;end if;
+    select * into v_parent from ambassadors_local_telegram.receipts where id=v_child.parent_id and org_id=p_org and customer_id=p_actor and task_id=p_task;
+    if not found or v_parent.task_version<>p_task_version or v_parent.status not in ('sending','accepted')
+      or v_parent.contact_id is distinct from v_child.contact_id or v_parent.contact_revision is distinct from v_child.contact_revision
+      or v_parent.contact_purpose is distinct from v_child.contact_purpose or v_parent.chat_hash<>v_child.chat_hash then return false;end if;
+    v_contact:=v_child.contact_id;v_contact_revision:=v_child.contact_revision;v_purpose:=v_child.contact_purpose;v_chat_hash:=v_child.chat_hash;
+  else
+    select * into v_parent from ambassadors_local_telegram.receipts where id=p_receipt and org_id=p_org and customer_id=p_actor and task_id=p_task for update;
+    if not found or v_parent.task_version<>p_task_version or v_parent.fingerprint<>p_fingerprint or v_parent.status<>'sending' or v_parent.message_id is not null then return false;end if;
+    v_contact:=v_parent.contact_id;v_contact_revision:=v_parent.contact_revision;v_purpose:=v_parent.contact_purpose;v_chat_hash:=v_parent.chat_hash;
+  end if;
+  return exists(select 1 from ambassadors_local_contacts.contacts where id=v_contact and org_id=p_org and customer_id=p_actor and status='active'
+    and revision=v_contact_revision and purpose=v_purpose and purpose='transactional_and_proactive'
+    and encode(public.digest(chat_id,'sha256'),'hex')=v_chat_hash);
+end $$;
+revoke all on function public.ambassadors_local_recommendation_dispatch_guard(text,text,uuid,integer,uuid,text,boolean) from public,anon,authenticated;
+grant execute on function public.ambassadors_local_recommendation_dispatch_guard(text,text,uuid,integer,uuid,text,boolean) to service_role;
 
 do $$ declare f record; begin
   for f in select oid::regprocedure as signature from pg_proc where pronamespace='public'::regnamespace and proname like 'ambassadors_local_telegram_%' loop

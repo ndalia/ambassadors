@@ -52,6 +52,6 @@ export async function reapproveFulfillment(principal: Principal, caseId: string,
   const expectedCase = z.uuid().parse(caseId);
   const result = verified(receipt, await rpc('ambassadors_local_fulfillment_reapprove', { p_org: ORG_ID, p_actor: principal.actorId,
     p_case: expectedCase, p_expected_consent: parsed.expectedConsentReference, p_key: parsed.idempotencyKey }));
-  if (result.customerId !== parsed.customerId || result.caseId !== expectedCase) throw new AppError('UNAUTHORIZED', 'The fulfillment approval receipt is outside this storefront.');
+  if (result.customerId !== parsed.customerId || result.caseId !== expectedCase) throw new AppError('INTERNAL_ERROR', 'The fulfillment approval receipt could not be verified.');
   return result;
 }

@@ -784,6 +784,65 @@ when its feature flag and dedicated token are configured. Verify it through loca
 HTTP first. Cloud Zapier delivery requires a separately deployed authenticated
 endpoint; this ADR does not authorize exposing the local persona dashboard.
 
+### Explicit recommendation feedback (additive local ADR, 2026-10-29)
+
+This local first-party slice makes explicit customer votes influence storefront,
+staff-profile and customer-agent task recommendations. It does not reinterpret
+Telegram selections as votes and does not change saved style/color preferences,
+profile revision, notes, memories, consent, message choice or purchase authority.
+Legacy campaign/A2A ranking is outside this slice.
+
+- `GET /api/portal/recommendation-feedback?customerId=...` returns
+  `Result<RecommendationFeedbackWorkspace>` for the exact storefront cookie owner.
+- `POST /api/portal/recommendation-feedback` accepts
+  `{customerId, productId, value: 'more_like_this'|'not_for_me'|'clear',
+  expectedFeedbackRevision: nonnegative integer, idempotencyKey}` and returns
+  `Result<RecommendationFeedbackWorkspace>`.
+- `GET /api/v1/customers/:id/recommendation-feedback` is staff read-only and
+  returns the same safe workspace shape.
+
+SQL RPCs are `ambassadors_local_recommendation_feedback_get(p_org,p_actor,p_customer)`
+and `ambassadors_local_recommendation_feedback_set(p_org,p_actor,p_product,p_value,p_expected_revision,p_key)`.
+The mutation derives the owner from the customer cookie and permits only current
+catalog products and a consented customer. One latest vote per customer/product
+prevents click accumulation. Clear removes that current vote while preserving
+the private command receipt. Replay returns its original saved snapshot without
+another effect; stale revision or changed replay conflicts. Repeating the same
+current vote with a new key is a no-op, with no revision/brain bump.
+
+Lock order is command replay → customer → feedback revision → customer agent.
+An effective change atomically increments the feedback revision and, if an agent
+already exists, its brain revision exactly once. It does not eagerly invalidate
+or lock every task, bootstrap an agent, run a model or send anything. Existing
+brain revision checks reject stale task advancement and reasoning settlement.
+Affected reasoning and Telegram SQL paths must explicitly acquire the customer
+lock first to keep lock order coherent.
+
+Ranking uses current canonical catalog attributes. Exact `not_for_me` items are
+excluded from these first-party candidate sets; their colors/styles are not
+treated as disliked. Positive similarity contributes the maximum across liked
+anchors, never a sum: 4 for same category, 4 for same color, 4 for any shared tag;
+an exact liked item receives 12. `factors.feedback`/`scoreComponents.feedback` is
+always 0..12, defaulting to zero. Deterministic ties and all existing per-path
+budget, stock and purchased-item eligibility rules remain intact. Explanations
+name the actual matching attributes and saved anchor. Clearing all votes restores
+the baseline. `CustomerContextView.feedbackRevision` identifies the ranking's
+feedback snapshot so clients cannot label older recommendations as current.
+
+Every recommendation intro, photo or card provider call must perform a mandatory
+fresh task-version/brain-revision authorization immediately before dispatch,
+including manual and durable paths after reservation. Feedback committed before
+that authorization denies stale dispatch with zero provider calls. An already
+authorized/in-flight call cannot be retracted; preserve its actual outcome and
+never retry an ambiguous send. This is a final-authorization boundary, not an
+absolute wall-clock guarantee across the database/provider network gap.
+
+Customer controls use explicit votes and a visible Clear list (including hidden
+items). Unknown writes retain the original vote, revision and key; conflicts
+refresh and require another explicit choice. Reordering/hiding waits for saved
+feedback and a matching ranked-context read. Staff see saved votes and the
+numeric feedback factor but cannot submit feedback for a customer.
+
 ### Customer reapproval for pending fulfillment (additive local ADR, 2026-10-29)
 
 An expired approval does not authorize an Operator to complete a pending store

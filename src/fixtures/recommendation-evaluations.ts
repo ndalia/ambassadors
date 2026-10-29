@@ -26,6 +26,19 @@ export type RecommendationCounterfactual = {
   expectedRemovedProductIds: string[];
 };
 
+export type RecommendationFeedbackEvaluationCase = {
+  id: string;
+  label: string;
+  customerId: 'maya' | 'jordan' | 'priya';
+  inventoryProductIds: string[];
+  feedback: { productId: string; value: 'more_like_this' | 'not_for_me' }[];
+  budgetCents?: number;
+  purchasedProductIds?: string[];
+  expectedExcludedProductIds: string[];
+  expectedFeedbackPoints: Record<string, number>;
+  expectedFirstProductId?: string;
+};
+
 /**
  * Hand-authored demo checks. Relevant IDs are evaluation labels, not observed
  * customer conversion data or a claim about real Northline customers.
@@ -119,5 +132,49 @@ export const recommendationCounterfactuals: RecommendationCounterfactual[] = [
       'cardigan-cream-01': { onlineQty: 0, storeQty: 0 },
     },
     expectedRemovedProductIds: ['denim-wide-01', 'cardigan-cream-01'],
+  },
+];
+
+/** Controlled feedback checks with no style/color preferences; not merchant outcome metrics. */
+export const recommendationFeedbackEvaluationCases: RecommendationFeedbackEvaluationCase[] = [
+  {
+    id: 'feedback-baseline', label: 'No feedback preserves the baseline', customerId: 'maya',
+    inventoryProductIds: ['cardigan-cream-01', 'hoodie-charcoal-01', 'tee-black-01', 'shirt-navy-01'], feedback: [],
+    expectedExcludedProductIds: [], expectedFeedbackPoints: { 'cardigan-cream-01': 0, 'hoodie-charcoal-01': 0, 'tee-black-01': 0, 'shirt-navy-01': 0 },
+    expectedFirstProductId: 'cardigan-cream-01',
+  },
+  {
+    id: 'feedback-positive', label: 'An explicit like changes ranking and explains similarity', customerId: 'maya',
+    inventoryProductIds: ['cardigan-cream-01', 'hoodie-charcoal-01', 'tee-black-01', 'shirt-navy-01'],
+    feedback: [{ productId: 'hoodie-charcoal-01', value: 'more_like_this' }],
+    expectedExcludedProductIds: [], expectedFeedbackPoints: { 'hoodie-charcoal-01': 12, 'cardigan-cream-01': 4, 'tee-black-01': 4, 'shirt-navy-01': 0 },
+    expectedFirstProductId: 'hoodie-charcoal-01',
+  },
+  {
+    id: 'feedback-negative-exact', label: 'Not for me hides only the exact item', customerId: 'maya',
+    inventoryProductIds: ['cardigan-cream-01', 'hoodie-charcoal-01', 'tee-black-01', 'shirt-navy-01'],
+    feedback: [{ productId: 'hoodie-charcoal-01', value: 'not_for_me' }],
+    expectedExcludedProductIds: ['hoodie-charcoal-01'], expectedFeedbackPoints: { 'cardigan-cream-01': 0, 'tee-black-01': 0, 'shirt-navy-01': 0 },
+    expectedFirstProductId: 'cardigan-cream-01',
+  },
+  {
+    id: 'feedback-bounded-anchors', label: 'Multiple likes use a maximum rather than accumulating points', customerId: 'maya',
+    inventoryProductIds: ['cardigan-cream-01', 'hoodie-charcoal-01', 'tee-black-01', 'shirt-navy-01'],
+    feedback: [{ productId: 'hoodie-charcoal-01', value: 'more_like_this' }, { productId: 'cardigan-cream-01', value: 'more_like_this' }, { productId: 'shirt-navy-01', value: 'more_like_this' }],
+    expectedExcludedProductIds: [], expectedFeedbackPoints: { 'cardigan-cream-01': 12, 'hoodie-charcoal-01': 12, 'tee-black-01': 4, 'shirt-navy-01': 12 },
+    expectedFirstProductId: 'cardigan-cream-01',
+  },
+  {
+    id: 'feedback-budget-preserved', label: 'Feedback never restores an over-budget candidate', customerId: 'maya', budgetCents: 7000,
+    inventoryProductIds: ['cardigan-cream-01', 'hoodie-charcoal-01', 'tee-black-01', 'shirt-navy-01'],
+    feedback: [{ productId: 'hoodie-charcoal-01', value: 'more_like_this' }],
+    expectedExcludedProductIds: ['hoodie-charcoal-01'], expectedFeedbackPoints: { 'cardigan-cream-01': 4, 'tee-black-01': 4, 'shirt-navy-01': 0 },
+    expectedFirstProductId: 'cardigan-cream-01',
+  },
+  {
+    id: 'feedback-purchase-preserved', label: 'A liked purchased anchor remains excluded', customerId: 'maya',
+    inventoryProductIds: ['cardigan-cream-01', 'hoodie-charcoal-01', 'tee-black-01', 'shirt-navy-01'], purchasedProductIds: ['hoodie-charcoal-01'],
+    feedback: [{ productId: 'hoodie-charcoal-01', value: 'more_like_this' }],
+    expectedExcludedProductIds: ['hoodie-charcoal-01'], expectedFeedbackPoints: { 'cardigan-cream-01': 4, 'tee-black-01': 4, 'shirt-navy-01': 0 },
   },
 ];

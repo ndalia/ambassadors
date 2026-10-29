@@ -98,7 +98,9 @@ describe('customer-owned pending fulfillment approval', () => {
       m.rpc.mockResolvedValueOnce(bad); await expect(listFulfillmentApprovals(maya, 'maya')).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
     }
     m.rpc.mockResolvedValueOnce({ ...receipt, customerId: 'jordan' });
-    await expect(reapproveFulfillment(maya, caseId, payload)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    await expect(reapproveFulfillment(maya, caseId, payload)).rejects.toMatchObject({ code: 'INTERNAL_ERROR' });
+    m.rpc.mockResolvedValueOnce({ ...receipt, caseId: orderId });
+    await expect(reapproveFulfillment(maya, caseId, payload)).rejects.toMatchObject({ code: 'INTERNAL_ERROR' });
     m.rpc.mockResolvedValueOnce({ ...view, caseId: orderId });
     await expect(getFulfillmentApproval(operator, caseId)).rejects.toMatchObject({ code: 'INTERNAL_ERROR' });
     m.rpc.mockResolvedValueOnce({ ...view, blockedReason: 'private arbitrary evidence' });

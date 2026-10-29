@@ -7,7 +7,7 @@ import type { Product } from '../../src/contracts';
 const product: Product = { id: 'purchased', name: 'Satin dress', category: 'Dresses', color: 'burgundy', tags: ['dress', 'statement'], priceCents: 11800, isSale: true, imageHint: '' };
 describe('shipment recovery personalization', () => {
   it('prioritizes purchased color and shared style, excludes the original item and computes a review-only offer', () => {
-    const candidate = (id: string, color: string, tags: string[], score: number) => ({ product: { ...product, id, color, tags, priceCents: 7800 }, score, reason: '', factors: { style: 0, color: 0, budget: 0, sale: 0, stock: 0 } });
+    const candidate = (id: string, color: string, tags: string[], score: number) => ({ product: { ...product, id, color, tags, priceCents: 7800 }, score, reason: '', factors: { style: 0, color: 0, budget: 0, sale: 0, stock: 0, feedback: 0 } });
     const matches = rankRecoveryMatches(product, [candidate('purchased', 'burgundy', ['dress'], 99), candidate('green', 'forest', ['dress'], 50), candidate('matching', 'burgundy', ['statement'], 40), candidate('unrelated', 'navy', ['technical'], 90)]);
     expect(matches.map(item => item.product.id)).toEqual(['matching', 'green']);
     expect(matches[0].reason).toContain('Same burgundy color');

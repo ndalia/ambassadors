@@ -60,6 +60,16 @@ it('keeps the uncertain enqueue command frozen and recovers with the exact origi
   const writes = fetchMock.mock.calls.filter((call) => call[1].method === 'POST'); expect(writes).toHaveLength(2); expect(writes[0][1].body).toBe(writes[1][1].body); expect(composer().textContent).toContain('Queued'); expect(composer().textContent).not.toContain('Recover same request');
 });
 
+it('recovers a committed enqueue after structured INTERNAL_ERROR with the same command instead of creating another response', async () => {
+  let writes = 0; let created = 0;
+  const fetchMock = vi.fn().mockImplementation(async (_path: string, init: RequestInit) => {
+    if (init.method === 'POST') { if (++writes === 1) { created++; return new Response(JSON.stringify({ ok: false, error: { code: 'INTERNAL_ERROR', message: 'Connection lost after enqueue.' } }), { status: 500, headers: { 'Content-Type': 'application/json' } }); } return ok(response); }
+    return ok(workspace);
+  }); vi.stubGlobal('fetch', fetchMock);
+  await act(async () => root.render(renderComposer())); await enterText(response.text); await submit(); expect(composer().textContent).toContain('Recover same request'); expect(composer().querySelector<HTMLTextAreaElement>('textarea')!.disabled).toBe(true);
+  await click('Recover same request'); const posts = fetchMock.mock.calls.filter((call) => call[1].method === 'POST'); expect(posts).toHaveLength(2); expect(posts[0][1].body).toBe(posts[1][1].body); expect(created).toBe(1); expect(composer().textContent).toContain('Queued');
+});
+
 it('finds an enqueued response by polling after a lost HTTP result without another POST', async () => {
   vi.useFakeTimers(); let found = false;
   const fetchMock = vi.fn().mockImplementation(async (_path: string, init: RequestInit) => { if (init.method === 'POST') { found = true; throw new TypeError('lost response'); } return ok(found ? { ...workspace, canRespond: false, response } : workspace); }); vi.stubGlobal('fetch', fetchMock);

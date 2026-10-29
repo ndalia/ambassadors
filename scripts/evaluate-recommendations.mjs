@@ -5,6 +5,7 @@ import { rankRecommendations } from '../src/server/domain/recommendation-ranking
 import {
   recommendationCounterfactuals,
   recommendationEvaluationCases,
+  recommendationFeedbackEvaluationCases,
 } from '../src/fixtures/recommendation-evaluations.ts';
 
 const DEFAULT_STOCK = { onlineQty: 12, storeQty: 5 };
@@ -112,6 +113,33 @@ function evaluateCounterfactual(counterfactual, baseCase, data) {
   return { id: counterfactual.id, label: counterfactual.label, passed: violations.length === 0, removed, violations };
 }
 
+export function evaluateRecommendationFeedbackCase(evaluationCase, data) {
+  const productById = new Map(data.products.map(product => [product.id, product]));
+  const prepared = prepareCase({
+    ...evaluationCase, preferredStyles: [], preferredColors: [],
+  }, data);
+  const feedback = evaluationCase.feedback.map(vote => {
+    const product = productById.get(vote.productId);
+    if (!product) throw new Error(`Unknown feedback product ${vote.productId}`);
+    return { product, value: vote.value };
+  });
+  const ranked = rankRecommendations(prepared.customer, prepared.eligibleInventory, feedback);
+  const rankedProductIds = ranked.recommendations.map(item => item.productId);
+  const feedbackPoints = Object.fromEntries(ranked.provenance.map(item => [item.productId, item.scoreComponents.feedback]));
+  const violations = [];
+  for (const productId of evaluationCase.expectedExcludedProductIds) {
+    if (rankedProductIds.includes(productId)) violations.push(`feedback restored an excluded product ${productId}`);
+  }
+  for (const [productId, expected] of Object.entries(evaluationCase.expectedFeedbackPoints)) {
+    if (feedbackPoints[productId] !== expected) violations.push(`feedback points ${productId}: expected ${expected}, received ${feedbackPoints[productId]}`);
+  }
+  if (evaluationCase.expectedFirstProductId && rankedProductIds[0] !== evaluationCase.expectedFirstProductId) violations.push(`expected first product ${evaluationCase.expectedFirstProductId}`);
+  for (const points of Object.values(feedbackPoints)) {
+    if (!Number.isInteger(points) || points < 0 || points > 12) violations.push('feedback contribution is outside 0..12');
+  }
+  return { id: evaluationCase.id, label: evaluationCase.label, passed: violations.length === 0, rankedProductIds, feedbackPoints, violations };
+}
+
 export function runRecommendationEvaluation(
   data,
   cases,
@@ -120,6 +148,7 @@ export function runRecommendationEvaluation(
   const evaluationCases = cases ?? recommendationEvaluationCases;
   const evaluationCounterfactuals = counterfactuals ?? recommendationCounterfactuals;
   const caseResults = evaluationCases.map(evaluationCase => evaluateRecommendationCase(evaluationCase, data));
+  const feedbackResults = recommendationFeedbackEvaluationCases.map(evaluationCase => evaluateRecommendationFeedbackCase(evaluationCase, data));
   const byId = new Map(evaluationCases.map(evaluationCase => [evaluationCase.id, evaluationCase]));
   const counterfactualResults = evaluationCounterfactuals.map(counterfactual => {
     const baseCase = byId.get(counterfactual.baseCaseId);
@@ -133,15 +162,17 @@ export function runRecommendationEvaluation(
   const failures = [
     ...caseResults.filter(result => !result.passed).map(result => `${result.id}: ${result.violations.join(', ')}`),
     ...counterfactualResults.filter(result => !result.passed).map(result => `${result.id}: ${result.violations.join(', ')}`),
+    ...feedbackResults.filter(result => !result.passed).map(result => `${result.id}: ${result.violations.join(', ')}`),
   ];
   if (top3HitRate < MINIMUM_TOP3_HIT_RATE) failures.push(`aggregate top-3 hit rate ${(top3HitRate * 100).toFixed(0)}%`);
   if (coverage < MINIMUM_COVERAGE) failures.push(`aggregate coverage ${(coverage * 100).toFixed(0)}%`);
   return {
     passed: failures.length === 0,
     scope: 'illustrative_demo_fixture_not_customer_metrics',
-    summary: { cases: caseResults.length, counterfactuals: evaluationCounterfactuals.length, top3HitRate, coverage },
+    summary: { cases: caseResults.length, counterfactuals: evaluationCounterfactuals.length, feedbackCases: feedbackResults.length, top3HitRate, coverage },
     cases: caseResults,
     counterfactuals: counterfactualResults,
+    feedback: feedbackResults,
     failures,
   };
 }
@@ -152,8 +183,8 @@ async function main() {
   else {
     const status = report.passed ? 'PASS' : 'FAIL';
     console.log(`Offline recommendation fixture benchmark (not customer metrics): ${status}`);
-    console.log(`Cases ${report.summary.cases}; counterfactuals ${report.summary.counterfactuals}; top3 hit ${(report.summary.top3HitRate * 100).toFixed(0)}%; coverage ${(report.summary.coverage * 100).toFixed(0)}%`);
-    for (const result of [...report.cases, ...report.counterfactuals]) console.log(`${result.passed ? '✓' : '✗'} ${result.id}${result.violations.length ? ` — ${result.violations.join('; ')}` : ''}`);
+    console.log(`Cases ${report.summary.cases}; counterfactuals ${report.summary.counterfactuals}; feedback checks ${report.summary.feedbackCases}; top3 hit ${(report.summary.top3HitRate * 100).toFixed(0)}%; coverage ${(report.summary.coverage * 100).toFixed(0)}%`);
+    for (const result of [...report.cases, ...report.counterfactuals, ...report.feedback]) console.log(`${result.passed ? '✓' : '✗'} ${result.id}${result.violations.length ? ` — ${result.violations.join('; ')}` : ''}`);
   }
   process.exitCode = report.passed ? 0 : 1;
 }

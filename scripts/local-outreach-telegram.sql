@@ -64,6 +64,7 @@ create or replace function public.ambassadors_local_telegram_reserve(
 declare r ambassadors_local_telegram.receipts%rowtype; cb jsonb; task_row record; message_preference text;contact jsonb;
 begin
   if p_org is distinct from 'northline' or not exists(select 1 from public.customers c where c.org_id=p_org and c.id=p_actor) then raise exception 'UNAUTHORIZED'; end if;
+  perform 1 from public.customers where org_id=p_org and id=p_actor for update;
   select p.message_preference into message_preference from ambassadors_local_context.profiles p
     where p.org_id=p_org and p.customer_id=p_actor for update;
   if found and message_preference<>'proactive' then raise exception 'CONSENT_REQUIRED'; end if;

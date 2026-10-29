@@ -38,6 +38,7 @@ begin
   if p_org is distinct from 'northline' or not exists(select 1 from public.customers c where c.org_id=p_org and c.id=p_actor) then raise exception 'UNAUTHORIZED'; end if;
   if p_task_version is null or p_task_version<0 or p_key is null or length(p_key) not between 8 and 160 or p_key<>trim(p_key)
     or p_fingerprint is null or p_fingerprint !~ '^[a-f0-9]{64}$' then raise exception 'INVALID_INPUT'; end if;
+  perform 1 from public.customers where org_id=p_org and id=p_actor for update;
   select x.*,c.consented,a.status as agent_status,a.brain_revision as current_brain into t
     from public.agent_tasks x join public.customers c on c.org_id=x.org_id and c.id=x.customer_id
     join public.customer_agents a on a.id=x.customer_agent_id
@@ -65,6 +66,7 @@ begin
   if p_org is distinct from 'northline' or not exists(select 1 from public.customers c where c.org_id=p_org and c.id=p_actor) then raise exception 'UNAUTHORIZED'; end if;
   if p_status not in ('ready','failed','unknown') or coalesce(length(p_error_code),0)>80 then raise exception 'INVALID_INPUT'; end if;
   -- Match the reserve lock order before taking the receipt lock.
+  perform 1 from public.customers where org_id=p_org and id=p_actor for update;
   select x.version,x.brain_revision,x.state,c.consented,a.brain_revision as current_brain,a.status as agent_status into t
     from public.agent_tasks x join public.customers c on c.org_id=x.org_id and c.id=x.customer_id
     join public.customer_agents a on a.id=x.customer_agent_id

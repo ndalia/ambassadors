@@ -22,6 +22,17 @@ export async function getPortalCustomer(customerId: string) {
   if (view.customer.id !== customerId) throw new ApiError('UNAUTHORIZED', 'The store session changed. Reload this customer view.');
   return view;
 }
+export async function getPortalRecommendationFeedback(customerId: string) {
+  const result = await portalRequest<import('../../contracts').RecommendationFeedbackWorkspace>('/recommendation-feedback?customerId=' + encodeURIComponent(customerId));
+  if (result.customerId !== customerId) throw new ApiError('UNAUTHORIZED', 'The recommendation feedback does not match this customer.');
+  return result;
+}
+export async function setPortalRecommendationFeedback(input: { customerId: string; productId: string; value: import('../../contracts').RecommendationFeedbackValue | 'clear'; expectedFeedbackRevision: number; idempotencyKey: string }) {
+  await openPortalSession(input.customerId);
+  const result = await portalRequest<import('../../contracts').RecommendationFeedbackWorkspace>('/recommendation-feedback', input);
+  if (result.customerId !== input.customerId) throw new ApiError('INVALID_RESPONSE', 'The saved recommendation feedback did not match this customer.');
+  return result;
+}
 export const createPortalConsent = (input: { customerId: string; productId: string; maxPriceCents: number; idempotencyKey: string }) => portalRequest<DemoPurchaseConsent>('/consents', input);
 export const createPortalOrder = (input: { customerId: string; productId: string; qty: number; authorizationToken: string; idempotencyKey: string }) => portalRequest<PortalOrderResult>('/orders', input);
 
