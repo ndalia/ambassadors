@@ -63,7 +63,7 @@ it('requires an explicit exact audience and saves normalized name and sorted IDs
   await choose(['maya', 'jordan'], '  October edit  '); await click('Queue personalized messages');
   expect(posts()).toHaveLength(1); const body = JSON.parse(posts()[0][1].body); expect(body.customerIds).toEqual(['jordan', 'maya']); expect(body.name).toBe('October edit');
   expect(Object.keys(body).sort()).toEqual(['customerIds', 'expectedActorId', 'idempotencyKey', 'name']); expect(body.expectedActorId).toBe('operator_demo'); expect(container.textContent).toContain('Campaign saved');
-  expect(container.textContent).toContain('no proof of delivery or reading'); expect(container.textContent).toContain('Queued'); expect(localStorage.length).toBe(0);
+  expect(container.textContent).not.toContain('Accepted by Telegram'); expect(container.textContent).toContain('Queued'); expect(localStorage.length).toBe(0);
   expect(container.textContent).not.toContain('Start a new experience'); expect(container.textContent).not.toContain('Resend');
 });
 it('restores a lost POST after full unmount and recovers the exact body and key once', async () => {
@@ -106,7 +106,7 @@ it('shows policy skips and unproven acceptance as distinct read-only member outc
   const item = snapshot(['maya','jordan']); item.members = [command('maya',0,{ state:'accepted' }), command('jordan',1,{ state:'skipped', reasonCode:'PROMOTIONS_DISABLED' })]; campaigns = [item];
   await render(); expect(container.textContent).toContain('Outcome needs investigation'); expect(container.textContent).toContain('does not allow promotional messages');
   const values = Object.fromEntries(Array.from(container.querySelectorAll('dl>div')).map((element) => [element.querySelector('dt')?.textContent, element.querySelector('dd')?.textContent]));
-  expect(values['Accepted by Telegram']).toBe('0'); expect(values['Needs attention']).toBe('1'); expect(values.Skipped).toBe('1');
+  expect(values['Accepted by Telegram']).toBeUndefined(); expect(values['Needs attention']).toBe('1'); expect(values.Skipped).toBe('1');
   expect(container.querySelector('article li button')).toBeNull(); expect(posts()).toHaveLength(0);
 });
 it('keeps a historical snapshot after a current read failure and rejects missing members', async () => {
