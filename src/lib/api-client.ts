@@ -141,6 +141,16 @@ export const getCustomers = () => request<Customer[]>('/customers');
 export const getCustomer = (id: string) => request<Customer>('/customers/' + encodeURIComponent(id));
 export const getCustomerReplies = (customerId?: string) => request<import('../contracts').CustomerReplyList>('/customer-replies' + (customerId ? '?customerId=' + encodeURIComponent(customerId) : ''));
 export const reviewCustomerReply = (id: string, input: { status: 'reviewed' | 'resolved'; notes: string; expectedVersion: number; idempotencyKey: string }) => request<import('../contracts').CustomerReply>('/customer-replies/' + encodeURIComponent(id) + '/review', input);
+export async function getCustomerReplyContext(id: string) {
+  const result = await request<import('../contracts').CustomerReplyContextWorkspace>('/customer-replies/' + encodeURIComponent(id) + '/context');
+  if (result.data.replyId !== id || (result.data.receipt && (result.data.receipt.replyId !== id || result.data.receipt.customerId !== result.data.customerId))) throw new ApiError('INVALID_RESPONSE', 'The context evidence does not match this reply.');
+  return result;
+}
+export async function applyCustomerReplyContext(id: string, input: { expectedReplyVersion: number; expectedContextRevision: number; patch: import('../contracts').CustomerReplyContextPatch; idempotencyKey: string }) {
+  const result = await request<import('../contracts').CustomerReplyContextReceipt>('/customer-replies/' + encodeURIComponent(id) + '/context', input);
+  if (result.data.replyId !== id || result.data.replyVersion !== input.expectedReplyVersion || result.data.previousContextRevision !== input.expectedContextRevision) throw new ApiError('INVALID_RESPONSE', 'The context receipt does not match this request.');
+  return result;
+}
 export const getCustomerReplyResponse = (id: string) => request<import('../contracts').CustomerReplyResponseWorkspace>('/customer-replies/' + encodeURIComponent(id) + '/response');
 export const sendCustomerReplyResponse = (id: string, input: { text: string; expectedReplyVersion: number; idempotencyKey: string }) => request<import('../contracts').CustomerReplyResponse>('/customer-replies/' + encodeURIComponent(id) + '/response', input);
 export const acknowledgeCustomerReplyResponse = (id: string, input: { expectedReviewVersion: 0; notes: string; idempotencyKey: string }) => request<import('../contracts').CustomerReplyResponseWorkspace>('/customer-replies/' + encodeURIComponent(id) + '/response/review', input);

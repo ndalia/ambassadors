@@ -17,10 +17,11 @@ export function customerRepliesEnabled(): boolean {
   return process.env.AMBASSADORS_CUSTOMER_REPLIES_ENABLED === 'true' && process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true';
 }
 function staff(principal: Principal, mutation = false): void {
-  if (!customerRepliesEnabled() || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'The customer reply inbox is not enabled.');
+  if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'The customer reply inbox requires the local workspace.');
   if (!principal || principal.orgId !== ORG_ID || !['operator', 'manager'].includes(principal.role) || (mutation && principal.role !== 'operator')) {
     throw new AppError('UNAUTHORIZED', mutation ? 'An operator must review customer replies.' : 'A staff session is required.');
   }
+  if (mutation && !customerRepliesEnabled()) throw new AppError('NOT_CONFIGURED', 'The customer reply inbox is not enabled.');
 }
 function publicReply(reply: CustomerReply): CustomerReply {
   return { id: reply.id, customerId: reply.customerId, customerName: reply.customerName, text: reply.text,

@@ -1,7 +1,8 @@
 'use client';
 
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import type { ReplyContextOperation, ReplyContextOperationUpdate } from '@/components/ReplyContextPanel';
 import { CustomerRepliesInbox } from '@/components/CustomerRepliesInbox';
 import { useDemoSession } from '@/components/DemoSessionProvider';
 
@@ -11,6 +12,10 @@ export default function CustomerRepliesPage() {
 
 function CustomerRepliesEntry() {
   const { persona, selectedCustomerId, selectCustomer } = useDemoSession();
+  const [contextOperations, setContextOperations] = useState<Record<string, ReplyContextOperation | undefined>>({});
+  const updateContextOperation = useCallback((key: string, update: ReplyContextOperationUpdate) => {
+    setContextOperations((current) => ({ ...current, [key]: update(current[key]) }));
+  }, []);
   const router = useRouter();
   const query = useSearchParams();
   const customerId = query?.get('customerId') ?? '';
@@ -47,5 +52,5 @@ function CustomerRepliesEntry() {
     if (entry.key !== targetKey || entry.state !== 'ready' || selectedCustomerId !== customerId) return <p className="loading-state" role="status">Opening the requested customer's replies…</p>;
   }
   const requestedReplyId = targetKey && entry.key === targetKey && entry.state === 'ready' && selectedCustomerId === customerId ? replyId : undefined;
-  return <CustomerRepliesInbox key={(persona ?? 'loading') + ':' + selectedCustomerId + ':' + (requestedReplyId ?? '')} requestedReplyId={requestedReplyId} />;
+  return <CustomerRepliesInbox key={(persona ?? 'loading') + ':' + selectedCustomerId + ':' + (requestedReplyId ?? '')} requestedReplyId={requestedReplyId} contextOperations={contextOperations} updateContextOperation={updateContextOperation} />;
 }
