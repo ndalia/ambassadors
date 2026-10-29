@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { CustomerExperience } from '../../src/contracts';
 import { AppError } from '../../src/server/errors';
+import { enqueueCustomerExperience } from '../../src/lib/api-client';
 
 const backend = vi.hoisted(() => ({ rpc: vi.fn(), status: vi.fn() }));
 vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', isDbConfigured: () => true, rpc: backend.rpc }));
@@ -113,6 +114,21 @@ it('retains the original uncertain key when a recovery is temporarily unavailabl
   enqueueUnavailable = true; await click('Recover saved experience request');
   expect(postResponses[1].status).toBe(503); expect(localStorage.getItem(storageKey)).toBe(originalKey); expect(button('Start a new experience')).toBeUndefined();
   expect(button('Recover saved experience request')).toBeDefined(); expect(committed.size).toBe(1);
+  enqueueUnavailable = false; await remount(); await click('Recover saved experience request');
+  expect(postResponses[2].status).toBe(200); expect(postResponses[2].body).toEqual(postResponses[0].body); expect((postResponses[2].result as { data: CustomerExperience }).data).toEqual(originalCommand);
+  expect(committed.size).toBe(1); expect(localStorage.getItem(storageKey)).toBeNull();
+});
+it('adopts another tab’s saved unknown request as recovery even from a stale fresh-request button', async () => {
+  await render(); expect(button("Start Maya's experience")?.disabled).toBe(false); expect(localStorage.getItem(storageKey)).toBeNull();
+  const originalKey = 'customer-experience-other-tab-original';
+  localStorage.setItem(storageKey, originalKey); loseNextCommittedResponse = true;
+  await expect(enqueueCustomerExperience({ customerId: 'maya', idempotencyKey: originalKey, expectedActorId: 'operator_demo' })).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+  const originalCommand = Array.from(committed.values())[0]; expect(originalCommand.state).toBe('skipped'); expect(committed.size).toBe(1);
+  expect(button("Start Maya's experience")?.disabled).toBe(false); expect(button('Recover saved experience request')).toBeUndefined();
+  enqueueUnavailable = true; await click("Start Maya's experience");
+  expect(postResponses[1].status).toBe(503); expect(postResponses[1].body).toEqual(postResponses[0].body);
+  expect({ savedKey: localStorage.getItem(storageKey), canRecover: Boolean(button('Recover saved experience request')) }).toEqual({ savedKey: originalKey, canRecover: true });
+  expect(button('Start a new experience')).toBeUndefined(); expect(committed.size).toBe(1);
   enqueueUnavailable = false; await remount(); await click('Recover saved experience request');
   expect(postResponses[2].status).toBe(200); expect(postResponses[2].body).toEqual(postResponses[0].body); expect((postResponses[2].result as { data: CustomerExperience }).data).toEqual(originalCommand);
   expect(committed.size).toBe(1); expect(localStorage.getItem(storageKey)).toBeNull();

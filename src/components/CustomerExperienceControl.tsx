@@ -44,11 +44,18 @@ function ExperienceSession({ customerId, customerName, persona, disabled, onSele
     if (!isStaffPersona(persona) || submitting.current || disabled || !list || error || (!recover && (pendingKey || list.commands.some(customerExperienceBlocksNew)))) return;
     const initiatingActor = persona;
     submitting.current = true; sequence.current++; setBusy(true); setSubmitError(null); onPendingChange?.(customerId, true);
-    let key = recover ? pendingKey : null;
+    let key = pendingKey;
+    let recovering = recover || Boolean(pendingKey);
     try {
       if (onSelect && !await onSelect(customerId)) throw new ApiError('UNAUTHORIZED', 'Could not open this customer view.');
       if (!alive.current) return;
-      if (!key) { key = window.localStorage.getItem(storageKey) ?? createIdempotencyKey('customer-experience'); window.localStorage.setItem(storageKey, key); setPendingKey(key); }
+      if (!key) {
+        const savedKey = window.localStorage.getItem(storageKey);
+        recovering = recovering || savedKey !== null;
+        key = savedKey ?? createIdempotencyKey('customer-experience');
+        if (savedKey === null) window.localStorage.setItem(storageKey, key);
+        setPendingKey(key);
+      }
       const command = await startCustomerExperience(customerId, key, initiatingActor);
       if (window.localStorage.getItem(storageKey) === key) window.localStorage.removeItem(storageKey);
       if (!alive.current) return;
@@ -57,10 +64,10 @@ function ExperienceSession({ customerId, customerName, persona, disabled, onSele
     } catch (reason) {
       if (!alive.current) return;
       const actorChanged = reason instanceof ApiError && reason.code === 'UNAUTHORIZED' && reason.details !== null && typeof reason.details === 'object' && 'reason' in reason.details && reason.details.reason === 'WORKSPACE_ACTOR_CHANGED';
-      if (key && !recover && !actorChanged && !isUncertainMutationError(reason)) { if (window.localStorage.getItem(storageKey) === key) window.localStorage.removeItem(storageKey); setPendingKey(null); }
+      if (key && !recovering && !actorChanged && !isUncertainMutationError(reason)) { if (window.localStorage.getItem(storageKey) === key) window.localStorage.removeItem(storageKey); setPendingKey(null); }
       const originalRole = initiatingActor === 'operator_demo' ? 'Operator' : 'Manager';
       const otherRole = initiatingActor === 'operator_demo' ? 'Manager' : 'Operator';
-      setSubmitError(actorChanged ? `Your session no longer matches this ${originalRole} request. Switch to ${otherRole}, then back to ${originalRole}, and recover the saved request. A new experience remains blocked.` : (recover || isUncertainMutationError(reason)) && key ? 'The submission response is unconfirmed. Recover the same saved request before starting another experience.' + (recover ? ' ' + errorMessage(reason) : '') : reason instanceof ApiError && reason.code === 'CONFLICT' ? 'A saved experience is already active for this customer. Refreshing its status.' : errorMessage(reason));
+      setSubmitError(actorChanged ? `Your session no longer matches this ${originalRole} request. Switch to ${otherRole}, then back to ${originalRole}, and recover the saved request. A new experience remains blocked.` : (recovering || isUncertainMutationError(reason)) && key ? 'The submission response is unconfirmed. Recover the same saved request before starting another experience.' + (recovering ? ' ' + errorMessage(reason) : '') : reason instanceof ApiError && reason.code === 'CONFLICT' ? 'A saved experience is already active for this customer. Refreshing its status.' : errorMessage(reason));
     } finally { submitting.current = false; if (alive.current) { setBusy(false); void refreshLatest.current(true); } }
   }
   const copy = current ? customerExperienceCopy(current) : null;

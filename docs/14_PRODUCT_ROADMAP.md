@@ -562,7 +562,18 @@ reproduced two terminal commands from one lost Operator response retried under a
 Manager cookie. With the fence, the second attempt returns 403 without another
 enqueue. Returning to Operator replays the original command. Additional cases
 cover fresh mismatch, role navigation/full remount, same-actor replay and a
-temporary definitive recovery failure. RPC/provider-status transports are mocked;
-no real messages are involved. Combined Node 24 verification passed 1,468 tests
-with 109 environment skips and production build; final typecheck, independent
-review and local HTTP replay verification are pending. No SQL change is required.
+temporary definitive recovery failure. Independent review found a stale second
+tab could adopt another tab's key through its fresh-request button, then discard
+it after a definitive failure. A new regression reproduced that deletion; adopted
+keys now count as recovery without adding a storage listener or abstraction.
+RPC/provider-status transports are mocked; no real messages are involved.
+Final combined Node 24 verification passed 1,469 tests
+with 109 environment skips, production build, sequential typecheck and diff check.
+No SQL change is required.
+
+Actual HTTP against the original local runtime denied the other staff actor with
+403 and missing expected actor with 400. Two matching-actor replays returned the
+exact previously retained skipped command. Full command, audit-event, order,
+model-receipt and workflow-job table fingerprints stayed unchanged. No new
+command, model or message was created. Independent review is pending; hosted
+deployment is outside this verification.

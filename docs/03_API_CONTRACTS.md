@@ -2045,3 +2045,5 @@ resubmission, provider action, new SQL state or replacement request key is added
 After an uncertain original submission, failed recovery attempts also retain the
 key on definitive errors: rejecting this attempt does not settle the original
 outcome. Only a verified successful replay clears that unresolved recovery key.
+This also applies when a stale tab adopts a key already stored by another tab,
+even if its visible button still describes a fresh request.

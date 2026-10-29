@@ -91,3 +91,6 @@ must persist no command; persona navigation and full remount must preserve the
 original journal. A temporary definitive failure during recovery cannot clear an
 unresolved original key. Server tests verify both actor directions, strict input,
 and denial before transport inspection. No live provider is required.
+Also mount before another tab stores its uncertain key, then submit from the
+stale fresh-request button: adoption must preserve the original key after a
+definitive failure and replay that exact request successfully after remount.
