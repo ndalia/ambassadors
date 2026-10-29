@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, BrainCircuit, Check, Play, RefreshCw } from 'lucide-react';
 import { PageTitle } from '@/components/PageTitle';
+import { TelegramFeedbackRefreshStatus } from '@/components/TelegramFeedbackRefreshStatus';
 import { TelegramDeliveryPanel } from '@/components/TelegramDeliveryPanel';
 import { A2UITaskSurface } from '@/components/A2UITaskSurface';
 import { CustomerReasoningPanel } from '@/components/CustomerReasoningPanel';
@@ -277,6 +278,7 @@ export default function AgentLab() {
       const visual = productVisuals[candidate.productId];
       return <article className="experience-item" key={candidate.productId}>{visual?.imageUrl && <img src={visual.imageUrl} alt={visual.imageAlt} />}<div><h3>{product?.name ?? candidate.productId}</h3><strong>${(candidate.priceCents / 100).toFixed(2)}</strong><p>{candidate.rationale}</p></div></article>;
     })}</div><p className="experience-next-action">In Telegram, ask why an item fits, see more options, or choose a favorite.</p></section>}
+    {customerId && <TelegramFeedbackRefreshStatus customerId={customerId} persona={persona} />}
     <details className="workflow-inspector"><summary>Inspect workflow</summary>
     <section className="panel"><div className="eyebrow">PUBLISHED AGENT CARD</div><h2>{agentCard?.name ?? 'Agent Card'}</h2>{agentCardError && <p className="error-text" role="alert">{agentCardError}</p>}{agentCard && <><p>{agentCard.description}</p><dl className="scope-list"><div><dt>Endpoint</dt><dd>{agentCard.interfaceUrl ?? 'Not declared'}</dd></div><div><dt>Protocol</dt><dd>A2A {agentCard.protocolVersion ?? '—'}</dd></div><div><dt>Card version</dt><dd>{agentCard.version}</dd></div></dl><p className="muted-small">Public discovery information. Customer delegation remains server-verified.</p></>}</section>
     {error && <div className="error-banner" role="alert">{error}</div>}
@@ -304,7 +306,7 @@ export default function AgentLab() {
         </section>
       </div>
       {task && reasoningRequired && <CustomerReasoningPanel reasoning={reasoning} products={products} busy={reasoningBusy} disabled={busy || transportBusy || switching} error={reasoningError} onGenerate={() => generateReasoning(task)} />}
-      {task && (!reasoningRequired || reasoning?.status === 'ready') && <TelegramDeliveryPanel key={task.id + '-v' + task.version + '-ai-' + (reasoning?.id ?? 'none') + '-' + (reasoning?.status ?? 'none')} task={task} customerScope={agentScope} customerName={brain?.profile.name.split(' ')[0] ?? customerId} disabled={busy || reasoningBusy || loading || switching} onBusyChange={setTransportBusy} />}
+      {task && (!reasoningRequired || reasoning?.status === 'ready') && <TelegramDeliveryPanel key={task.id + '-v' + task.version + '-ai-' + (reasoning?.id ?? 'none') + '-' + (reasoning?.status ?? 'none')} task={task} sessionScope={persona ?? undefined} customerScope={agentScope} customerName={brain?.profile.name.split(' ')[0] ?? customerId} disabled={busy || reasoningBusy || loading || switching} onBusyChange={setTransportBusy} />}
       {draft && <section className="panel outreach-panel"><div className="panel-heading"><div><div className="eyebrow">PERSONALIZED OUTREACH</div><h2>A message for {brain?.profile.name.split(' ')[0]}</h2></div><span className="tag">Personalized message</span></div>
 
         <div className="outreach-analysis"><div><strong>Why this customer</strong><p>Style: {draft.analysis.preferredStyles.join(', ')}. Colors: {draft.analysis.preferredColors.join(', ')}. Budget: ${(draft.analysis.budgetCents / 100).toFixed(0)}.</p></div><div><strong>Why this product</strong><p>{draft.analysis.productName} · ${(draft.analysis.priceCents / 100).toFixed(2)}. {draft.analysis.rationale}</p></div></div>

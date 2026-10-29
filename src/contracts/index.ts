@@ -124,7 +124,8 @@ export type LocalTelegramPreview = {
   shoppingA2uiMessages?: ShoppingA2UIMessages;
 };
 
-export type ShoppingActionName = 'explain_product' | 'choose_product' | 'more_options';
+export type TelegramFeedbackActionName = 'feedback_more_like_this' | 'feedback_not_for_me' | 'feedback_clear' | 'show_updated_picks';
+export type ShoppingActionName = 'explain_product' | 'choose_product' | 'more_options' | TelegramFeedbackActionName;
 export type TelegramProductCard = {
   productId: ID;
   productName: string;
@@ -132,6 +133,9 @@ export type TelegramProductCard = {
   rationale: string;
   imageUrl: string;
   imageAlt: string;
+  feedbackRevision?: number;
+  feedbackValue?: RecommendationFeedbackValue | null;
+  keyboardRows?: ShoppingActionName[][];
   buttons: { label: string; actionName: ShoppingActionName; sourceComponentId: ID }[];
 };
 
@@ -140,7 +144,7 @@ export type ShoppingA2UIMessages = [CustomerTaskSurfaceWire['messages'][0], {
   updateComponents: { surfaceId: ID; components: (
     Exclude<CustomerTaskSurfaceWire['messages'][1]['updateComponents']['components'][number], { component: 'Button' }> |
     { id: ID; component: 'Button'; child: ID; action: { event: {
-      name: ShoppingActionName; context: { taskId: ID; expectedVersion: number; productId: ID };
+      name: ShoppingActionName; context: { taskId: ID; expectedVersion: number; productId: ID; expectedFeedbackRevision?: number };
     } } }
   )[] };
 }];
@@ -199,6 +203,16 @@ export type RecommendationFeedbackWorkspace = {
   customerId: ID; revision: number;
   feedback: { productId: ID; productName: string; value: RecommendationFeedbackValue; updatedAt: string }[];
 };
+
+export type TelegramFeedbackRefreshCommand = {
+  id: ID; customerId: ID; sourceTaskId: ID; sourceProductId: ID; sourceReceiptId: ID;
+  feedbackRevision: number; brainRevision: number;
+  state: WorkflowJobState; step: WorkflowJobStep; version: number;
+  reasonCode: string | null; taskId: ID | null; taskVersion: number | null;
+  reasoningReceiptId: ID | null; deliveryReceiptId: ID | null;
+  createdAt: string; updatedAt: string;
+};
+export type TelegramFeedbackRefreshList = { customerId: ID; commands: TelegramFeedbackRefreshCommand[] };
 
 export type PortalOrderResult = {
   order: OrderAttempt;

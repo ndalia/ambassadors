@@ -136,6 +136,7 @@ try {
   const recoveryOffersEnabled = localEnv.AMBASSADORS_RECOVERY_OFFERS_ENABLED?.trim().toLowerCase() !== 'false';
   sql(readFileSync(`${root}/scripts/local-shipment-recovery.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-workflow-jobs.sql`, 'utf8'));
+  sql(readFileSync(`${root}/scripts/local-telegram-feedback.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-customer-replies.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-fulfillment-approvals.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-relationship-outcomes.sql`, 'utf8'));

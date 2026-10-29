@@ -222,6 +222,11 @@ export const getTelegramConfiguration = () => request<import('../contracts').Loc
 export const sendTelegramOutreach = (taskId: string, expectedVersion: number, idempotencyKey: string, customerId?: string) => request<import('../contracts').LocalTelegramReceipt>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/outreach/telegram/send', customerId), { expectedVersion, idempotencyKey });
 export const getTelegramOutreachDelivery = (taskId: string, receiptId: string, customerId?: string) => request<import('../contracts').LocalTelegramReceipt>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/outreach/telegram/delivery', customerId) + '?receiptId=' + encodeURIComponent(receiptId));
 export const getTelegramOutreachPreview = (taskId: string, customerId?: string) => request<import('../contracts').LocalTelegramPreview>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/outreach/telegram/preview', customerId));
+export async function getTelegramFeedbackRefreshes(customerId: string) {
+  const result = await request<import('../contracts').TelegramFeedbackRefreshList>('/customers/' + encodeURIComponent(customerId) + '/telegram-feedback-refreshes');
+  if (result.data.customerId !== customerId || !Array.isArray(result.data.commands) || result.data.commands.some((command) => command.customerId !== customerId)) throw new ApiError('INVALID_RESPONSE', 'Fresh recommendation history does not match this customer.');
+  return result;
+}
 export const getCustomerTaskReasoning = (taskId: string, customerId?: string) => request<import('../contracts').CustomerTaskReasoning>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/reasoning', customerId));
 export const generateCustomerTaskReasoning = (taskId: string, expectedVersion: number, idempotencyKey: string, customerId?: string) => request<import('../contracts').CustomerTaskReasoning>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/reasoning', customerId), { expectedVersion, idempotencyKey });
 export const getCustomerContext = (id: string) => request<import('../contracts').CustomerContextView>('/customers/' + encodeURIComponent(id) + '/context');

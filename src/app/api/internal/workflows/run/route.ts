@@ -3,6 +3,7 @@ import { handle } from '../../../../../server/http';
 import { AppError } from '../../../../../server/errors';
 import { processNextOperatorReply } from '../../../../../server/notifications/operator-reply-telegram';
 import { processNextWorkflowJob } from '../../../../../server/workflow-jobs';
+import { processNextTelegramFeedbackRefresh } from '../../../../../server/agents/telegram-feedback-refresh';
 
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const loopbackForwarders = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
@@ -51,6 +52,6 @@ export const POST = (request: Request) => handle(request, async () => {
   assertWorkerRequest(request);
   const query = new URL(request.url).searchParams;
   if (!query.size) return processNextWorkflowJob(request);
-  if (query.size !== 1 || query.getAll('queue').length !== 1 || query.get('queue') !== 'customer_reply') throw new AppError('INVALID_INPUT', 'The worker queue selector is invalid.');
-  return processNextOperatorReply();
+  if (query.size !== 1 || query.getAll('queue').length !== 1 || !['customer_reply', 'recommendation_refresh'].includes(query.get('queue') ?? '')) throw new AppError('INVALID_INPUT', 'The worker queue selector is invalid.');
+  return query.get('queue') === 'customer_reply' ? processNextOperatorReply() : processNextTelegramFeedbackRefresh();
 }, { public: true });

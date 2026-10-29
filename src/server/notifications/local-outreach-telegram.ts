@@ -4,6 +4,8 @@ import { generateTaskReasoning, getOptionalTaskReasoning, getTaskReasoning } fro
 import { intakeCustomerReply, type CustomerReplyIntake, type CustomerReplyIntakeResult } from '../agents/customer-replies';
 import { getCustomerContext } from '../agents/customer-context';
 import { recordTelegramProductSelection } from '../agents/shopping-actions';
+import { getRecommendationFeedback } from '../agents/recommendation-feedback';
+import { applyTelegramFeedback } from '../agents/telegram-feedback';
 import { productVisuals } from '../../fixtures/product-visuals';
 import type { LocalTelegramConnectionStatus, LocalTelegramPreview, LocalTelegramReceipt, ShoppingActionName, TelegramContactPurpose, TelegramProductCard } from '../../contracts';
 import { cancelTask, getTask, advanceTask } from '../agents/customer-agent';
@@ -30,9 +32,9 @@ const botToken = z.string().regex(/^\d{5,20}:[A-Za-z0-9_-]{20,120}$/);
 const chatId = z.string().regex(/^[1-9][0-9]{0,19}$/);
 const status = z.enum(['sending', 'accepted', 'failed', 'unknown']);
 const childOutcome = z.enum(['accepted', 'failed', 'unknown']);
-const callbackAction = z.enum(['resume_task', 'cancel_task', 'explain_product', 'choose_product', 'more_options']);
+const callbackAction = z.enum(['resume_task', 'cancel_task', 'explain_product', 'choose_product', 'more_options', 'feedback_more_like_this', 'feedback_not_for_me', 'feedback_clear', 'show_updated_picks']);
 const taskAction = z.enum(['resume_task', 'cancel_task']);
-const productAction = z.enum(['explain_product', 'choose_product', 'more_options']);
+const productAction = z.enum(['explain_product', 'choose_product', 'more_options', 'feedback_more_like_this', 'feedback_not_for_me', 'feedback_clear', 'show_updated_picks']);
 const contactPurpose = z.enum(['transactional', 'transactional_and_proactive']);
 const receiptSchema = z.object({
   id: z.uuid(), taskId: z.uuid(), customerId, taskVersion: z.number().int().nonnegative().safe(),
@@ -49,6 +51,7 @@ const callbackBindingSchema = z.object({
   contactPurpose: contactPurpose.nullable().optional(),
   sourceComponentId: z.string().min(1).max(160), actionName: callbackAction,
   receiptId: z.uuid(), childReceiptId: z.uuid().optional(), productId: z.string().min(1).max(128).optional(),
+  expectedFeedbackRevision: z.number().int().nonnegative().max(2_147_483_647).optional(),
   expiresAt: z.string().datetime({ offset: true }), messageId: z.string().min(1).max(128),
 }).strict();
 const childReceiptSchema = z.object({
@@ -70,7 +73,7 @@ type ResolveTelegramContact = (customerId: string, purpose: TelegramContactInten
   expected?: { contactId: string; revision: number }) => Promise<ResolvedTelegramContact | null>;
 type TelegramConfig = { token: string; chatId: string; recipientMasked: string; callbackKey: Buffer; botDigest: string };
 type CallbackReservation = ContactSnapshot & { handleHash: string; sourceComponentId: string; actionName: z.infer<typeof callbackAction>; expiresAt: string };
-type ProductCallbackReservation = ContactSnapshot & { handleHash: string; sourceComponentId: string; actionName: ShoppingActionName; expiresAt: string };
+type ProductCallbackReservation = ContactSnapshot & { handleHash: string; sourceComponentId: string; actionName: ShoppingActionName; expiresAt: string; expectedFeedbackRevision?: number };
 type ContactSnapshot = { contactId: string; contactRevision: number; contactPurpose: TelegramContactPurpose };
 type ReserveInput = ContactSnapshot & { orgId: 'northline'; actorId: string; taskId: string; taskVersion: number; idempotencyKey: string; fingerprint: string; chatHash: string; botDigest: string; callbacks: CallbackReservation[] };
 type SettleInput = Omit<ReserveInput, 'chatHash' | 'callbacks'> & { status: 'accepted' | 'failed' | 'unknown'; messageId: string | null; errorCode: string | null };
@@ -83,7 +86,7 @@ type TelegramUpdate = {
   update_id: number;
   message?: { message_id?: number; text?: string; from?: { id: number; is_bot?: boolean }; chat: { id: number | string; type?: string };
     reply_to_message?: { message_id: number; from?: { id: number; is_bot?: boolean } } };
-  callback_query?: { id: string; data?: string; from: { id: number }; message?: { message_id: number; chat: { id: number; type?: string } } };
+  callback_query?: { id: string; data?: string; from: { id: number; is_bot?: boolean }; message?: { message_id: number; chat: { id: number; type?: string } } };
 };
 type TelegramApi = {
   sendMessage(config: TelegramConfig, text: string, keyboard: { text: string; callback_data: string }[][]): Promise<{ messageId: string }>;
@@ -248,22 +251,21 @@ function createTelegramApi(fetchImpl: typeof fetch): TelegramApi {
   };
 }
 
-const actionCodes = { resume_task: 1, cancel_task: 2, explain_product: 3, choose_product: 4, more_options: 5 } as const;
-const componentsByCode = { 1: 'resume-task', 2: 'cancel-task', 3: 'explain-product', 4: 'choose-product', 5: 'more-options' } as const;
-const actionsByCode = { 1: 'resume_task', 2: 'cancel_task', 3: 'explain_product', 4: 'choose_product', 5: 'more_options' } as const;
+const actionCodes = { resume_task: 1, cancel_task: 2, explain_product: 3, choose_product: 4, more_options: 5, feedback_more_like_this: 6, feedback_not_for_me: 7, feedback_clear: 8, show_updated_picks: 9 } as const;
+const actionsByCode = { 1: 'resume_task', 2: 'cancel_task', 3: 'explain_product', 4: 'choose_product', 5: 'more_options', 6: 'feedback_more_like_this', 7: 'feedback_not_for_me', 8: 'feedback_clear', 9: 'show_updated_picks' } as const;
 const callbackPrefix = 'a2.';
 
-function callbackMacInput(config: TelegramConfig, input: { payload: Buffer; taskId: string; customerId: string; taskVersion: number; action: string; componentId: string; productId?: string; contactId?: string; contactRevision?: number; contactPurpose?: string }): Buffer {
+function callbackMacInput(config: TelegramConfig, input: { payload: Buffer; taskId: string; customerId: string; taskVersion: number; action: string; componentId: string; productId?: string; contactId?: string; contactRevision?: number; contactPurpose?: string; expectedFeedbackRevision?: number }): Buffer {
   const prefix = input.productId ? 'ambassadors-telegram-shopping-v1\0' : 'ambassadors-telegram-a2ui-v1\0';
   const contact = input.contactId ? `\0${input.contactId}\0${input.contactRevision}\0${input.contactPurpose ?? ''}` : '';
   const binding = `\0${config.chatId}${contact}\0${input.taskId}\0${input.customerId}\0${input.taskVersion}\0${input.action}\0${input.componentId}`;
-  return Buffer.concat([Buffer.from(prefix), input.payload, Buffer.from(binding), ...(input.productId ? [Buffer.from(`\0${input.productId}`)] : [])]);
+  return Buffer.concat([Buffer.from(prefix), input.payload, Buffer.from(binding), ...(input.productId ? [Buffer.from(`\0${input.productId}`)] : []), ...(input.expectedFeedbackRevision !== undefined ? [Buffer.from(`\0${input.expectedFeedbackRevision}`)] : [])]);
 }
 
 function componentCode(action: z.infer<typeof callbackAction>): number { return actionCodes[action]; }
 
 function issueCallback(config: TelegramConfig, input: { taskId: string; customerId: string; taskVersion: number; action: z.infer<typeof callbackAction>;
-  componentId: string; productId?: string; expiresAt: number } & Partial<ContactSnapshot>) {
+  componentId: string; productId?: string; expiresAt: number; expectedFeedbackRevision?: number } & Partial<ContactSnapshot>) {
   const payload = Buffer.alloc(19);
   payload[0] = 1;
   randomBytes(12).copy(payload, 1);
@@ -283,14 +285,14 @@ function verifyCallback(config: TelegramConfig, data: string, binding: z.infer<t
   const payload = bytes.subarray(0, 19);
   const expiresAt = bytes.readUInt32BE(13) * 1000;
   const action = actionsByCode[bytes[17] as keyof typeof actionsByCode];
-  const component = componentsByCode[bytes[18] as keyof typeof componentsByCode];
-  if (!action || !component || action !== binding.actionName || componentCode(binding.actionName) !== bytes[18]
+  if (!action || action !== binding.actionName || componentCode(binding.actionName) !== bytes[18]
     || !sourceMatchesAction(binding.actionName, binding.sourceComponentId) || expiresAt !== Date.parse(binding.expiresAt)) return false;
   const isProductAction = productAction.safeParse(binding.actionName).success;
   if (isProductAction !== Boolean(binding.productId) || (isProductAction && !binding.childReceiptId)) return false;
   const expected = createHmac('sha256', config.callbackKey).update(callbackMacInput(config, {
     payload, taskId: binding.taskId, customerId: binding.customerId, taskVersion: binding.taskVersion,
     action, componentId: binding.sourceComponentId, ...(binding.productId ? { productId: binding.productId } : {}),
+    ...(binding.expectedFeedbackRevision !== undefined ? { expectedFeedbackRevision: binding.expectedFeedbackRevision } : {}),
     ...(binding.contactId && binding.contactRevision !== null && binding.contactRevision !== undefined
       ? { contactId: binding.contactId, contactRevision: binding.contactRevision, contactPurpose: binding.contactPurpose ?? '' } : {}),
   })).digest().subarray(0, 12);
@@ -303,6 +305,10 @@ function sourceMatchesAction(action: z.infer<typeof callbackAction>, source: str
   if (action === 'cancel_task') return source === 'cancel-task';
   if (action === 'explain_product') return /^explain-(?:product-)?\d{1,2}$/.test(source);
   if (action === 'choose_product') return /^choose-(?:product-)?\d{1,2}$/.test(source);
+  if (action === 'feedback_more_like_this') return /^feedback-more-\d{1,2}$/.test(source);
+  if (action === 'feedback_not_for_me') return /^feedback-not-\d{1,2}$/.test(source);
+  if (action === 'feedback_clear') return /^feedback-clear-\d{1,2}$/.test(source);
+  if (action === 'show_updated_picks') return /^feedback-refresh-\d{1,2}$/.test(source);
   return source === 'more-options';
 }
 
@@ -328,9 +334,10 @@ async function buildProductCards(
   hasMore: boolean,
   readCustomer: typeof getCustomer,
   readInventory: typeof getCatalogWithStock,
+  readFeedback: typeof getRecommendationFeedback,
 ): Promise<TelegramProductCard[]> {
   if (!candidates.length || candidates.length > 3) throw new AppError('CONFLICT', 'No current product cards are available.');
-  const [customer, inventory] = await Promise.all([readCustomer(task.customerId), readInventory()]);
+  const [customer, inventory, feedback] = await Promise.all([readCustomer(task.customerId), readInventory(), readFeedback(principal, task.customerId)]);
   if (!customer?.consented) throw new AppError('UNAUTHORIZED', 'A consented customer profile is required for product cards.');
   const cards = candidates.map((candidate, index) => {
     const item = inventory.find(row => row.product.id === candidate.productId);
@@ -348,9 +355,16 @@ async function buildProductCards(
     return {
       productId: item.product.id, productName: item.product.name, priceCents: item.product.priceCents,
       rationale: candidate.rationale, imageUrl: visual?.imageUrl ?? '', imageAlt: visual?.imageAlt ?? `${item.product.name} (image unavailable)`,
+      feedbackRevision: feedback.revision, feedbackValue: feedback.feedback.find(vote => vote.productId === item.product.id)?.value ?? null,
+      keyboardRows: [['explain_product', 'choose_product'], ['feedback_more_like_this', 'feedback_not_for_me'], ['feedback_clear', 'show_updated_picks'],
+        ...(hasMore && index === candidates.length - 1 ? [['more_options' as const]] : [])],
       buttons: [
         { label: 'Why this', actionName: 'explain_product' as const, sourceComponentId: `explain-${index}` },
         { label: 'Choose this', actionName: 'choose_product' as const, sourceComponentId: `choose-${index}` },
+        { label: 'More like this', actionName: 'feedback_more_like_this' as const, sourceComponentId: `feedback-more-${index}` },
+        { label: 'Not for me', actionName: 'feedback_not_for_me' as const, sourceComponentId: `feedback-not-${index}` },
+        { label: 'Clear feedback', actionName: 'feedback_clear' as const, sourceComponentId: `feedback-clear-${index}` },
+        { label: 'Show updated picks', actionName: 'show_updated_picks' as const, sourceComponentId: `feedback-refresh-${index}` },
         ...(hasMore && index === candidates.length - 1
           ? [{ label: 'More options', actionName: 'more_options' as const, sourceComponentId: 'more-options' }]
           : []),
@@ -358,7 +372,7 @@ async function buildProductCards(
     } satisfies TelegramProductCard;
   });
   const shopping = buildShoppingSurface({ taskId: task.id, expectedVersion: task.version, message,
-    products: cards.map(({ productId, productName, priceCents, rationale }) => ({ productId, productName, priceCents, rationale })), hasMore });
+    products: cards.map(({ productId, productName, priceCents, rationale }) => ({ productId, productName, priceCents, rationale })), hasMore, feedbackRevision: feedback.revision });
   const componentIds = new Set(shopping[1].updateComponents.components.map(component => component.id));
   if (cards.some((card, index) => !componentIds.has(`explain-${index}`) || !componentIds.has(`choose-${index}`))
     || (hasMore && !componentIds.has('more-options'))) {
@@ -380,6 +394,8 @@ export function createLocalOutreachTelegramService(options: {
   getInventory?: typeof getCatalogWithStock;
   getCustomer?: typeof getCustomer;
   getCustomerContext?: typeof getCustomerContext;
+  getRecommendationFeedback?: typeof getRecommendationFeedback;
+  applyFeedback?: typeof applyTelegramFeedback;
   resolveContact?: ResolveTelegramContact;
   verifyLinkProof?: typeof verifyTelegramLinkProof;
   intakeReply?: (input: CustomerReplyIntake) => Promise<CustomerReplyIntakeResult>;
@@ -403,6 +419,8 @@ export function createLocalOutreachTelegramService(options: {
   const readInventory = options.getInventory ?? getCatalogWithStock;
   const readCustomer = options.getCustomer ?? getCustomer;
   const readContext = options.getCustomerContext ?? getCustomerContext;
+  const readFeedback = options.getRecommendationFeedback ?? getRecommendationFeedback;
+  const applyFeedback = options.applyFeedback ?? applyTelegramFeedback;
   const resolveConfiguredContact: ResolveTelegramContact = options.resolveContact ?? (async (customer, purpose, expected) => {
     const loaded = readConfiguration(env());
     if (!loaded.config) return null;
@@ -513,11 +531,11 @@ export function createLocalOutreachTelegramService(options: {
         const candidates = reasoning.result.candidateRationales;
         const visible = candidates.slice(0, 3);
         productCards = await buildProductCards(principal, task, visible, message, candidates.length > visible.length,
-          readCustomer, readInventory);
+          readCustomer, readInventory, readFeedback);
         shoppingA2uiMessages = buildShoppingSurface({
           taskId: id, expectedVersion: task.version, message,
           products: productCards.map(card => ({ productId: card.productId, productName: card.productName,
-            priceCents: card.priceCents, rationale: card.rationale })), hasMore: candidates.length > visible.length,
+            priceCents: card.priceCents, rationale: card.rationale })), hasMore: candidates.length > visible.length, feedbackRevision: productCards[0]!.feedbackRevision,
         });
       } else {
         const draft = await readDraft(principal, id);
@@ -621,7 +639,7 @@ export function createLocalOutreachTelegramService(options: {
 
   async function sendProductCard(principal: Principal, taskId: string, parentId: string, taskVersion: number, card: TelegramProductCard, config: TelegramConfig, snapshot: ContactSnapshot): Promise<'accepted' | 'failed' | 'unknown'> {
     if (!card.productId || !card.productName || !Number.isSafeInteger(card.priceCents) || card.priceCents <= 0
-      || !card.rationale || !card.imageAlt || card.buttons.length < 2 || card.buttons.length > 3) {
+      || !card.rationale || !card.imageAlt || card.buttons.length < 2 || card.buttons.length > 7) {
       throw new AppError('INVALID_INPUT', 'The Telegram product card is invalid.');
     }
     if (card.imageUrl) {
@@ -633,15 +651,28 @@ export function createLocalOutreachTelegramService(options: {
     const expiration = Math.min(principal.expiresAt, now() + 60 * 60 * 1000);
     const keyboard: { text: string; callback_data: string }[][] = [];
     const callbacks: ProductCallbackReservation[] = [];
+    const signed = new Map<ShoppingActionName, { text: string; callback_data: string }>();
     for (const button of card.buttons) {
       const action = productAction.safeParse(button.actionName);
       if (!action.success || !sourceMatchesAction(action.data, button.sourceComponentId)) throw new AppError('INVALID_INPUT', 'A Telegram product button is invalid.');
+      const feedbackAction = action.data.startsWith('feedback_') || action.data === 'show_updated_picks';
+      if (signed.has(action.data) || (feedbackAction && card.feedbackRevision === undefined)) throw new AppError('INVALID_INPUT', 'A Telegram product action is invalid.');
       const issued = issueCallback(config, { taskId, customerId: principal.customerId!, taskVersion,
-        action: action.data, componentId: button.sourceComponentId, productId: card.productId, expiresAt: expiration, ...snapshot });
+        action: action.data, componentId: button.sourceComponentId, productId: card.productId, expiresAt: expiration, ...snapshot,
+        ...(feedbackAction ? { expectedFeedbackRevision: card.feedbackRevision } : {}) });
       callbacks.push({ handleHash: issued.handleHash, sourceComponentId: button.sourceComponentId,
-        actionName: action.data, expiresAt: issued.expiresAt, ...snapshot });
-      keyboard.push([{ text: button.label, callback_data: issued.callbackData }]);
+        actionName: action.data, expiresAt: issued.expiresAt, ...snapshot, ...(feedbackAction ? { expectedFeedbackRevision: card.feedbackRevision } : {}) });
+      signed.set(action.data, { text: button.label, callback_data: issued.callbackData });
     }
+    const rows = card.keyboardRows ?? card.buttons.map(button => [button.actionName]);
+    const flattened = rows.flat();
+    if (rows.length > 4 || rows.some(row => row.length < 1 || row.length > 2) || flattened.length !== signed.size
+      || new Set(flattened).size !== signed.size || flattened.some(action => !signed.has(action))) throw new AppError('INVALID_INPUT', 'The Telegram keyboard rows are invalid.');
+    if (card.feedbackRevision !== undefined) {
+      const expectedRows: ShoppingActionName[][] = [['explain_product', 'choose_product'], ['feedback_more_like_this', 'feedback_not_for_me'], ['feedback_clear', 'show_updated_picks'], ...(signed.has('more_options') ? [['more_options' as const]] : [])];
+      if (JSON.stringify(rows) !== JSON.stringify(expectedRows)) throw new AppError('INVALID_INPUT', 'The Telegram feedback keyboard is invalid.');
+    }
+    keyboard.push(...rows.map(row => row.map(action => signed.get(action)!)));
     const fingerprint = hash(JSON.stringify({ parentId, taskVersion, productId: card.productId, photo: card.imageUrl,
       caption, buttons: card.buttons, chatHash: hash(config.chatId), contact: snapshot }));
     const key = `telegram-card-${hash(`${parentId}\0${card.productId}`)}`;
@@ -748,7 +779,7 @@ export function createLocalOutreachTelegramService(options: {
       throw new AppError('CONFLICT', 'No additional recommendations are available from this card.');
     }
     const remaining = reasoning.result.candidateRationales.slice(candidateIndex + 1, candidateIndex + 4);
-    const cards = await buildProductCards(principal, task, remaining, 'More options from your recommendations.', false, readCustomer, readInventory);
+    const cards = await buildProductCards(principal, task, remaining, 'More options from your recommendations.', false, readCustomer, readInventory, readFeedback);
     const outcomes = await sendProductCards(principal, binding.taskId, binding.receiptId, binding.taskVersion, cards, snapshot);
     return outcomes.every(result => result === 'accepted')
       ? 'More product cards were sent.'
@@ -835,9 +866,9 @@ export function createLocalOutreachTelegramService(options: {
           }
         }
         if (update.callback_query) {
-          const result = await processCallback(config, update.callback_query, store, api, now, readTask, advance, cancel,
+          const result = await processCallback(config, update.callback_query, update.update_id, store, api, now, readTask, advance, cancel,
             async (principal, id) => preview(principal, id), sendOwned, handleProductAction,
-            (customer, purpose, expected) => contactFor(customer, purpose, expected), requireProactiveMessaging);
+            (customer, purpose, expected) => contactFor(customer, purpose, expected), requireProactiveMessaging, applyFeedback);
           if (result) actionsProcessed++;
         }
         nextOffset = Math.max(nextOffset, update.update_id + 1);
@@ -850,13 +881,13 @@ export function createLocalOutreachTelegramService(options: {
   };
 }
 
-async function processCallback(config: TelegramConfig, query: NonNullable<TelegramUpdate['callback_query']>, store: LocalTelegramStore,
+async function processCallback(config: TelegramConfig, query: NonNullable<TelegramUpdate['callback_query']>, updateId: number, store: LocalTelegramStore,
   api: TelegramApi, now: () => number, readTask: typeof getTask, advance: typeof advanceTask, cancel: typeof cancelTask,
   renderPreview: (principal: Principal, id: string) => Promise<LocalTelegramPreview>,
   sendOwned: (principal: Principal, rendered: LocalTelegramPreview, key: string, expectedContact?: ContactSnapshot) => Promise<LocalTelegramReceipt>,
   handleProduct: (principal: Principal, binding: z.infer<typeof callbackBindingSchema>, callbackData: string, snapshot: ContactSnapshot, contactConfig: TelegramConfig) => Promise<string>,
   resolveCurrentContact: (customer: string, purpose: TelegramContactIntent, expected?: ContactSnapshot) => Promise<{ contact: ResolvedTelegramContact; config: TelegramConfig }>,
-  requireProactiveMessaging: (principal: Principal) => Promise<void>): Promise<boolean> {
+  requireProactiveMessaging: (principal: Principal) => Promise<void>, applyFeedback: typeof applyTelegramFeedback): Promise<boolean> {
   const chat = query.message?.chat?.id;
   const callbackConfig = { ...config, chatId: String(chat ?? ''), recipientMasked: '' };
   let answerConfig = callbackConfig;
@@ -918,6 +949,13 @@ async function processCallback(config: TelegramConfig, query: NonNullable<Telegr
   let applied = false;
   try {
     if (isProductCallback) {
+      if (binding.data.actionName.startsWith('feedback_') || binding.data.actionName === 'show_updated_picks') {
+        if (query.message?.chat.type !== 'private' || query.from.is_bot !== false || binding.data.expectedFeedbackRevision === undefined || !binding.data.productId || !binding.data.childReceiptId || !Number.isSafeInteger(updateId)) throw new AppError('INVALID_INPUT', 'The feedback binding is invalid.');
+        await applyFeedback({ botDigest: current.config.botDigest, chatHash: hash(String(chat)), handleHash: hash(callbackData),
+          messageId: String(messageId), callbackId: query.id, updateId }, binding.data.actionName === 'show_updated_picks');
+        await answer(binding.data.actionName === 'show_updated_picks' ? 'Updated picks requested.' : 'Feedback saved.');
+        return true;
+      }
       const response = await handleProduct(principal, binding.data, callbackData, effectiveSnapshot, current.config);
       await requireProactiveMessaging(principal);
       await answer(response);

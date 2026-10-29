@@ -54,6 +54,7 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
   const productCallbacks = new Map<string, { binding: Record<string, unknown>; childId: string }>();
   let receiptCount = 0;
   let messageCount = 9000;
+  const applyFeedback = vi.fn(async (_input: unknown, _refresh: boolean) => undefined);
   const store = {
     dispatchGuard: vi.fn(async () => true),
     noteIntro: vi.fn(async (input: { idempotencyKey: string; messageId: string | null }) => {
@@ -125,7 +126,7 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
     sendMessage: vi.fn(async (_config: Config, _text: string, _keyboard: Keyboard) => ({ messageId: String(++messageCount) })),
     sendPhoto: vi.fn(async (_config: Config, _photoUrl: string, _caption: string, _keyboard: Keyboard) => ({ messageId: String(++messageCount) })),
     editMessageCaption: vi.fn(async (_config: Config, _messageId: string, _caption: string) => undefined),
-    getUpdates: vi.fn(async (_config: Config, _offset: number) => [] as Array<{ update_id: number; callback_query?: { id: string; data?: string; from: { id: number }; message?: { message_id: number; chat: { id: number } } } }>),
+    getUpdates: vi.fn(async (_config: Config, _offset: number) => [] as Array<{ update_id: number; callback_query?: { id: string; data?: string; from: { id: number; is_bot?: boolean }; message?: { message_id: number; chat: { id: number; type?: string } } } }>),
     answerCallbackQuery: vi.fn(async (_config: Config, _id: string, _text: string) => undefined),
   };
   const advanceTask = vi.fn(async (_principal: unknown, _id: string, _input: unknown) => {
@@ -151,6 +152,7 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
     getOptionalReasoning: (async () => withShopping ? reasoning : null) as never,
     getReasoning: (async () => reasoning) as never,
     getCustomerContext: getCustomerContext as never,
+    getRecommendationFeedback: (async () => ({ customerId: 'maya', revision: 0, feedback: [] })) as never,
     getCustomer: (async () => ({ id: 'maya', name: 'Maya', consented: true, budgetCents: 15000 })) as never,
     getInventory: (async () => catalog) as never,
     resolveContact: fixtureContact,
@@ -158,9 +160,9 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
       taskId: id, taskVersion: input.expectedVersion, customerId: 'maya', productId: input.productId,
       priceCents: shoppingCandidates.find(item => item.productId === input.productId)!.priceCents,
       state: 'selected' as const, purchaseApprovalRequired: true as const, createdAt: new Date(now).toISOString() })) as never,
-    advanceTask: advanceTask as never, cancelTask: cancelTask as never, store, api, afterEffect,
+    advanceTask: advanceTask as never, cancelTask: cancelTask as never, store, api, afterEffect, applyFeedback,
   });
-  return { service, store, api, advanceTask, cancelTask, callbacks, productCallbacks, childRows,
+  return { service, store, api, advanceTask, cancelTask, callbacks, productCallbacks, childRows, applyFeedback,
     get rows() { return rows; }, setTask(value: any) { activeTask = value; },
     setMessagePreference(value: 'proactive' | 'transactional' | 'none') { messagePreference = value; }, getCustomerContext };
 }
@@ -332,8 +334,8 @@ describe('local Telegram outreach', () => {
     expect(preview.message).toBe('Maya, these five picks match the styles and colors you saved.');
     expect(preview.productCards).toHaveLength(3);
     expect(preview.productCards?.map(card => card.productId)).toEqual(shoppingCandidates.slice(0, 3).map(item => item.productId));
-    expect(preview.productCards?.[0]?.buttons.map(button => button.label)).toEqual(['Why this', 'Choose this']);
-    expect(preview.productCards?.[2]?.buttons.map(button => button.label)).toEqual(['Why this', 'Choose this', 'More options']);
+    expect(preview.productCards?.[0]?.buttons.map(button => button.label)).toEqual(['Why this', 'Choose this', 'More like this', 'Not for me', 'Clear feedback', 'Show updated picks']);
+    expect(preview.productCards?.[2]?.buttons.map(button => button.label)).toEqual(['Why this', 'Choose this', 'More like this', 'Not for me', 'Clear feedback', 'Show updated picks', 'More options']);
     const shopping = (preview as any).shoppingA2uiMessages;
     expect(shopping[0].createSurface.surfaceId).toBe(`shopping-${taskId}-v2`);
     expect(shopping[1].updateComponents.components).toEqual(expect.arrayContaining([
@@ -369,15 +371,30 @@ describe('local Telegram outreach', () => {
     await expect(runCallback(firstCardKeyboard?.[0]?.[0]?.callback_data, 9002, 20, 'why-1')).resolves.toEqual({ actionsProcessed: 1, offset: 21 });
     expect(f.api.answerCallbackQuery).toHaveBeenLastCalledWith(expect.anything(), 'why-1', expect.stringContaining('Why this: A wide leg'));
 
-    await expect(runCallback(chooseKeyboard?.[1]?.[0]?.callback_data, 9003, 21, 'choose-1')).resolves.toEqual({ actionsProcessed: 1, offset: 22 });
+    await expect(runCallback(chooseKeyboard?.[0]?.[1]?.callback_data, 9003, 21, 'choose-1')).resolves.toEqual({ actionsProcessed: 1, offset: 22 });
     expect(f.api.editMessageCaption).toHaveBeenCalledWith(expect.anything(), '9003', expect.stringContaining('Nothing has been purchased'));
 
-    await expect(runCallback(moreKeyboard?.[2]?.[0]?.callback_data, 9004, 22, 'more-1')).resolves.toEqual({ actionsProcessed: 1, offset: 23 });
+    await expect(runCallback(moreKeyboard?.[3]?.[0]?.callback_data, 9004, 22, 'more-1')).resolves.toEqual({ actionsProcessed: 1, offset: 23 });
     expect(f.api.sendPhoto).toHaveBeenCalledTimes(5);
     expect(f.store.childReserve).toHaveBeenCalledTimes(5);
     expect(f.store.childReserve.mock.calls[3]?.[0].parentId).toBe(f.store.childReserve.mock.calls[0]?.[0].parentId);
     expect(f.store.childReserve.mock.calls[4]?.[0].parentId).toBe(f.store.childReserve.mock.calls[0]?.[0].parentId);
     expect(f.store.childReserve.mock.calls.map(call => call[0].productId)).toEqual(shoppingCandidates.map(item => item.productId));
+  });
+
+  it('saves feedback or requests a refresh without sending another message', async () => {
+    const f = fixture(task, true);
+    await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-feedback-cards' });
+    const keyboard = f.api.sendPhoto.mock.calls[0]![3];
+    for (const [index, data] of [keyboard[1]![0]!.callback_data, keyboard[2]![0]!.callback_data, keyboard[2]![1]!.callback_data].entries()) {
+      f.api.getUpdates.mockResolvedValueOnce([{ update_id: 40 + index, callback_query: { id: `feedback-${index}`, data,
+        from: { id: 987654321, is_bot: false }, message: { message_id: 9002, chat: { id: 987654321, type: 'private' } } } }]);
+      await f.service.pollCallbacks();
+    }
+    expect(f.applyFeedback).toHaveBeenCalledTimes(3);
+    expect(f.applyFeedback.mock.calls.map(call => call[1])).toEqual([false, false, true]);
+    expect(f.api.sendPhoto).toHaveBeenCalledTimes(3);
+    expect(f.api.sendMessage).toHaveBeenCalledOnce();
   });
 
   it('does not report the card bundle accepted when a product image is rejected', async () => {
@@ -411,7 +428,7 @@ describe('local Telegram outreach', () => {
     const f = fixture(task, true);
     await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-preference-after-send' });
     f.setMessagePreference('none');
-    const more = f.api.sendPhoto.mock.calls[2]?.[3]?.[2]?.[0]?.callback_data;
+    const more = f.api.sendPhoto.mock.calls[2]?.[3]?.[3]?.[0]?.callback_data;
     f.api.getUpdates.mockResolvedValueOnce([{ update_id: 33, callback_query: { id: 'more-disabled', data: more,
       from: { id: 987654321 }, message: { message_id: 9004, chat: { id: 987654321 } } } }]);
     await expect(f.service.pollCallbacks()).resolves.toEqual({ actionsProcessed: 0, offset: 34 });
@@ -428,6 +445,7 @@ describe('local Telegram outreach', () => {
       getOptionalReasoning: (async () => ({ status: 'ready', taskVersion: 2, result: { summary: 'A match.', topProductId: candidate.productId,
         candidateRationales: [candidate], message: 'A match for you.', metadata: { model: 'gpt-5.4-mini', responseId: 'resp_mock', inputTokens: 10, outputTokens: 5 } } })) as never,
       getCustomerContext: (async () => ({ messagePreference: 'proactive' })) as never,
+      getRecommendationFeedback: (async () => ({ customerId: 'maya', revision: 0, feedback: [] })) as never,
       getCustomer: (async () => ({ id: 'maya', name: 'Maya', consented: true, budgetCents: 15000 })) as never,
       getInventory: (async () => [{ product: { id: candidate.productId, name: 'Unmapped but valid product', priceCents: candidate.priceCents }, onlineQty: 2, storeQty: 0 }]) as never,
       store: f.store, api: f.api, resolveContact: fixtureContact,
