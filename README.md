@@ -31,10 +31,18 @@ To repeat the story, run `npm run demo -- --reset-only` and clear saved workflow
 npm run dev        # Next.js development
 npm run typecheck  # TypeScript validation
 npm run test       # Test suite (expand as you build)
+npm run eval:recommendations # Offline recommendation benchmark
 npm run build      # Production build
 ```
 
 ## What the demo proves
+
+The offline recommendation benchmark uses hand-authored fixture cases and
+counterfactual budget/stock changes to check relevance and safety invariants.
+It runs the production ranking and purchase-signal logic without a database or
+provider calls. Its scores describe the illustrative test set, not customer
+conversion or production recommendation quality. Use Node.js 24 for the native
+TypeScript imports.
 
 1. Brand triggers a campaign; distinct recommendations are generated using three customer profiles.
 2. Customer uses a separate storefront and Telegram A2UI v0.9.1 product cards; purchases require explicit one-item consent.
