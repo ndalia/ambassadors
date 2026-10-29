@@ -20,6 +20,7 @@ const outputErrorCodes: Record<string, string> = {
   invalid_json_output: 'OPENAI_INVALID_JSON_OUTPUT',
   invalid_output_schema: 'OPENAI_INVALID_OUTPUT_SCHEMA',
   candidate_count_mismatch: 'OPENAI_CANDIDATE_COUNT_MISMATCH',
+  candidate_reference_mismatch: 'OPENAI_CANDIDATE_REFERENCE_MISMATCH',
   unsafe_generated_prose: 'OPENAI_UNSAFE_GENERATED_PROSE',
   incomplete_provider_response: 'OPENAI_INCOMPLETE_RESPONSE',
   incomplete_provider_metadata: 'OPENAI_INCOMPLETE_METADATA',
