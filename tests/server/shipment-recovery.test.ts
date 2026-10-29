@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../src/server/agents/customer-context', () => ({ getCustomerContext: vi.fn() }));
 vi.mock('../../src/server/repositories/reads', () => ({ getCatalogWithStock: vi.fn() }));
 import { rankRecoveryMatches, getShipmentRecoveryPreview } from '../../src/server/agents/shipment-recovery';
+import { getCustomerContext } from '../../src/server/agents/customer-context';
+import { getCatalogWithStock } from '../../src/server/repositories/reads';
 import type { Product } from '../../src/contracts';
 
 const product: Product = { id: 'purchased', name: 'Satin dress', category: 'Dresses', color: 'burgundy', tags: ['dress', 'statement'], priceCents: 11800, isSale: true, imageHint: '' };
@@ -16,5 +18,13 @@ describe('shipment recovery personalization', () => {
   });
   it('denies customer sessions before reading any private context', async () => {
     await expect(getShipmentRecoveryPreview({ actorId: 'maya', role: 'customer', customerId: 'maya', orgId: 'northline', expiresAt: Date.now() + 60000 }, 'maya')).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+  });
+  it('selects a canonical purchase even when a newer merchant report exists', async () => {
+    vi.mocked(getCustomerContext).mockResolvedValue({ customer: { id:'maya', name:'Maya', segment:'new', preferredStyles:[], preferredColors:[], size:'M', budgetCents:15000, consented:true },
+      purchaseHistory:[{ orderId:'merchant', productId:'other', productName:'Other', totalCents:100, purchasedAt:'2026-10-29T00:00:00Z', source:'merchant_reported' },
+        { orderId:'canonical', productId:'purchased', productName:'Satin dress', totalCents:11800, purchasedAt:'2026-10-28T00:00:00Z' }], recommendations:[] } as never);
+    vi.mocked(getCatalogWithStock).mockResolvedValue([{ product, onlineQty:1, storeQty:1 }]);
+    const result = await getShipmentRecoveryPreview({ actorId:'operator_demo', role:'operator', orgId:'northline', expiresAt:Date.now()+60000 }, 'maya');
+    expect(result.order?.orderId).toBe('canonical');
   });
 });

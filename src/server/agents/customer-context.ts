@@ -9,6 +9,7 @@ import { getCatalogWithStock } from '../repositories/reads';
 import { rankRecommendations } from '../domain/recommendation-ranking';
 import { applyPurchaseSignals } from '../domain/purchase-signals';
 import { getRecommendationFeedback, recommendationFeedbackSignals } from './recommendation-feedback';
+import { getMerchantOrderHistory, merchantHistoryRows } from '../integrations/zapier-order-events';
 
 export { applyPurchaseSignals } from '../domain/purchase-signals';
 
@@ -42,7 +43,9 @@ export async function getCustomerRecommendationSnapshot(principal: Principal, cu
   const allInventory = await getCatalogWithStock();
   const feedback = await getRecommendationFeedback(principal, customerId);
   const feedbackSignals = recommendationFeedbackSignals(feedback, allInventory);
-  const purchaseHistory = saved.purchaseHistory ?? [];
+  const merchant = process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true'
+    ? merchantHistoryRows(await getMerchantOrderHistory(principal, customerId)) : [];
+  const purchaseHistory = [...(saved.purchaseHistory ?? []), ...merchant].sort((a, b) => Date.parse(b.purchasedAt) - Date.parse(a.purchasedAt) || a.orderId.localeCompare(b.orderId));
   const signals = applyPurchaseSignals(saved.customer, purchaseHistory, allInventory);
   const inventory = signals.inventory.filter(item => item.product.priceCents <= saved.customer.budgetCents && item.onlineQty + item.storeQty > 0);
   const ranked = rankRecommendations(signals.customer, inventory, feedbackSignals);

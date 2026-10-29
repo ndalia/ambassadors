@@ -68,6 +68,13 @@ describe('Telegram feedback refresh worker', () => {
     await processNextTelegramFeedbackRefresh();
     expect(m.generate).not.toHaveBeenCalled(); expect(m.send).not.toHaveBeenCalled();
   });
+  it.each(['rotate', 'disable'] as const)('stops model work if transport changes during contact resolution: %s', async change => {
+    setup(); m.reasoning.mockResolvedValueOnce(null);
+    const contact = await m.contact(); m.contact.mockClear();
+    m.contact.mockImplementationOnce(async () => { await Promise.resolve(); if (change === 'rotate') process.env.TELEGRAM_BOT_TOKEN = 'rotated'; else m.status.mockReturnValue({ enabled:false, configured:false }); return contact; });
+    await processNextTelegramFeedbackRefresh();
+    expect(m.generate).not.toHaveBeenCalled(); expect(m.send).not.toHaveBeenCalled();
+  });
   it('reconciles an interrupted delivery without sending again', async () => {
     setup({ taskId, taskVersion: 2, modelStarted: true, reasoningReceiptId: reasoningId, deliveryStarted: true, requiredProductIds: ['one'] });
     expect(await processNextTelegramFeedbackRefresh()).toEqual({ processed: true, state: 'accepted' });

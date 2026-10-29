@@ -118,3 +118,9 @@ it('explains how Telegram replies identify the customer when the inbox is empty'
   expect(container.textContent).toContain('In Telegram, use Reply on a message from your Ambassador.');
   expect(container.textContent).toContain('a new unthreaded message is not assigned');
 });
+
+it('labels replies to merchant purchase confirmations without conflating their source with checkout', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ok({ replies: [{ ...reply, source: { kind: 'merchant_order_confirmation', id: 'merchant-confirmation', referenceId: 'merchant-fact' } }] })));
+  await act(async () => root.render(createElement(CustomerRepliesPage)));
+  expect(container.textContent).toContain('Merchant purchase confirmation'); expect(container.textContent).toContain('Receipt merchant-confirmation');
+});

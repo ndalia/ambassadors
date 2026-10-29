@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ rpc: vi.fn(), inventory: vi.fn() }));
-vi.mock('../../src/server/db', () => ({ rpc: mocks.rpc }));
+vi.mock('../../src/server/db', () => ({ rpc: mocks.rpc, ORG_ID: 'northline', isDbConfigured: () => true }));
 vi.mock('../../src/server/repositories/reads', () => ({ getCatalogWithStock: mocks.inventory }));
 import { applyPurchaseSignals, customerContextInput, getCustomerContext, saveCustomerContext } from '../../src/server/agents/customer-context';
 vi.mock('../../src/server/agents/recommendation-feedback', () => ({
@@ -10,6 +10,7 @@ vi.mock('../../src/server/agents/recommendation-feedback', () => ({
 const operator = { actorId: 'operator_demo', role: 'operator' as const, orgId: 'northline' as const, expiresAt: Date.now() + 60_000 };
 const input = { name: 'Alex Rivera', preferredStyles: ['technical'], preferredColors: ['olive'], size: 'M', budgetCents: 10000,
   notes: 'Prefers practical layers.', consented: true, idempotencyKey: 'context-create-test' };
+afterEach(() => vi.unstubAllEnvs());
 describe('customer context', () => {
   it('normalizes preference values and rejects unbounded fields', () => {
     expect(customerContextInput.parse({ ...input, preferredStyles: [' Technical '] }).preferredStyles).toEqual(['technical']);
@@ -41,5 +42,16 @@ describe('customer context', () => {
     const result = applyPurchaseSignals(customer, [{ orderId: 'order', productId: 'bought', productName: 'Layer', totalCents: 5000, purchasedAt: new Date().toISOString() }], inventory);
     expect(result.customer.preferredStyles).toEqual(['minimal', 'technical']);
     expect(result.inventory).toEqual([]);
+  });
+  it('merges merchant facts by time even when event ingestion is disabled', async () => {
+    vi.stubEnv('AMBASSADORS_AUTH_MODE', 'local'); vi.stubEnv('AMBASSADORS_LOCAL_DEMO', 'true'); vi.stubEnv('AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED', 'false');
+    const customer = { id:'customer-test', name:'Alex', segment:'new', preferredStyles:[], preferredColors:[], size:'M', budgetCents:10000, consented:true };
+    const fact = { id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', customerId:'customer-test', externalOrderId:'merchant-one', productId:'bought', productName:'Layer', quantity:1, paidTotalCents:5000, currency:'USD', source:'merchant_reported', occurredAt:'2026-10-29T00:00:00Z', receivedAt:'2026-10-29T00:00:00Z' };
+    mocks.rpc.mockImplementation(async (name:string) => name === 'ambassadors_local_merchant_order_history' ? [fact] : { customer, notes:'', revision:1, updatedAt:'2026-10-28T00:00:00Z', source:'operator_demo', purchaseHistory:[{orderId:'canonical',productId:'old',productName:'Old',totalCents:100,purchasedAt:'2026-10-28T00:00:00Z'}] });
+    mocks.inventory.mockResolvedValue([{ product:{ id:'bought', name:'Layer', category:'Outerwear', color:'olive', tags:['technical'], priceCents:5000, isSale:false, imageHint:'' }, onlineQty:1, storeQty:1 }]);
+    const result = await getCustomerContext(operator, 'customer-test');
+    expect(result.purchaseHistory.map(item => item.orderId)).toEqual([fact.id, 'canonical']);
+    expect(result.purchaseHistory[0]).toMatchObject({ source:'merchant_reported', externalOrderId:'merchant-one' });
+    expect(result.recommendations).toEqual([]);
   });
 });

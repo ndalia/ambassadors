@@ -4,6 +4,7 @@ import './shop.css';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { ArrowRight, Check, ShoppingBag, Shirt, X } from 'lucide-react';
+import { PurchaseHistoryRows } from '@/components/PurchaseHistoryRows';
 import { PortalRecoveryOffers } from '@/components/PortalRecoveryOffers';
 import { PortalFulfillmentApprovals } from '@/components/PortalFulfillmentApprovals';
 import { FeedbackProductActions, PortalRecommendationFeedback } from '@/components/RecommendationFeedback';
@@ -80,7 +81,7 @@ export default function CustomerStorefront() {
   const recommendations = context?.recommendations ?? [];
   const products = showAll ? catalog.map((product) => ({ product, reason: '' })) : recommendations.slice(0, 9);
   const customer = context?.customer;
-  const workflowOrderId = context?.customer.id === id ? result?.order.orderId ?? context.purchaseHistory[0]?.orderId : undefined;
+  const workflowOrderId = context?.customer.id === id ? result?.order.orderId ?? context.purchaseHistory.find((purchase) => purchase.source !== 'merchant_reported')?.orderId : undefined;
   const workflowSnapshots = result?.order.orderId === workflowOrderId ? result?.workflowJobs : undefined;
 
   return <div className="customer-storefront">
@@ -92,6 +93,7 @@ export default function CustomerStorefront() {
       {!loading && context?.customer.id === id && <PortalFulfillmentApprovals key={'fulfillment-' + id} customerId={id} />}
       <section id="your-edit" className="shop-collection"><div className="shop-section-heading"><div><div className="shop-eyebrow">CURATED FOR YOU</div><h2>{showAll ? 'The collection' : 'Your next favorites'}</h2></div><button type="button" className="shop-text-button" onClick={() => setShowAll((value) => !value)}>{showAll ? 'Back to your edit' : 'Explore all pieces'} <ArrowRight size={14} /></button></div>{!loading && context?.customer.id === id && <PortalRecommendationFeedback feedback={feedback} blocked={feedbackBlocked} products={catalog} />}<div className="shop-products">{products.map(({ product, reason }) => { const visual = productVisuals[product.id]; const overBudget = customer && product.priceCents > customer.budgetCents; return <article className="shop-product" key={product.id}><div className="shop-product-photo">{visual?.imageUrl ? <img src={visual.imageUrl} alt={visual.imageAlt} loading="lazy" /> : <Shirt size={75} strokeWidth={.7} />}<span>{product.category}</span></div><div className="shop-product-title"><h3>{product.name}</h3><strong>${(product.priceCents / 100).toFixed(2)}</strong></div><p>{reason || product.color}</p>{feedback.available !== false && <FeedbackProductActions productId={product.id} productName={product.name} value={feedback.workspace?.feedback.find((item) => item.productId === product.id)?.value} disabled={feedback.disabled} onVote={(productId, value) => void feedback.vote(productId, value)} />}<button type="button" className="shop-buy" disabled={loading || purchasing || feedback.busy || Boolean(overBudget)} onClick={() => { setSelected(product); setConfirmed(false); setError(null); }}><ShoppingBag size={14} />{overBudget ? 'Above your current budget' : 'Buy this piece'}</button></article>; })}</div></section>
       {!loading && context?.customer.id === id && <PortalRecoveryOffers key={'recovery-' + id} customerId={id} onPurchased={(response) => { if (activeCustomer.current !== id) return; setResult(response); void feedback.refresh(); }} />}
+      {!loading && context?.customer.id === id && <section className="shop-purchase-history" aria-label="Your purchase history"><div className="shop-eyebrow">YOUR PURCHASES</div><h2>Your purchase history</h2>{context.purchaseHistory.length ? <PurchaseHistoryRows purchases={context.purchaseHistory} limit={20} /> : <p>No purchases recorded yet.</p>}</section>}
       {!loading && context?.customer.id === id && <TelegramConnectionPanel key={id} customerId={id} />}
       <section className="shop-contact-preferences"><div><div className="shop-eyebrow">YOUR RELATIONSHIP, YOUR PACE</div><h2>Stay in the loop, your way.</h2><p>Choose how your Ambassador keeps in touch.</p></div><div className="shop-contact-control"><label htmlFor="shop-message-preference">Message preferences<select id="shop-message-preference" value={context?.messagePreference ?? 'none'} disabled={loading || savingPreferences} onChange={(event) => void savePreference(event.target.value as 'proactive' | 'transactional' | 'none')}><option value="proactive">Recommendations and updates</option><option value="transactional">Order updates only</option><option value="none">No messages</option></select></label>{preferenceFeedback && <p className="shop-contact-feedback" role="status">{preferenceFeedback}</p>}</div></section>
     </main><footer className="shop-footer"><span>NORTHLINE APPAREL</span><span>Personal relationships, powered by Ambassadors.</span></footer>

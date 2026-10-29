@@ -1259,3 +1259,71 @@ Use official MCP SDK when exposing actual MCP tools. Keep business logic in `src
 
 ### Agreement between A and B
 A posts sample JSON per endpoint by Day 1 AM. B maintains centralized `src/lib/api-client.ts`; never hardcode response field names in components. If endpoints aren't implemented yet, B uses frozen fixtures *marked demo only*, then switches to API on availability.
+
+### Merchant purchase events through Zapier (additive local ADR, 2026-10-29)
+
+`POST /api/integrations/zapier/order-events` accepts an existing mapped customer
+and catalog product with `{eventId, kind:"order.completed", externalOrderId,
+customerId, productId, quantity, paidTotalCents, currency:"USD", occurredAt}`.
+Use the existing server-only local integration Bearer credential and loopback/no
+Origin protections, but a separate `AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED` gate.
+The stable `eventId` is the ingest idempotency key within the server-owned northline
+connection. No caller may select organization, identity, contact, discount, policy
+or provider destination. Bound IDs to 160 characters, quantity to 1..100, reported
+total to 0..100,000,000 cents, and future event tolerance to five minutes.
+
+Return `Result<ZapierOrderEventReceipt>`. Exact event replay returns its saved
+receipt; changed replay conflicts. A second event for the identical external order
+returns one existing fact and its notification decisions. Changed customer, product,
+quantity, reported amount, currency or purchase time conflicts; event time more than
+five minutes ahead records a conflict receipt without a fact. Merchant-reported
+amount is history, never a catalog quote, budget allocation or purchase consent.
+
+One private atomic transaction stores the immutable event receipt and purchase
+fact, invalidates an existing customer agent through exactly one brain revision
+increment, and saves separate confirmation/follow-up decisions. If no agent exists,
+leave it absent; a later canonical bootstrap reads the recorded purchase history. It never
+inserts canonical orders, runs, commerce receipts or consents, and never decrements
+inventory. Event, external-order and customer lock ordering must serialize replays
+and races. All new private tables are service-only and participate in demo reset
+through explicit foreign keys/cleanup.
+
+History joins merchant facts with canonical history by purchase time, marks imported
+rows `source:"merchant_reported"`, and uses the private fact UUID as history orderId
+with the external merchant ID separately displayed. Canonical rows may omit source
+for old callers; readers treat that as ambassadors_checkout. Fresh task purchase
+signals must include imported facts even when the optional local context-layer flag
+is disabled. Shipment recovery must select only canonical history. Existing simulated
+sales/outcome metrics must not count imported facts as completed checkout receipts.
+
+Private notification decisions capture the source fact, bot identity and exact
+verified contact revision. Events older than fifteen minutes update history but
+produce immutable skipped notifications. New notifications expire at purchase time
+plus fifteen minutes; repeated events cannot renew that deadline. Current profile
+consent, message preference, transport configuration and contact binding are checked
+at enqueue and before every provider effect. Transactional-only permits confirmation,
+never model-backed promotional follow-up. Use PROMOTIONS_DISABLED for this
+preference and MESSAGING_DISABLED for opt-out; actual binding failures retain
+CONTACT_CHANGED. Revoked/unbound/opted-out contacts get no message. Ingest supplies
+current server-derived transport readiness and bot digest only through private RPC
+arguments, excluded from replay fingerprints. Disabled transport captures immutable
+skipped decisions instead of deferring sends until re-enable. Disabling the ingest
+gate does not erase recorded purchase signals.
+
+A strict `queue=merchant_order` selector in the existing supervised worker drains
+one private notification at a time. Use stable task/model/send keys, leases and
+fences; reserved uncertain provider outcomes require attention, never blind retry.
+A follow-up reuses canonical task/reasoning/card services and requires the saved
+model receipt plus introduction and all exact initial product-card acceptances.
+A confirmation has its own immutable provider reservation/receipt, transactionally
+recorded before a final state transition. Historical complete acceptance can
+reconcile after expiry/contact withdrawal without starting another effect.
+Accepted confirmation replies use additive source kind merchant_order_confirmation,
+exact saved message/contact binding and the existing human review/response loop.
+
+Staff-only `GET /api/v1/customers/:id/merchant-orders` returns
+`Result<ZapierOrderSource>` (at most twenty purchases/events and forty notification
+decisions). Show recorded source facts, merchant-reported amounts and the two
+independent outcomes; no fake orders or arbitrary sales counters. Manager setup
+uses placeholders and current customer mapping, with no credential disclosure.
+This is a local adapter; no cloud Zapier connectivity or hosted exposure is claimed.

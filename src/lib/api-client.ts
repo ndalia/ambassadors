@@ -235,6 +235,12 @@ export async function getCustomerRecommendationFeedback(customerId: string) {
   if (result.data.customerId !== customerId) throw new ApiError('UNAUTHORIZED', 'The recommendation feedback does not match this customer.');
   return result;
 }
+export async function getZapierMerchantOrders(customerId: string) {
+  const result = await request<import('../contracts').ZapierOrderSource>('/customers/' + encodeURIComponent(customerId) + '/merchant-orders');
+  const source = result.data;
+  if (source.customerId !== customerId || !Array.isArray(source.purchases) || !Array.isArray(source.receipts) || !Array.isArray(source.notifications) || [...source.purchases, ...source.receipts, ...source.notifications].some((entry) => entry.customerId !== customerId)) throw new ApiError('INVALID_RESPONSE', 'Merchant purchase records do not match this customer.');
+  return result;
+}
 export const getZapierCustomerSource = (customerId: string) => request<import('../contracts').ZapierCustomerSource>('/integrations/zapier?customerId=' + encodeURIComponent(customerId));
 export const createCustomerContext = (input: import('../contracts').CustomerContextInput) => request<import('../contracts').CustomerContextView>('/customers', input);
 export const updateCustomerContext = (id: string, input: import('../contracts').CustomerContextInput & { expectedRevision: number }) => request<import('../contracts').CustomerContextView>('/customers/' + encodeURIComponent(id) + '/context', input, 'PUT');
