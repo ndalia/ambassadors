@@ -397,12 +397,10 @@ Revisions and receipts prevent stale or duplicate updates. Proposals use saved
 signals and do not activate themselves. These rules govern actual post-purchase
 behavior in the local storefront; they do not claim hosted automation support.
 
-`POST /api/v1/workflows/promotion_recommendations/run` accepts
-`{ customerId, idempotencyKey }` from authenticated staff and returns
-`Result<WorkflowRunResult>`. It checks the selected customer and proactive contact
-permission, creates a bounded recommendation task, and sends its saved analysis
-and product cards through the same Telegram service. Durable trigger and send
-receipts prevent a replay from duplicating the promotion.
+`POST /api/v1/workflows/promotion_recommendations/run` is retired by the durable
+manual customer experiences ADR below. It returns `NOT_CONFIGURED` with the new
+endpoint and performs no foreground effects. Historical manual-run receipts remain
+readable through existing activity and outcomes.
 
 `GET /api/v1/workflows/shipment_recovery/preview?customerId=:id` returns
 `Result<ShipmentRecoveryPreview>` for staff. It uses the customer's actual latest
@@ -1463,3 +1461,72 @@ local; a hosted catalog needs a separately designed scalable revision fence.
 Canonical checkout and pending fulfillment keep their existing current-price,
 consent and stock checks. Absolute stock imports require independent source and
 local-consumption reconciliation and are outside this contract.
+
+### Durable manual customer experiences (integrator-approved additive ADR, 2026-10-29)
+
+Agent Lab and Workflows submit the same persisted customer command. The integrator
+approves `CustomerExperienceReason`, `CustomerExperience`, and
+`CustomerExperienceList` in `src/contracts/index.ts`; existing historical
+`manual_runs` remain intact. No caller-supplied entry point, actor, agent, price,
+contact, task or provider key is accepted.
+
+| Endpoint | Input / result |
+|---|---|
+| `POST /api/v1/customer-experiences` | Strict `{customerId,idempotencyKey}` → `Result<CustomerExperience>` |
+| `GET /api/v1/customer-experiences` | Optional `customerId`; newest 50, `total` before bound → `Result<CustomerExperienceList>` |
+| `GET /api/v1/customer-experiences/:id` | `Result<CustomerExperience>` |
+
+All routes require authenticated local staff and a server-derived organization
+and actor. Mutations require exact same origin. Reads remain available when
+transport is disabled. The deprecated
+`POST /api/v1/workflows/promotion_recommendations/run` returns `NOT_CONFIGURED`
+with migration guidance and performs no task/model/message work. Its old
+terminal-only response contract is retired for execution.
+
+Enqueue checks exact actor/key replay before current policy and persists disabled
+or ineligible decisions. Under the customer lock, check profile consent and
+proactive messaging before canonically resolving a missing agent; never grant
+consent. Capture brain, feedback and optional memory-grant identity, exact verified
+contact/revision/purpose/bot identity, stable command-derived task/model/delivery
+keys, and a fifteen-minute deadline. A different key cannot create another command
+while this customer has queued/running/unresolved needs_attention work; return
+CONFLICT with reason CUSTOMER_EXPERIENCE_ACTIVE and commandId. The same key always
+resolves the same persisted command, including terminal decisions.
+
+The existing supervised worker adds the strict queue selector `manual_experience`.
+Private RPC prefix `ambassadors_local_customer_experience_` has:
+`enqueue(p_org,p_actor,p_customer,p_key,p_transport_enabled,p_bot_digest)`,
+`list(p_org,p_actor,p_customer default null)`, `get(p_org,p_actor,p_id)`,
+`claim(p_owner,p_lease_seconds)`, `guard(p_id,p_owner,p_fence)`,
+`checkpoint(p_id,p_owner,p_fence,p_checkpoint)`, and
+`finish(p_id,p_owner,p_fence,p_state,p_reason)`. Claim mirrors C11: command,
+owner/fence/leaseExpiresAt, contactId/contactRevision/contactPurpose/botDigest,
+taskKey/reasoningKey/deliveryKey, and strict checkpoint fields taskId/taskVersion,
+reasoningReceiptId/deliveryReceiptId/requiredProductIds/modelStarted/deliveryStarted.
+Persist an actual attempt counter; lease fences are not attempts.
+
+Resume safe canonical task preparation using stable keys. After modelStarted,
+reuse only a genuine exact ready receipt bound to the saved task/version and
+reasoning key; an unknown provider outcome never authorizes another model call.
+A late ready result can return to work only before deliveryStarted, within the
+original deadline and unchanged captured/current policy and transport context,
+using the same command and effect keys. Before each new effect recheck current
+consent, messaging, brain/feedback/memory, contact, bot and transport. After
+deliveryStarted, reconcile the introduction and every required initial card
+against saved reasoning/task/contact/keys. Partial or unknown sends stay
+needs_attention without resend. Complete historical proof takes precedence over
+later expiry, contact changes or revocation. Accepted means provider acceptance,
+not customer delivery or engagement; record the actual acceptance time.
+
+Public DTOs expose only sanitized metadata with a closed nullable reason-code
+union, recorded state separately from exact effectiveOutcome, and no contact,
+lease, provider credentials or raw chat content. Manager investigations extend C13
+with sourceKind manual_experience and workflowId customer_experience, preserving
+phase-scoped immutable notes and late-proof projection. Investigation grants no
+retry or resend authority. Proven promotion outcomes count once at actual
+acceptance timestamps. Install the new schema before investigations and outcomes.
+Both UI entry points restore persisted status after reload, retain a submission
+key after transport uncertainty, and provide no new-attempt bypass while work is
+active or unresolved. Existing task inspectors remain read-only for these managed
+commands. No commerce, profile, inventory, messaging preference or consent change
+is implied by this command.

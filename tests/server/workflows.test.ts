@@ -73,19 +73,11 @@ describe('persisted event workflows', () => {
     expect(proposals[0]).toMatchObject({ workflowId: 'personalized_followup', enabled: false, expectedRevision: 2 });
     expect(proposals[0].evidence).toContainEqual({ label: 'Customers with messaging disabled', count: 2 });
   });
-  it('reserves a staff promotion before model generation and returns actual acceptance', async () => {
-    mocks.rpc.mockImplementation(async (name: string) => name.endsWith('_promotion_reserve') ? { id: 'promotion-run', status: 'running', newlyReserved: true } : undefined);
-    const result = await runPromotionWorkflow(new Request('http://127.0.0.1:3000'), { ...principal, actorId: 'operator_demo', role: 'operator' }, { customerId: 'maya', idempotencyKey: 'promotion-test-001' });
-    expect(result).toMatchObject({ workflowId: 'promotion_recommendations', customerId: 'maya', taskId: 'task-id', status: 'accepted', receiptId: 'telegram-receipt' });
-    expect(mocks.rpc.mock.invocationCallOrder[0]).toBeLessThan(mocks.generate.mock.invocationCallOrder[0]);
-    expect(mocks.send).toHaveBeenCalledOnce();
-  });
-  it('replays or skips promotions without model or provider calls', async () => {
-    for (const state of [{ id: 'promotion-run', status: 'accepted', newlyReserved: false, taskId: 'task-id', receiptId: 'telegram-receipt' },
-      { id: 'promotion-run', status: 'skipped', newlyReserved: true, reason: 'Contact preference prevents proactive messages.' }]) {
-      mocks.rpc.mockResolvedValue(state);
-      await runPromotionWorkflow(new Request('http://127.0.0.1:3000'), { ...principal, actorId: 'operator_demo', role: 'operator' }, { customerId: 'maya', idempotencyKey: 'promotion-test-001' });
-    }
+  it('retires foreground promotions without any reservation, model or provider work', async () => {
+    await expect(runPromotionWorkflow(new Request('http://127.0.0.1:3000'), { ...principal, actorId: 'operator_demo', role: 'operator' },
+      { customerId: 'maya', idempotencyKey: 'promotion-test-001' })).rejects.toMatchObject({ code: 'NOT_CONFIGURED', message: expect.stringContaining('/api/v1/customer-experiences') });
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.create).not.toHaveBeenCalled();
     expect(mocks.generate).not.toHaveBeenCalled();
     expect(mocks.send).not.toHaveBeenCalled();
   });

@@ -1,76 +1,32 @@
-import {
-  ApiError, advanceCustomerAgentTask, bootstrapCustomerAgent, createCustomerAgentTask,
-  generateCustomerTaskReasoning, getCatalog, getCustomerAgentTask, getCustomerBrain,
-  getCustomerTaskReasoning, getCustomerTaskSurface, getTelegramConfiguration, sendTelegramOutreach,
-  type CustomerAgentTaskView, type CustomerBrainView, type CustomerTaskSurface,
-} from '../api-client';
-import type { CustomerTaskReasoning, LocalTelegramReceipt, Product } from '../../contracts';
-import { getTelegramSendKey } from './telegram-send-key';
+import type { CustomerExperience, CustomerExperienceReason } from '../../contracts';
+import { ApiError, enqueueCustomerExperience } from '../api-client';
 
-export type ExperiencePhase = 'connecting' | 'understanding' | 'curating' | 'writing' | 'sending' | 'accepted';
-type Update = { phase?: ExperiencePhase; brain?: CustomerBrainView; products?: Product[]; task?: CustomerAgentTaskView; surface?: CustomerTaskSurface; reasoning?: CustomerTaskReasoning };
-type Options = {
-  selectCustomer: (customerId: string) => Promise<boolean>;
-  staffMode?: boolean;
-  keyFor: (scope: string) => string;
-  storage: Pick<Storage, 'getItem' | 'setItem'>;
-  existingTaskId?: string;
-  attemptId?: string;
-  onUpdate: (update: Update) => void;
+export async function startCustomerExperience(customerId: string, idempotencyKey: string): Promise<CustomerExperience> {
+  const command = (await enqueueCustomerExperience({ customerId, idempotencyKey })).data;
+  if (command.customerId !== customerId) throw new ApiError('INVALID_RESPONSE', 'The saved experience does not match this customer.');
+  return command;
+}
+
+export function customerExperienceBlocksNew(command: CustomerExperience): boolean {
+  return command.state === 'queued' || command.state === 'running'
+    || command.state === 'needs_attention' && command.effectiveOutcome === null
+    || command.state === 'accepted' && command.effectiveOutcome !== 'accepted';
+}
+
+const reasons: Record<CustomerExperienceReason, string> = {
+  CONSENT_REQUIRED: 'Customer permission is required.', PROMOTIONS_DISABLED: 'The customer does not allow promotional messages.',
+  CONTACT_UNAVAILABLE: 'Connect a verified Telegram chat for this customer.', CONTACT_CHANGED: 'The connected chat changed after this experience was requested.',
+  STALE_RECOMMENDATION: 'The customer context or catalog changed after this experience was requested.', TRANSPORT_DISABLED: 'Telegram sending is disabled.',
+  REQUEST_EXPIRED: 'The original sending window expired.', PROVIDER_OUTCOME_UNKNOWN: 'The provider outcome is not yet confirmed.',
+  REASONING_FAILED: 'Personalized reasoning did not complete.', DELIVERY_FAILED: 'The full card set was not accepted.',
+  NO_RECOMMENDATIONS: 'No eligible recommendations were available.', INTERNAL_ERROR: 'Processing needs investigation.',
 };
-
-export async function startCustomerExperience(customerId: string, options: Options): Promise<LocalTelegramReceipt> {
-  const { onUpdate } = options;
-  const scope = options.staffMode ? customerId : undefined;
-  function keyFor(scope: string): string {
-    const qualifiedScope = options.attemptId ? options.attemptId + '-' + scope : scope;
-    const storageKey = 'ambassadors.experienceKey.' + qualifiedScope;
-    const saved = options.storage.getItem(storageKey);
-    if (saved) return saved;
-    const key = options.keyFor(qualifiedScope);
-    options.storage.setItem(storageKey, key);
-    return key;
-  }
-  onUpdate({ phase: 'connecting' });
-  if (!await options.selectCustomer(customerId)) throw new Error('Could not open this customer view. Try again.');
-  const config = (await getTelegramConfiguration()).data;
-  if (!config.configured || !config.enabled) throw new Error('Connect and enable the Telegram bot before starting this experience.');
-  onUpdate({ phase: 'understanding' });
-  await bootstrapCustomerAgent(keyFor('experience-bootstrap-' + customerId), scope);
-  const [brain, catalog] = await Promise.all([getCustomerBrain(scope), getCatalog()]);
-  if (brain.data.agent.customerId !== customerId) throw new Error('The customer view changed. Start the experience again.');
-  onUpdate({ brain: brain.data, products: catalog.data, phase: 'curating' });
-  let task: CustomerAgentTaskView | undefined;
-  if (options.existingTaskId) {
-    try { task = (await getCustomerAgentTask(options.existingTaskId, scope)).data; }
-    catch (reason) { if (!(reason instanceof ApiError && reason.code === 'NOT_FOUND')) throw reason; }
-  }
-  if (!task || task.state === 'canceled') task = (await createCustomerAgentTask(keyFor('experience-create-' + customerId + '-' + (task?.id ?? 'first')), scope)).data;
-  async function publish(current: CustomerAgentTaskView) {
-    if (current.customerId !== customerId) throw new Error('The customer view changed. Start the experience again.');
-    options.storage.setItem('ambassadors.experienceTask.' + customerId, current.id);
-    onUpdate({ task: current, surface: (await getCustomerTaskSurface(current.id, scope)).data });
-  }
-  await publish(task);
-  for (let step = 0; ['queued', 'running'].includes(task.state) && step < 2; step++) {
-    task = (await advanceCustomerAgentTask(task.id, task.version, keyFor('experience-advance-' + task.id + '-v' + task.version), scope)).data;
-    await publish(task);
-  }
-  if (task.state !== 'input_required') throw new Error('This experience is not ready to prepare a personal edit.');
-  onUpdate({ phase: 'writing' });
-  let reasoning: CustomerTaskReasoning | undefined;
-  try { reasoning = (await getCustomerTaskReasoning(task.id, scope)).data; }
-  catch (reason) { if (!(reason instanceof ApiError && reason.code === 'NOT_FOUND')) throw reason; }
-  if (!reasoning) reasoning = (await generateCustomerTaskReasoning(task.id, task.version, keyFor('experience-reasoning-' + task.id + '-v' + task.version), scope)).data;
-  onUpdate({ reasoning });
-  if (reasoning.customerId !== customerId || reasoning.taskId !== task.id || reasoning.taskVersion !== task.version) throw new Error('The analysis does not match this customer experience.');
-  if (reasoning.status !== 'ready') throw new Error(reasoning.status === 'generating' ? 'The Ambassador is still preparing this edit. Resume the experience shortly.' : 'The AI analysis could not complete. No message was sent.');
-  onUpdate({ phase: 'sending' });
-  const key = getTelegramSendKey(options.storage, task);
-  const receipt = (await sendTelegramOutreach(task.id, task.version, key, scope)).data;
-  if (receipt.customerId !== customerId || receipt.taskId !== task.id || receipt.taskVersion !== task.version) throw new Error('The Telegram response does not match this experience.');
-  options.storage.setItem('ambassadors.telegramReceipt.' + customerId + '.' + task.id + '.v' + task.version, receipt.id);
-  if (receipt.status !== 'accepted') throw new Error(receipt.status === 'unknown' ? 'Telegram has not confirmed this send. Check its status before continuing.' : 'Telegram did not accept this experience.');
-  onUpdate({ phase: 'accepted' });
-  return receipt;
+export function customerExperienceCopy(command: CustomerExperience): { label: string; detail: string } {
+  if (command.effectiveOutcome === 'accepted') return { label: 'Accepted by Telegram', detail: 'The introduction and complete product-card set were accepted. Delivery and reading are not confirmed.' };
+  if (command.effectiveOutcome === 'failed') return { label: 'Experience failed', detail: command.reasonCode ? reasons[command.reasonCode] : 'The saved evidence confirms this attempt failed.' };
+  if (command.state === 'queued') return { label: 'Experience queued', detail: 'The request is saved. Processing continues when you leave this page.' };
+  if (command.state === 'running') return { label: command.step === 'reasoning' ? 'Preparing personalized reasoning' : command.step === 'delivery' ? 'Submitting the card set to Telegram' : 'Preparing the customer experience', detail: 'The saved workflow continues independently of this browser tab.' };
+  if (customerExperienceBlocksNew(command)) return { label: 'Outcome needs investigation', detail: 'The complete outcome is unconfirmed. A new experience is blocked while the saved evidence is reconciled.' };
+  if (command.state === 'failed') return { label: 'Experience failed', detail: command.reasonCode ? reasons[command.reasonCode] : 'Preparation stopped before the experience completed.' };
+  return { label: command.state === 'cancelled' ? 'Experience cancelled' : 'Experience skipped', detail: command.reasonCode ? reasons[command.reasonCode] : 'This request did not complete a card set.' };
 }
