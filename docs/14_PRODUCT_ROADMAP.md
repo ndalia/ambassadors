@@ -600,6 +600,18 @@ the existing experience journal surviving a full remount. A removed-error-clear
 negative control reproduced the otherwise disabled action after receipt recovery.
 
 Node 24 verification passed 1,484 tests with 109 environment skips, production
-build, typecheck and diff check. Independent source review and actual read-only
-desktop/mobile inspection are pending. No live workflow or provider action was
-started by this cycle.
+build, typecheck and diff check. Astra cleared exact implementation 60bd4af.
+
+Actual read-only inspection used Alex's retained context receipt and existing
+experience history. Operator showed the separate action and promotional opt-out
+outcome; Manager showed the receipt without the new control. The 1280px desktop
+and 375px mobile layouts had no horizontal overflow (mobile follow-up width
+297px). Screenshots were saved; viewport, Manager/Alex selection and temporary
+tab cleanup were restored. Counts and full fingerprints of eleven relevant
+tables stayed unchanged: customers, profiles, context receipts, incoming replies,
+support responses/evidence, experience commands, audit events, orders, model
+receipts and workflow jobs. No live workflow or provider action was started.
+
+GitHub CI job 123778542110 never started because of the account billing/spending
+restriction. The local checks above executed successfully; no hosted deployment
+is claimed.
