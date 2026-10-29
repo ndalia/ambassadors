@@ -1452,9 +1452,9 @@ receipts, saved profiles, votes, purchases, inventory, messaging and consent. Do
 not eagerly rewrite task snapshots or initiate provider calls. Already authorized
 provider effects retain their true outcomes; later dispatch uses current guards.
 
-For this bounded local workspace, take the customers table SHARE lock first to
-exclude concurrent customer insertion, then all tenant customers FOR UPDATE in
-ID order before product/private source/agent locks. Existing canonical writers
+For this bounded local workspace, take the customers table EXCLUSIVE lock first to
+exclude concurrent customer insertion and profile-edit table-lock upgrades, then
+all tenant customers FOR UPDATE in ID order before product/private source/agent locks. Existing canonical writers
 take customer locks before agents/products. Do not acquire a customer lock after
 holding product or agent locks. This broad invalidation transaction is explicitly
 local; a hosted catalog needs a separately designed scalable revision fence.
@@ -1530,3 +1530,54 @@ key after transport uncertainty, and provide no new-attempt bypass while work is
 active or unresolved. Existing task inspectors remain read-only for these managed
 commands. No commerce, profile, inventory, messaging preference or consent change
 is implied by this command.
+
+### Merchant stock adjustments (integrator-approved additive ADR, 2026-10-29)
+
+The integrator approves `StockLocation`, `ZapierStockRevision`,
+`ZapierStockAdjustmentReceipt`, and `ZapierStockSource` in `src/contracts/index.ts`.
+This local-only integration applies explicit signed stock movements to existing
+product/location mappings. It does not accept absolute inventory snapshots.
+
+- `POST /api/integrations/zapier/stock-adjustments`: strict `{eventId,productId,
+  locationId,occurredAt,expectedRevision,adjustment}`. Event IDs are trimmed 8–160
+  characters; locations are `ONLINE` or `SF-STORE`; adjustment is a nonzero integer
+  from -1,000,000 to 1,000,000; expectedRevision is a nonnegative int32; occurredAt
+  is an ISO timestamp with offset. Returns `Result<ZapierStockAdjustmentReceipt>`.
+- `GET /api/integrations/zapier/stock/:productId/:locationId/revision` returns
+  `Result<ZapierStockRevision>` with current canonical quantity. Both integration
+  routes use the existing local loopback bearer-token boundary, with dedicated
+  `AMBASSADORS_ZAPIER_STOCK_ADJUSTMENTS_ENABLED=true` capability.
+- `GET /api/v1/stock-source` requires local staff and accepts no query parameters.
+  It returns `Result<ZapierStockSource>`: at most 400 canonical mapped rows, total
+  before bound, and the latest 20 receipts. Managers can inspect mapping templates;
+  no browser stock mutation or token disclosure is introduced.
+
+Each canonical inventory quantity change, including a purchase, increments the
+private inventory revision through a trigger. Zero-change writes do not. Apply
+under customer → product → inventory → private revision lock order, with event
+advisory locking and an EXCLUSIVE customer-table fence before row locks. The
+local catalog ingester uses the same fence, preventing profile-edit lock upgrades
+from deadlocking with either ingestion path.
+Compare expectedRevision against that current inventory revision. Successful
+adjustments add to current quantity, advance revision exactly once, and invalidate
+existing agent brains once. Never replace canonical quantity from a source snapshot.
+
+Persist immutable receipts for applied and conflicting events. Exact normalized
+event replay returns its original receipt; event ID reuse with different normalized
+payload is CONFLICT. Revision mismatch, event time over five minutes in the future,
+negative resulting quantity, and int32 overflow return conflict receipts with
+REVISION_MISMATCH, EVENT_TIME_IN_FUTURE, INSUFFICIENT_STOCK, or QUANTITY_LIMIT.
+Conflict quantities remain equal and revision is the current observed revision.
+Missing product/location mappings return NOT_FOUND and create no inventory row.
+Applied receipts bind before/after quantities, delta, requested/current revisions,
+and timestamps. Older source timestamps are valid for distinct movements: do not
+drop additive events solely by occurrence order. lastSourceAt is the greatest
+accepted source timestamp. After a conflict, reconcile the source movement before
+submitting a new event ID with a refreshed revision; never blindly retry deltas.
+
+SQL RPCs: ambassadors_local_zapier_stock_adjustment(p_org,p_event_id,p_product,
+p_location,p_occurred_at,p_expected_revision,p_adjustment),
+ambassadors_local_zapier_stock_revision(p_org,p_product,p_location), and
+ambassadors_local_zapier_stock_source(p_org,p_actor). Installation is guarded to the
+existing local demo database and is repeatable without rebasing revisions. No
+provider calls, consent changes, payments, new products, or remote deployment.

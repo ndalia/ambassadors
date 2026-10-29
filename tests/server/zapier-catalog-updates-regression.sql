@@ -101,7 +101,7 @@ do $$ declare f record;r jsonb;v_replay jsonb;v_task jsonb;v_parent jsonb;v_chil
  perform pg_temp.assert(r->>'reason'='EVENT_TIME_IN_FUTURE' and r->>'status'='conflict','future event conflicts durably');
  perform pg_temp.assert((select revision=2 and last_source_at=f.occurred+interval '1 millisecond' from ambassadors_local_catalog.products where product_id=f.product),'stale and conflict events never advance source watermark');
  perform pg_temp.assert(not exists(select 1 from brains_before b join public.customer_agents a using(id) where a.brain_revision<>b.brain_revision+1),'no-op replay stale conflict never tick brains');
- perform pg_temp.assert(exists(select 1 from pg_locks where pid=pg_backend_pid() and relation='public.customers'::regclass and mode='ShareLock' and granted),'customer insertion barrier is held through commit');
+ perform pg_temp.assert(exists(select 1 from pg_locks where pid=pg_backend_pid() and relation='public.customers'::regclass and mode='ExclusiveLock' and granted),'customer insertion barrier is held through commit');
 end $$;
 -- Compare unchanged authority and evidence before exercising rejection/commerce paths.
 select pg_temp.assert(not exists(select 1 from unchanged_before b join public.customers c on b.kind='customer' and b.id=c.id where b.body<>to_jsonb(c))
