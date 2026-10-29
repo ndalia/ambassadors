@@ -71,3 +71,16 @@ The private revision tables survive repeat installation without rebasing. Local
 demo resets cascade their fixture data. Broad customer locking is suitable for
 this small local workspace; a hosted rollout needs a scalable revision fence and
 its own verification.
+
+## Find stock shortages
+
+Use **View stock by location** in Catalog to jump to the stock table. Search by
+product name or exact mapping ID, narrow to online or San Francisco stock, and
+select **Out of stock only** to find zero-quantity mappings. The count distinguishes
+matching rows, loaded rows and the total source size; filters cover the loaded
+snapshot, which is bounded to 400 mappings.
+
+Refreshing stock preserves the filters and updates the matching rows. Filtering
+the table does not change a Manager's selected product/location template or the
+receipt history. No matching rows is different from an unavailable stock read;
+a failed read keeps the last verified snapshot with its existing stale-state note.
