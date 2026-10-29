@@ -12,11 +12,10 @@ const input: OpenAIReasoningInput = {
 
 const modelOutput = {
   summary: 'These options pair relaxed silhouettes with colors you enjoy.',
-  topProductRationale: 'Its easy drape and soft cream tone suit the looks you prefer.',
   candidateRationales: [
-    'The wide-leg shape fits your relaxed style.',
-    'The soft knit keeps the same comfortable feel.',
-    'The clean layer adds variety to your wardrobe.',
+    { candidateRef: 'candidate_1', rationale: 'The wide-leg shape fits your relaxed style.' },
+    { candidateRef: 'candidate_2', rationale: 'The soft knit keeps the same comfortable feel.' },
+    { candidateRef: 'candidate_3', rationale: 'The clean layer adds variety to your wardrobe.' },
   ],
 };
 
@@ -39,11 +38,11 @@ describe('OpenAI recommendation reasoning', () => {
     expect(result).toMatchObject({
       summary: modelOutput.summary,
       topProductId: 'denim-01',
-      message: 'Hi Maya, we picked Wide Leg Denim ($89.00) for you. Its easy drape and soft cream tone suit the looks you prefer. Review your picks in Ambassadors. Any purchase needs your approval.',
+      message: 'Hi Maya, we picked Wide Leg Denim ($89.00) for you. The wide-leg shape fits your relaxed style. Review your picks in Ambassadors. Any purchase needs your approval.',
       candidateRationales: [
-        { productId: 'denim-01', priceCents: 8900, rationale: modelOutput.candidateRationales[0] },
-        { productId: 'knit-02', priceCents: 9900, rationale: modelOutput.candidateRationales[1] },
-        { productId: 'jacket-03', priceCents: 12_000, rationale: modelOutput.candidateRationales[2] },
+        { productId: 'denim-01', priceCents: 8900, rationale: modelOutput.candidateRationales[0].rationale },
+        { productId: 'knit-02', priceCents: 9900, rationale: modelOutput.candidateRationales[1].rationale },
+        { productId: 'jacket-03', priceCents: 12_000, rationale: modelOutput.candidateRationales[2].rationale },
       ],
       metadata: { model: 'gpt-5.4-mini-2026-01-01', responseId: 'resp_demo_001', inputTokens: 173, outputTokens: 92 },
     });
@@ -53,14 +52,53 @@ describe('OpenAI recommendation reasoning', () => {
     expect(params.text.format).toMatchObject({ type: 'json_schema', strict: true });
     expect(params.text.format.schema.properties.summary).toMatchObject({ minLength: 1, maxLength: 180 });
     expect(params.text.format.schema.properties.candidateRationales).toMatchObject({ minItems: 3, maxItems: 3 });
-    expect(params.text.format.schema.properties.candidateRationales.items).toMatchObject({ minLength: 1, maxLength: 180 });
+    expect(params.text.format.schema.properties.candidateRationales.items.properties).toMatchObject({ candidateRef: { enum: ['candidate_1', 'candidate_2', 'candidate_3'] }, rationale: { minLength: 1, maxLength: 180 } });
     expect(params).not.toHaveProperty('tools');
     const promptData = JSON.parse(params.input[1].content[0].text);
     expect(promptData.customer).toEqual({ preferredStyles: ['wide-leg', 'relaxed'], preferredColors: ['cream'], budgetCents: 15_000 });
     expect(promptData.candidates).toHaveLength(3);
+    expect(promptData.candidates.map((candidate: { candidateRef: string }) => candidate.candidateRef)).toEqual(['candidate_1', 'candidate_2', 'candidate_3']);
     expect(JSON.stringify(promptData)).not.toContain('productId');
     expect(JSON.stringify(promptData)).not.toContain('priceCents');
     expect(JSON.stringify(promptData)).not.toContain('Maya');
+  });
+
+  it('maps reordered output by reference and uses the same top rationale in the message', async () => {
+    const fake = fakeClient({ ...modelOutput, candidateRationales: [...modelOutput.candidateRationales].reverse() });
+    const result = await generateOpenAIReasoning(input, { client: fake.client });
+    expect(result.candidateRationales.map(item => item.rationale)).toEqual(modelOutput.candidateRationales.map(item => item.rationale));
+    expect(result.message).toContain(modelOutput.candidateRationales[0].rationale);
+  });
+
+  it.each([
+    [modelOutput.candidateRationales[0], modelOutput.candidateRationales[0], modelOutput.candidateRationales[2]],
+    [modelOutput.candidateRationales[0], modelOutput.candidateRationales[1], { candidateRef: 'candidate_9', rationale: 'A comfortable layer.' }],
+  ])('rejects duplicate or foreign references', async (...candidateRationales) => {
+    await expect(generateOpenAIReasoning(input, { client: fakeClient({ ...modelOutput, candidateRationales }).client }))
+      .rejects.toMatchObject({ code: 'INVALID_INPUT', details: { reason: 'candidate_reference_mismatch' } });
+  });
+
+  it('rejects a rationale naming a different supplied product after normalization', async () => {
+    const candidateRationales = [{ candidateRef: 'candidate_1', rationale: 'The canvas—jacket offers a clean layer.' }, ...modelOutput.candidateRationales.slice(1)];
+    await expect(generateOpenAIReasoning(input, { client: fakeClient({ ...modelOutput, candidateRationales }).client }))
+      .rejects.toMatchObject({ code: 'INVALID_INPUT', details: { reason: 'candidate_reference_mismatch' } });
+  });
+  it('accepts an assigned full name containing another product name but rejects a separate mention', async () => {
+    const candidates = [{ ...input.candidates[0], productName: 'Soft Knit Sweater' }, { ...input.candidates[1], productName: 'Knit Sweater' }];
+    const output = { ...modelOutput, candidateRationales: [
+      { candidateRef: 'candidate_1', rationale: 'Soft Knit Sweater has a relaxed feel.' },
+      { candidateRef: 'candidate_2', rationale: 'Knit Sweater is a comfortable layer.' },
+    ] };
+    await expect(generateOpenAIReasoning({ ...input, candidates }, { client: fakeClient(output).client })).resolves.toMatchObject({ topProductId: candidates[0].productId });
+    output.candidateRationales[0].rationale = 'Soft Knit Sweater pairs with Knit Sweater.';
+    await expect(generateOpenAIReasoning({ ...input, candidates }, { client: fakeClient(output).client })).rejects.toMatchObject({
+      code: 'INVALID_INPUT', details: { reason: 'candidate_reference_mismatch' },
+    });
+    output.candidateRationales[0].rationale = 'Soft Knit Sweater has a relaxed feel.';
+    output.candidateRationales[1].rationale = 'Soft Knit Sweater adds a layer.';
+    await expect(generateOpenAIReasoning({ ...input, candidates }, { client: fakeClient(output).client })).rejects.toMatchObject({
+      code: 'INVALID_INPUT', details: { reason: 'candidate_reference_mismatch' },
+    });
   });
 
   it('rejects invalid input before contacting the provider', async () => {
@@ -73,7 +111,7 @@ describe('OpenAI recommendation reasoning', () => {
   });
 
   it('rejects model prose that attempts to make a price or purchase claim', async () => {
-    const fake = fakeClient({ ...modelOutput, topProductRationale: 'It is only $20 and ready to buy.' });
+    const fake = fakeClient({ ...modelOutput, candidateRationales: [{ candidateRef: 'candidate_1', rationale: 'It is only $20 and ready to buy.' }, ...modelOutput.candidateRationales.slice(1)] });
     await expect(generateOpenAIReasoning(input, { client: fake.client })).rejects.toMatchObject({
       code: 'INVALID_INPUT', details: { reason: 'unsafe_generated_prose' },
     });

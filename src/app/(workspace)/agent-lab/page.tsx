@@ -10,16 +10,17 @@ import { A2UITaskSurface } from '@/components/A2UITaskSurface';
 import { CustomerReasoningPanel } from '@/components/CustomerReasoningPanel';
 import { startCustomerExperience, type ExperiencePhase } from '@/lib/client/customer-experience';
 import type { CustomerTaskActionInput } from '@/lib/client/task-surface-action';
+import { useAgentLabRanking } from '@/lib/client/use-agent-lab-ranking';
 import { useDemoSession } from '@/components/DemoSessionProvider';
 import { productVisuals } from '@/fixtures/product-visuals';
 import { summarizeAgentCard, type AgentCardSummary } from '@/lib/client/agent-lab';
 import {
   ApiError, advanceCustomerAgentTask, bootstrapCustomerAgent, cancelCustomerAgentTask,
-  createCustomerAgentTask, createIdempotencyKey, errorMessage, getAgentCard, getCatalog, getCustomerAgentTask, getCustomerContext,
+  createCustomerAgentTask, createIdempotencyKey, errorMessage, getAgentCard, getCatalog, getCustomerAgentTask,
   getCustomerBrain, getCustomerTaskSurface, getCustomerOutreachDraft, getCustomerTaskReasoning, generateCustomerTaskReasoning, submitCustomerTaskAction, isStaffPersona,
   type CustomerAgentTaskView, type CustomerBrainView, type CustomerTaskSurface,
 } from '@/lib/api-client';
-import type { CustomerContextView, CustomerOutreachDraft, CustomerTaskReasoning, LocalTelegramReceipt, Product } from '@/contracts';
+import type { CustomerOutreachDraft, CustomerTaskReasoning, LocalTelegramReceipt, Product } from '@/contracts';
 
 const TASK_KEY = 'ambassadors.agentTask.';
 const phaseCopy: Record<ExperiencePhase, string> = {
@@ -39,12 +40,17 @@ export default function AgentLab() {
   const [tasks, setTasks] = useState<Record<string, CustomerAgentTaskView>>({});
   const [surfaces, setSurfaces] = useState<Record<string, CustomerTaskSurface>>({});
   const [products, setProducts] = useState<Product[]>([]);
-  const [personalEdits, setPersonalEdits] = useState<Record<string, CustomerContextView['recommendations']>>({});
-  const customers = workspaceCustomers.map((profile) => ({ id: profile.id, name: profile.name.split(' ')[0], fullName: profile.name,
-    initials: profile.name.split(' ').map((part) => part[0]).join('').slice(0, 2), consented: profile.consented, style: profile.preferredStyles.slice(0, 2).join(' · '),
-    detail: 'Size ' + profile.size + ' · ' + profile.preferredColors.join(', '), budget: '$' + (profile.budgetCents / 100).toFixed(0), color: 'cream',
-    productId: personalEdits[profile.id]?.[0]?.product.id, edit: personalEdits[profile.id] ?? [],
-  }));
+  const ranking = useAgentLabRanking(customerId, persona, workspaceCustomers.map((customer) => customer.id));
+  const personalEdits = ranking.views;
+  const customers = workspaceCustomers.map((savedProfile) => {
+    const rankedContext = savedProfile.id === customerId ? ranking.view ?? personalEdits[savedProfile.id] : personalEdits[savedProfile.id];
+    const profile = savedProfile.id === customerId && rankedContext ? rankedContext.customer : savedProfile;
+    return { id: profile.id, name: profile.name.split(' ')[0], fullName: profile.name,
+      initials: profile.name.split(' ').map((part) => part[0]).join('').slice(0, 2), consented: profile.consented, style: profile.preferredStyles.slice(0, 2).join(' · '),
+      detail: 'Size ' + profile.size + ' · ' + profile.preferredColors.join(', '), budget: '$' + (profile.budgetCents / 100).toFixed(0), color: 'cream',
+      productId: rankedContext?.recommendations[0]?.product.id, edit: rankedContext?.recommendations.slice(0, 3) ?? [], rankedContext,
+    };
+  });
   const [drafts, setDrafts] = useState<Record<string, CustomerOutreachDraft>>({});
   const [busy, setBusy] = useState(false);
   const [experiences, setExperiences] = useState<Record<string, { phase?: ExperiencePhase; error?: string; receipt?: LocalTelegramReceipt }>>({});
@@ -76,7 +82,7 @@ export default function AgentLab() {
     setLoading(true);
     setError(null);
     try {
-      const [brainResult, catalogResult] = await Promise.all([getCustomerBrain(agentScope), getCatalog()]);
+      const [brainResult, catalogResult] = await Promise.all([getCustomerBrain(agentScope), getCatalog(), ranking.refresh()]);
       if (brainResult.data.agent.customerId !== customerId) return;
       setBrains((current) => ({ ...current, [customerId]: brainResult.data }));
       setProducts(catalogResult.data);
@@ -96,19 +102,7 @@ export default function AgentLab() {
     } catch (reason) {
       if (!(reason instanceof ApiError && reason.code === 'NOT_FOUND')) setError(errorMessage(reason));
     } finally { setLoading(false); }
-  }, [customerId, agentScope]);
-
-  useEffect(() => {
-    if (!persona || !workspaceCustomers.length) return;
-    let active = true;
-    void Promise.allSettled(workspaceCustomers.map(async (profile) => {
-      const view = (await getCustomerContext(profile.id)).data;
-      return [profile.id, view.recommendations.slice(0, 3)] as const;
-    })).then((results) => {
-      if (active) setPersonalEdits(Object.fromEntries(results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : [])));
-    });
-    return () => { active = false; };
-  }, [persona, workspaceCustomers]);
+  }, [customerId, agentScope, ranking.refresh]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -261,7 +255,7 @@ export default function AgentLab() {
       return <article key={customer.id} className={'experience-person ' + customer.color + (selectedCustomerId === customer.id ? ' selected' : '')}>
         <div className="experience-portrait">{customer.productId && productVisuals[customer.productId]?.imageUrl && <img src={productVisuals[customer.productId].imageUrl} alt={productVisuals[customer.productId].imageAlt} />}<span className="experience-initials">{customer.initials}</span><div className="experience-style">{customer.style}</div></div>
         <div className="experience-person-content"><div className="experience-person-heading"><h2>{customer.fullName}</h2><span>{customer.budget} budget</span></div><p>{customer.detail}</p>
-          {customer.edit.length > 0 && <div className="experience-personal-edit"><div className="experience-edit-label">Personal edit</div><ol>{customer.edit.map((match) => { const visual = productVisuals[match.product.id]; return <li key={match.product.id}>{visual?.imageUrl && <img src={visual.imageUrl} alt={visual.imageAlt} />}<div><div><strong>{match.product.name}</strong><span>${(match.product.priceCents / 100).toFixed(2)}</span></div><p title={match.reason}>{match.reason}</p></div></li>; })}</ol></div>}
+          {customer.edit.length > 0 && <div className="experience-personal-edit"><div className="experience-edit-label">{customer.id === customerId && ranking.view && !ranking.error ? 'Current ranked edit' : 'Ranked edit snapshot'}</div><ol>{customer.edit.map((match) => { const visual = productVisuals[match.product.id]; return <li key={match.product.id}>{visual?.imageUrl && <img src={visual.imageUrl} alt={visual.imageAlt} />}<div><div><strong>{match.product.name}</strong><span>${(match.product.priceCents / 100).toFixed(2)}</span></div><p title={match.reason}>{match.reason}</p></div></li>; })}</ol>{customer.rankedContext && <p className="muted-small">Profile revision {customer.rankedContext.revision} · feedback revision {customer.rankedContext.feedbackRevision}</p>}</div>}
           <button className="button button-primary" type="button" disabled={busy || reasoningBusy || switching || transportBusy || !customer.consented} onClick={() => void startExperience(customer.id)}>
             {!customer.consented ? 'Customer permission needed' : active ? phaseCopy[experience.phase!] + '…' : experience?.receipt ? 'View ' + customer.name + "'s experience" : experience?.error ? 'Resume ' + customer.name + "'s experience" : 'Start ' + customer.name + "'s experience"}<ArrowRight size={14} />
           </button>
@@ -271,9 +265,10 @@ export default function AgentLab() {
         </div>
       </article>;
     })}</div>
+    {ranking.error && <p className="error-text" role="alert">Current ranking could not refresh: {ranking.error} Any previous edit remains a snapshot.</p>}
     <p className="experience-send-note">Starting an experience sends that customer's personal edit and interactive item cards to your connected Telegram chat.</p>
     {customerId && experiences[customerId]?.phase && !experiences[customerId]?.error && <section className="experience-progress" role="status"><div className="experience-progress-dot" /><div><strong>{phaseCopy[experiences[customerId].phase!]}</strong><p>{experiences[customerId].phase === 'accepted' ? 'Their Ambassador is ready for the next question. Open Telegram to explore the edit.' : 'The Ambassador is working with this customer’s profile and current catalog.'}</p></div></section>}
-    {customerId && experiences[customerId]?.receipt && reasoning?.status === 'ready' && reasoning.result && <section className="experience-result"><div className="section-heading"><h2>{brain?.profile.name.split(' ')[0]}'s personal edit</h2><span className="muted-small">Explore these picks in Telegram</span></div><div className="experience-item-grid">{reasoning.result.candidateRationales.slice(0, 3).map((candidate) => {
+    {customerId && experiences[customerId]?.receipt && reasoning?.status === 'ready' && reasoning.result && <section className="experience-result"><div className="section-heading"><h2>{brain?.profile.name.split(' ')[0]}'s original experience edit</h2><span className="muted-small">Prepared snapshot · task v{task?.version}</span></div><div className="experience-item-grid">{reasoning.result.candidateRationales.slice(0, 3).map((candidate) => {
       const product = products.find((item) => item.id === candidate.productId);
       const visual = productVisuals[candidate.productId];
       return <article className="experience-item" key={candidate.productId}>{visual?.imageUrl && <img src={visual.imageUrl} alt={visual.imageAlt} />}<div><h3>{product?.name ?? candidate.productId}</h3><strong>${(candidate.priceCents / 100).toFixed(2)}</strong><p>{candidate.rationale}</p></div></article>;

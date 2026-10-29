@@ -851,6 +851,20 @@ The shared command DTO is in `src/contracts/index.ts`. The worker uses existing
 authorization and supervised round-robin execution. No hosted channel rollout,
 MCP/A2A expansion or autonomous preference extraction is implied.
 
+### Recommendation explanation identity (internal provider repair, 2026-10-29)
+
+The private model response pairs each rationale with an opaque reference supplied
+for that candidate. Require the complete exact reference set with no duplicates,
+unknown or missing references, then restore server-owned order, product identity
+and prices. The introduction uses the same bound top-candidate rationale as its
+card. Reject a rationale that names a different supplied candidate's full catalog
+name after Unicode/case/punctuation normalization. This bounds the observed
+identity mismatch; it does not establish general factual verification of prose.
+Known invalid bindings settle as a failed model result with a finite safe error
+category, while uncertain provider outcomes retain existing recovery semantics.
+The public persisted reasoning DTO is unchanged. Existing historical receipts
+are preserved, never silently regenerated or rewritten.
+
 ### Explicit recommendation feedback (additive local ADR, 2026-10-29)
 
 This local first-party slice makes explicit customer votes influence storefront,

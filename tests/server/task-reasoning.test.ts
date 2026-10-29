@@ -65,6 +65,10 @@ describe('bounded persisted task reasoning', () => {
     const outcome = await generateTaskReasoning(principal, taskId, input);
     expect(outcome).toMatchObject({ status: 'unknown', errorCode: 'OPENAI_RESULT_UNKNOWN' });
   });
+  it('records a candidate reference mismatch as known invalid model output', async () => {
+    mocks.generate.mockRejectedValue(new AppError('INVALID_INPUT', 'Invalid output.', { reason: 'candidate_reference_mismatch' }));
+    expect(await generateTaskReasoning(principal, taskId, input)).toMatchObject({ status: 'failed', errorCode: 'OPENAI_CANDIDATE_REFERENCE_MISMATCH' });
+  });
   it('rechecks the task before commit and performs no fallback on changed state', async () => {
     mocks.task.mockResolvedValueOnce(task).mockResolvedValue({ ...task, version: 3 });
     const outcome = await generateTaskReasoning(principal, taskId, input);

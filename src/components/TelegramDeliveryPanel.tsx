@@ -5,8 +5,8 @@ import { RefreshCw, Send } from 'lucide-react';
 import type { LocalTelegramConnectionStatus, LocalTelegramPreview, LocalTelegramReceipt } from '@/contracts';
 import { errorMessage, getTelegramOutreachDelivery, getTelegramOutreachPreview, getTelegramConfiguration, sendTelegramOutreach, type CustomerAgentTaskView } from '@/lib/api-client';
 import { getTelegramSendKey } from '@/lib/client/telegram-send-key';
-import { safeTelegramImage, telegramCardRows, verifyTelegramPreview } from '@/lib/client/telegram-preview';
-import styles from './TelegramDeliveryPanel.module.css';
+import { verifyTelegramPreview } from '@/lib/client/telegram-preview';
+import { TelegramProductCardPreview } from './TelegramProductCardPreview';
 import { telegramDeliveryCopy } from '@/lib/client/telegram-delivery';
 
 type Props = { sessionScope?: string; customerScope?: string; task: CustomerAgentTaskView; customerName: string; disabled: boolean; onBusyChange: (busy: boolean) => void };
@@ -71,7 +71,7 @@ function TelegramDeliverySession({ task, customerScope, customerName, disabled, 
     <div className="panel-heading"><div><div className="eyebrow">TELEGRAM</div><h3>Send {customerName}'s message</h3></div><button className="button button-secondary" type="button" disabled={busy || disabled} onClick={() => void perform('connection')}><RefreshCw size={14} />{activeAction === 'connection' ? 'Checking…' : 'Check connection'}</button></div>
     <p>{target ? 'Connected chat: ' + target + '. ' : ''}Preview the message and task controls before sending.</p>
     {preview ? <><div className="outreach-message"><p>{preview.message}</p></div>{preview.buttons.length > 0 && <div className="telegram-button-preview" aria-label="Telegram task button preview">{preview.buttons.map((button) => <span key={button.sourceComponentId} className="tag">{button.label}</span>)}</div>}</> : <p role="status">{error ? 'A verified message preview is unavailable.' : 'Loading the message preview…'}</p>}
-    {preview?.productCards && preview.productCards.length > 0 && <><div className={styles.cards} aria-label="Telegram product card preview">{preview.productCards.map((card) => <article className={styles.card} key={card.productId}>{safeTelegramImage(card.imageUrl) && <img src={card.imageUrl} alt={card.imageAlt} />}<div className={styles.content}><h4>{card.productName}</h4><span className={styles.price}>{new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(card.priceCents / 100)}</span><p>{card.rationale}</p>{card.feedbackValue && <p>Saved choice: {card.feedbackValue === 'more_like_this' ? 'More like this' : 'Not for me'}</p>}<div className={styles.rows}>{telegramCardRows(card).map((row, index) => <div className={styles.row} key={index}>{row.map((button) => <span className={styles.chip} key={button.sourceComponentId}>{button.label}</span>)}</div>)}</div></div></article>)}</div><p className={styles.note}>Card preview · Customers use these controls in Telegram. Choose this records interest; purchasing requires a separate confirmation.</p></>}
+    {preview && <TelegramProductCardPreview preview={preview} />}
     {config && <p className="telegram-connection-state">{config.configured && config.enabled ? 'Telegram bot connected.' : !config.enabled ? 'Telegram sending is not enabled.' : 'Telegram bot needs configuration.'}</p>}
     {!config && <p>Check the connection before sending.</p>}
     {config && !config.configured && config.missing.length > 0 && <p>Missing: {config.missing.join(', ')}.</p>}

@@ -15,7 +15,7 @@ afterEach(async () => { await act(async () => root.unmount()); container.remove(
 it('shows persisted latest requests read-only and requires complete acceptance references', async () => {
   fetchMock.mockResolvedValue(ok('maya', [command('queued'), { ...command('working', 'running'), step: 'reasoning' }, { ...command('complete', 'accepted'), taskId: 'fresh-task', taskVersion: 2, reasoningReceiptId: 'reasoning', deliveryReceiptId: 'delivery' }, command('incomplete', 'accepted'), command('attention', 'needs_attention'), { ...command('unknown'), state: 'future_state' as never }]));
   await render(); expect(container.textContent).toContain('Queued'); expect(container.textContent).toContain('Personalized reasoning is in progress'); expect(container.textContent).toContain('Accepted by Telegram'); expect(container.textContent?.match(/Status not confirmed/g)).toHaveLength(2); expect(container.textContent).toContain('Needs attention'); expect(container.textContent).toContain('Delivery and read receipts are not available');
-  expect(container.querySelectorAll('a')).toHaveLength(0); expect(Array.from(container.querySelectorAll('button')).map((button) => button.textContent)).toEqual(['Refresh status']); expect(fetchMock.mock.calls.every(([, input]) => input.method === 'GET')).toBe(true);
+  expect(container.querySelectorAll('a')).toHaveLength(0); expect(Array.from(container.querySelectorAll('button')).map((button) => button.textContent)).toEqual(['Refresh status', 'View sent edit']); expect(fetchMock.mock.calls.every(([, input]) => input.method === 'GET')).toBe(true);
 });
 it('discards late reads for another customer and another persona', async () => {
   let releaseMaya!: (value: Response) => void; let releaseOperator!: (value: Response) => void;
