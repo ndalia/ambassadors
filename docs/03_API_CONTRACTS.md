@@ -458,6 +458,56 @@ instead of silently falling back to an inline send.
 
 ### Commerce read endpoints (continued)
 
+### Customer-owned Telegram connections (additive ADR, 2026-10-28)
+
+The integrator approves `TelegramContactPurpose`, `TelegramContact`,
+`TelegramConnectionWorkspace` and `TelegramLinkIssue`. This slice remains local:
+the existing portal cookie identifies the customer and every route additionally
+requires the displayed `customerId` to match it. Mutations retain same-origin
+checks. DTOs never contain chat IDs, private Telegram names, phone numbers,
+challenge digests, bot tokens or recoverable destinations.
+
+| Endpoint | Input / result |
+|---|---|
+| `GET /api/portal/telegram?customerId=:id` | `Result<TelegramConnectionWorkspace>`; pending metadata is visible only to its originating browser |
+| `POST /api/portal/telegram/links` | `{ customerId, purpose, expectedContactRevision: number \| null, idempotencyKey }` → `Result<TelegramLinkIssue>` once |
+| `POST /api/portal/telegram/links/:id/confirm` | `{ customerId, expectedContactRevision: number \| null, idempotencyKey }` → `Result<TelegramConnectionWorkspace>` |
+| `POST /api/portal/telegram/contacts/:id/revoke` | `{ customerId, expectedRevision, idempotencyKey }` → `Result<TelegramConnectionWorkspace>` |
+| `POST /api/portal/telegram/contacts/:id/purpose` | `{ customerId, purpose, expectedRevision, idempotencyKey }` → `Result<TelegramConnectionWorkspace>` |
+
+Issuance creates a 32-byte base64url challenge, stores only its digest and expires
+it after ten minutes. A dedicated random HttpOnly, SameSite=Strict cookie scoped
+to `/api/portal/telegram` binds the browser; persist only its digest. This binding
+survives ordinary portal cookie rotation. Same-key issuance replay returns
+`CONFLICT` with reason `CREDENTIAL_ALREADY_ISSUED` and non-secret pending metadata;
+the deep link is neither persisted nor returned twice. Changed input or browser
+binding with the same key conflicts. A fresh issuance supersedes earlier pending
+challenges without changing an active contact.
+
+Only a matching private `/start` proof from the same Telegram sender/chat may
+verify a live challenge for the configured bot. Verification cannot activate a
+contact. The originating browser must explicitly confirm the verified challenge,
+with current customer and contact revision, before activation. First proof wins;
+same-chat replay is harmless and a different chat cannot replace it. Expired,
+superseded, group-chat, mismatched-sender and unbound `/start` messages cannot bind
+an identity. The existing single update cursor processes starts and callbacks.
+
+Contacts have monotonic revisions across relink, purpose changes and revocation.
+There is at most one active customer-linked owner of each bot/private chat.
+Only explicit local `shared_demo` records for Maya/Jordan/Priya may share the
+configured demonstration recipient. Labels are generic: “Your connected private
+Telegram chat” or “Workspace Telegram chat.” Revocation never restores a global
+recipient fallback. Effective permission intersects contact purpose, current
+customer messaging preference, profile consent and workflow policy; connecting
+does not change those preferences.
+
+Jobs, send receipts and callback bindings snapshot contact identity and revision.
+Current bindings are checked before model/provider effects and callback mutations.
+Relink, revoke or purpose change invalidates old pending work instead of retargeting
+it; historical accepted receipts remain historical evidence. Existing unbound
+queued jobs are explicitly skipped. Installation performs no implicit migration
+of arbitrary customers into the configured recipient.
+
 | Endpoint | Returns | Owner |
 |---|---|---|
 | `GET /api/v1/customers` | `Result<Customer[]>` | A |

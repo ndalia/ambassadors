@@ -8,7 +8,8 @@ end $$;
 create schema if not exists ambassadors_local_workflow_jobs;
 revoke all on schema ambassadors_local_workflow_jobs from public,anon,authenticated;
 grant usage on schema ambassadors_local_workflow_jobs to service_role;
-create table if not exists ambassadors_local_workflow_jobs.config(id boolean primary key default true check(id),enabled boolean not null default false);
+create table if not exists ambassadors_local_workflow_jobs.config(id boolean primary key default true check(id),enabled boolean not null default false,bot_digest text);
+alter table ambassadors_local_workflow_jobs.config add column if not exists bot_digest text;
 insert into ambassadors_local_workflow_jobs.config(id,enabled) values(true,false) on conflict do nothing;
 create table if not exists ambassadors_local_workflow_jobs.jobs(
   id uuid primary key default gen_random_uuid(),org_id text not null,customer_id text not null,order_id uuid not null,source_receipt_id uuid not null,source_run_id uuid not null,
@@ -17,10 +18,14 @@ create table if not exists ambassadors_local_workflow_jobs.jobs(
   step text not null default 'queued' check(step in ('queued','preparing','reasoning','delivery','done')),
   version integer not null default 1,attempt integer not null default 0,fence bigint not null default 0,lease_owner uuid,lease_until timestamptz,
   model_started boolean not null default false,delivery_started boolean not null default false,effect_inflight boolean not null default false,
+  contact_id uuid,contact_revision integer,contact_purpose text check(contact_purpose in ('transactional','transactional_and_proactive')),
   checkpoint_data jsonb not null default '{}'::jsonb,reason_code text,reason text,
   created_at timestamptz not null default clock_timestamp(),updated_at timestamptz not null default clock_timestamp(),
   unique(org_id,source_receipt_id,workflow_id)
 );
+alter table ambassadors_local_workflow_jobs.jobs add column if not exists contact_id uuid;
+alter table ambassadors_local_workflow_jobs.jobs add column if not exists contact_revision integer;
+alter table ambassadors_local_workflow_jobs.jobs add column if not exists contact_purpose text;
 alter table ambassadors_local_workflow_jobs.jobs add column if not exists recovery_checked_at timestamptz;
 create table if not exists ambassadors_local_workflow_jobs.dispatches(
   source_receipt_id uuid primary key references public.action_receipts(id) on delete cascade,
@@ -64,7 +69,7 @@ returns void language sql security invoker set search_path=pg_catalog as $$
 $$;
 create or replace function ambassadors_local_workflow_jobs.context(j ambassadors_local_workflow_jobs.jobs)
 returns jsonb language sql stable security invoker set search_path=pg_catalog as $$
-  select jsonb_build_object('job',ambassadors_local_workflow_jobs.dto(j),'fence',j.fence,'leaseOwner',j.lease_owner,
+  select jsonb_build_object('job',ambassadors_local_workflow_jobs.dto(j)||jsonb_strip_nulls(jsonb_build_object('contactId',j.contact_id,'contactRevision',j.contact_revision,'contactPurpose',j.contact_purpose)),'fence',j.fence,'leaseOwner',j.lease_owner,
     'leaseUntil',j.lease_until,'data',j.checkpoint_data,'modelStarted',j.model_started,'deliveryStarted',j.delivery_started,'effectInflight',j.effect_inflight);
 $$;
 create or replace function ambassadors_local_workflow_jobs.lock_owned(p_id uuid,p_owner uuid,p_fence bigint)
@@ -79,7 +84,7 @@ begin
 end $$;
 create or replace function ambassadors_local_workflow_jobs.enqueue_receipt()
 returns trigger language plpgsql security invoker set search_path=pg_catalog,public as $$
-declare o public.orders%rowtype;r record;j ambassadors_local_workflow_jobs.jobs%rowtype;consent boolean;pref text;code text;why text;
+declare o public.orders%rowtype;r record;j ambassadors_local_workflow_jobs.jobs%rowtype;consent boolean;pref text;code text;why text;contact jsonb;bot_digest text;intent text;
 begin
   select * into o from public.orders where id=new.order_id and org_id=new.org_id;
   if not found or o.status<>'simulated_completed' or o.run_id<>new.run_id or new.dto->>'runId' is distinct from new.run_id::text
@@ -93,14 +98,19 @@ begin
   -- Operator completion updates agent_runs after this insert; order/receipt bindings are authoritative here.
   select c.consented,coalesce(x.message_preference,'proactive') into consent,pref from public.customers c
     left join ambassadors_local_context.profiles x on x.customer_id=c.id and x.org_id=c.org_id where c.id=o.customer_id and c.org_id=o.org_id;
+  select c.bot_digest into bot_digest from ambassadors_local_workflow_jobs.config c where c.id;
   for r in select id,revision,enabled from ambassadors_local_workflows.rules where id in ('purchase_confirmation','personalized_followup') order by id loop
+    intent:=case when r.id='personalized_followup' then 'proactive' else 'transactional' end;
+    contact:=case when bot_digest ~ '^[a-f0-9]{64}$' then public.ambassadors_local_telegram_contact_resolve(new.org_id,o.customer_id,bot_digest,intent) else null end;
     code:=case when not coalesce(consent,false) then 'CONSENT_WITHDRAWN' when not r.enabled then 'WORKFLOW_DISABLED'
-      when pref='none' or (r.id='personalized_followup' and pref<>'proactive') then 'CONTACT_POLICY' else null end;
+      when pref='none' or (r.id='personalized_followup' and pref<>'proactive') then 'CONTACT_POLICY'
+      when contact is null then 'CONTACT_UNBOUND' else null end;
     why:=case code when 'CONSENT_WITHDRAWN' then 'Customer consent was unavailable when the purchase completed.'
-      when 'WORKFLOW_DISABLED' then 'This workflow was disabled when the purchase completed.' when 'CONTACT_POLICY' then 'The contact preference excluded this workflow when the purchase completed.' else null end;
-    insert into ambassadors_local_workflow_jobs.jobs(org_id,customer_id,order_id,source_receipt_id,source_run_id,workflow_id,rule_revision,state,step,reason_code,reason)
+      when 'WORKFLOW_DISABLED' then 'This workflow was disabled when the purchase completed.' when 'CONTACT_POLICY' then 'The contact preference excluded this workflow when the purchase completed.'
+      when 'CONTACT_UNBOUND' then 'No current Telegram contact was bound when the purchase completed.' else null end;
+    insert into ambassadors_local_workflow_jobs.jobs(org_id,customer_id,order_id,source_receipt_id,source_run_id,workflow_id,rule_revision,state,step,reason_code,reason,contact_id,contact_revision,contact_purpose)
       values(new.org_id,o.customer_id,o.id,new.id,new.run_id,r.id,r.revision,case when code is null then 'queued' else 'skipped' end,
-        case when code is null then 'queued' else 'done' end,code,why) on conflict do nothing returning * into j;
+        case when code is null then 'queued' else 'done' end,code,why,(contact->>'id')::uuid,(contact->>'revision')::integer,contact->>'purpose') on conflict do nothing returning * into j;
     if found then perform ambassadors_local_workflow_jobs.event(j,case when code is null then 'queued' else 'skipped' end,coalesce(why,'Completed purchase queued this workflow.')); end if;
   end loop;
   return new;
@@ -113,15 +123,18 @@ create or replace function ambassadors_local_workflow_jobs.delivery_proven(j amb
 returns boolean language sql stable security invoker set search_path=pg_catalog as $$
   select case when j.workflow_id='purchase_confirmation' then exists(
     select 1 from ambassadors_local_workflows.deliveries d where d.org_id=j.org_id and d.customer_id=j.customer_id
-      and d.receipt_id=j.source_receipt_id and d.workflow_id=j.workflow_id and d.status='accepted' and d.message_id is not null)
+      and d.receipt_id=j.source_receipt_id and d.workflow_id=j.workflow_id and d.status='accepted' and d.message_id is not null
+      and d.contact_id=j.contact_id and d.contact_revision=j.contact_revision and d.contact_purpose=j.contact_purpose)
   else exists(select 1 from ambassadors_local_telegram.receipts d where d.org_id=j.org_id and d.customer_id=j.customer_id
     and d.task_id=(j.checkpoint_data->>'taskId')::uuid and d.task_version=(j.checkpoint_data->>'taskVersion')::integer
     and d.idempotency_key='job-'||j.id::text||'-telegram' and d.message_id is not null
+      and d.contact_id=j.contact_id and d.contact_revision=j.contact_revision and d.contact_purpose=j.contact_purpose
     and d.status in ('sending','accepted','unknown')
     and jsonb_array_length(coalesce(j.checkpoint_data->'requiredProductIds','[]'::jsonb))>0
     and not exists(select 1 from jsonb_array_elements_text(j.checkpoint_data->'requiredProductIds') as required(product_id)
       where not exists(select 1 from ambassadors_local_telegram.children c where c.parent_id=d.id and c.org_id=j.org_id
         and c.customer_id=j.customer_id and c.task_id=d.task_id and c.task_version=d.task_version and c.chat_hash=d.chat_hash
+        and c.contact_id=d.contact_id and c.contact_revision=d.contact_revision and c.contact_purpose=d.contact_purpose
         and c.product_id=required.product_id and c.status='accepted' and c.message_id is not null))) end;
 $$;
 create or replace function public.ambassadors_local_workflow_jobs_claim(p_owner uuid,p_lease_seconds integer default 120)
@@ -130,6 +143,10 @@ declare j ambassadors_local_workflow_jobs.jobs%rowtype;ambiguous boolean;rr amba
 begin
   if p_owner is null or p_lease_seconds not between 30 and 180 then raise exception 'INVALID_INPUT'; end if;
   if not coalesce((select enabled from ambassadors_local_workflow_jobs.config where id),false) then return null; end if;
+  for j in select * from ambassadors_local_workflow_jobs.jobs where state='queued' and (contact_id is null or contact_revision is null or contact_purpose is null) for update skip locked loop
+    update ambassadors_local_workflow_jobs.jobs set state='skipped',step='done',reason_code='CONTACT_UNBOUND',reason='This queued workflow has no durable Telegram contact binding.',version=version+1,updated_at=clock_timestamp() where id=j.id returning * into j;
+    perform ambassadors_local_workflow_jobs.event(j,'skipped',j.reason);
+  end loop;
   for j in select * from ambassadors_local_workflow_jobs.jobs where (state='running' and lease_until<=clock_timestamp())
     or (state='needs_attention' and reason_code='EXPIRED_PROVIDER_STEP') order by (state='running') desc,recovery_checked_at nulls first,created_at for update skip locked limit 25 loop
     data:=j.checkpoint_data;proven:=ambassadors_local_workflow_jobs.delivery_proven(j);
@@ -174,7 +191,7 @@ begin
 end $$;
 create or replace function public.ambassadors_local_workflow_job_guard(p_id uuid,p_owner uuid,p_fence bigint,p_effect text default null)
 returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
-declare j ambassadors_local_workflow_jobs.jobs%rowtype;c public.customers%rowtype;r ambassadors_local_workflows.rules%rowtype;pref text;why text;linked uuid;
+declare j ambassadors_local_workflow_jobs.jobs%rowtype;c public.customers%rowtype;r ambassadors_local_workflows.rules%rowtype;pref text;why text;linked uuid;contact jsonb;bot_digest text;intent text;
 begin
   j:=ambassadors_local_workflow_jobs.lock_owned(p_id,p_owner,p_fence);
   if p_effect is not null and p_effect not in ('policy','model','delivery') then raise exception 'INVALID_INPUT'; end if;
@@ -182,10 +199,15 @@ begin
     select * into c from public.customers where id=j.customer_id and org_id=j.org_id for share;
     select * into r from ambassadors_local_workflows.rules where id=j.workflow_id for share;
     select message_preference into pref from ambassadors_local_context.profiles where org_id=j.org_id and customer_id=j.customer_id for share;
+    select cfg.bot_digest into bot_digest from ambassadors_local_workflow_jobs.config cfg where cfg.id;
+    intent:=case when j.workflow_id='personalized_followup' then 'proactive' else 'transactional' end;
+    contact:=case when bot_digest ~ '^[a-f0-9]{64}$' and j.contact_id is not null then public.ambassadors_local_telegram_contact_resolve(j.org_id,j.customer_id,bot_digest,intent,j.contact_id,j.contact_revision) else null end;
     pref:=coalesce(pref,'proactive');
     why:=case when not coalesce((select enabled from ambassadors_local_workflow_jobs.config where id),false) then 'The durable worker is disabled.'
       when c.id is null or not c.consented then 'Customer profile consent is unavailable.' when r.id is null or not r.enabled then 'The workflow is disabled.'
       when pref='none' then 'The customer has disabled messages.' when j.workflow_id='personalized_followup' and pref<>'proactive' then 'The customer permits transactional messages only.'
+      when j.contact_id is null or j.contact_revision is null then 'The workflow has no durable Telegram contact binding.'
+      when contact is null or contact->>'purpose' is distinct from j.contact_purpose then 'The Telegram contact changed or is no longer eligible.'
       when not exists(select 1 from public.action_receipts a join public.orders o on o.id=a.order_id and o.org_id=a.org_id
         where a.id=j.source_receipt_id and a.org_id=j.org_id and o.id=j.order_id and o.customer_id=j.customer_id and o.status='simulated_completed') then 'The source purchase is unavailable.' else null end;
     if why is not null then

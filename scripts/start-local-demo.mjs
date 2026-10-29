@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -62,6 +62,27 @@ function launchWorkflowWorker(env) {
   });
 }
 
+async function discoverTelegramBot(env) {
+  const token = env.TELEGRAM_BOT_TOKEN?.trim();
+  if (env.AMBASSADORS_LOCAL_TELEGRAM_ENABLED !== 'true' || !token || !/^\d{5,20}:[A-Za-z0-9_-]{20,120}$/.test(token)) return null;
+  const tokenBotId = token.slice(0, token.indexOf(':'));
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${token}/getMe`, {
+      method: 'GET', headers: { accept: 'application/json' }, signal: AbortSignal.timeout(5_000),
+    });
+    const payload = await response.json();
+    const id = payload?.result?.id;
+    const username = payload?.result?.username;
+    if (!response.ok || payload?.ok !== true || !Number.isSafeInteger(id) || String(id) !== tokenBotId
+      || typeof username !== 'string' || !/^[A-Za-z0-9_]{5,32}$/.test(username)) {
+      throw new Error('invalid Telegram bot identity');
+    }
+    return { username, botId: String(id) };
+  } catch {
+    throw new Error('Telegram bot identity verification failed; check the local bot token and network.');
+  }
+}
+
 async function waitFor(url) {
   for (let attempt = 0; attempt < 80; attempt++) {
     try { if ((await fetch(url)).ok) return; } catch {}
@@ -96,25 +117,37 @@ try {
   }
   sql(readFileSync(`${root}/scripts/local-customer-context.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-staff-agent.sql`, 'utf8'));
+  sql(readFileSync(`${root}/scripts/local-telegram-contacts.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-workflows.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-task-reasoning.sql`, 'utf8'));
+  const configuredChat = /^[1-9][0-9]{0,19}$/.test(localEnv.TELEGRAM_CHAT_ID ?? '') ? localEnv.TELEGRAM_CHAT_ID : null;
+  const configuredToken = localEnv.TELEGRAM_BOT_TOKEN?.trim();
+  const configuredTokenValid = Boolean(configuredToken && /^\d{5,20}:[A-Za-z0-9_-]{20,120}$/.test(configuredToken));
+  const configuredBotDigest = configuredTokenValid ? createHash('sha256').update(configuredToken).digest('hex') : null;
   // These private Telegram tables are installed even when polling is disabled because durable job functions reference them.
   sql(readFileSync(`${root}/scripts/local-outreach-telegram.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-telegram-shopping.sql`, 'utf8'));
   const durableWorkflowsEnabled = localEnv.AMBASSADORS_DURABLE_WORKFLOWS_ENABLED?.trim().toLowerCase() !== 'false';
   sql(readFileSync(`${root}/scripts/local-workflow-jobs.sql`, 'utf8'));
-  sql(`update ambassadors_local_workflow_jobs.config set enabled=${durableWorkflowsEnabled ? 'true' : 'false'} where id=true;`);
+  sql(`update ambassadors_local_workflow_jobs.config set enabled=${durableWorkflowsEnabled ? 'true' : 'false'},bot_digest=${configuredBotDigest ? `'${configuredBotDigest}'` : 'null'} where id=true;`);
   if (args.includes('--reset') || args.includes('--reset-only')) {
     const reset = spawnSync(process.execPath, ['scripts/reset-demo.mjs', '--confirm-demo-reset'], { cwd: root, env: { ...localEnv, AMBASSADORS_DEMO_DATABASE_URL: `postgresql://${encodeURIComponent(pgEnv.PGUSER)}@127.0.0.1:${pgPort}/${database}` }, stdio: 'inherit' });
     if (reset.status !== 0) throw new Error('Local demo reset failed.');
   }
+  if (configuredChat && configuredBotDigest) {
+    sql(`select public.ambassadors_local_telegram_contact_seed_demo('northline','${configuredBotDigest}','${configuredChat}');`);
+  }
   if (!args.includes('--reset-only')) {
+    const telegramBot = await discoverTelegramBot(localEnv);
     const secret = randomBytes(48).toString('base64url');
     const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
     const payload = Buffer.from(JSON.stringify({ role: 'service_role', exp: Math.floor(Date.now() / 1000) + 86400 })).toString('base64url');
     const unsigned = `${header}.${payload}`;
     const serviceToken = `${unsigned}.${createHmac('sha256', secret).update(unsigned).digest('base64url')}`;
     const env = { ...localEnv, AMBASSADORS_AUTH_MODE: 'local', AMBASSADORS_LOCAL_DEMO: 'true', AMBASSADORS_CONTEXT_LAYER_ENABLED: 'true', AMBASSADORS_DURABLE_WORKFLOWS_ENABLED: String(durableWorkflowsEnabled), AMBASSADORS_APP_ORIGIN: `http://127.0.0.1:${port}`, AMBASSADORS_SESSION_SECRET: randomBytes(48).toString('hex'), SUPABASE_URL: 'http://127.0.0.1:55433', SUPABASE_SERVICE_ROLE_KEY: serviceToken, AMBASSADORS_AGENT_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_AGENT_CUSTOMER_ID: 'maya', AMBASSADORS_AGENT_EXPIRES_AT: new Date(Date.now() + 86400000).toISOString(), AMBASSADORS_AGENT_ALLOW_PURCHASES: 'false', AMBASSADORS_POSTGREST_PORT: '55432', AMBASSADORS_PROXY_PORT: '55433', AMBASSADORS_TELEGRAM_WORKER_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_WORKFLOW_WORKER_TOKEN: randomBytes(48).toString('hex') };
+    delete env.TELEGRAM_BOT_USERNAME;
+    delete env.TELEGRAM_BOT_ID;
+    if (telegramBot) Object.assign(env, { TELEGRAM_BOT_USERNAME: telegramBot.username, TELEGRAM_BOT_ID: telegramBot.botId });
     launch(postgrest, [], { ...env, PGRST_DB_URI: `postgresql://${encodeURIComponent(pgEnv.PGUSER)}@127.0.0.1:${pgPort}/${database}`, PGRST_DB_SCHEMAS: 'public', PGRST_JWT_SECRET: secret, PGRST_SERVER_HOST: '127.0.0.1', PGRST_SERVER_PORT: '55432', PGRST_DB_POOL: '5' });
     launch(process.execPath, ['scripts/local-postgrest-proxy.mjs'], env);
     // PostgREST needs an authenticated check because no anonymous role is enabled.
@@ -126,7 +159,7 @@ try {
     launch(process.execPath, ['node_modules/next/dist/bin/next', 'dev', '--webpack', '--hostname', '127.0.0.1', '--port', port], env);
     await waitFor(`http://127.0.0.1:${port}/api/health`);
     if (durableWorkflowsEnabled) launchWorkflowWorker(env);
-    if (env.AMBASSADORS_LOCAL_TELEGRAM_ENABLED === 'true' && env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
+    if (env.AMBASSADORS_LOCAL_TELEGRAM_ENABLED === 'true' && env.TELEGRAM_BOT_TOKEN) {
       launch(process.execPath, ['scripts/telegram-poll.mjs'], env);
     }
     console.log(`\nAmbassadors is ready: http://127.0.0.1:${port}\nAll purchases are simulated. Database state persists between restarts.\nReset: npm run demo -- --reset-only\n`);

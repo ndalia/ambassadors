@@ -8,7 +8,7 @@ A committed commerce receipt atomically creates one decision per purchase workfl
 
 Acceptance: worker stopped during purchase, process restart, concurrent claims, operator-completed order, stale-worker fencing, policy withdrawal before delivery, ambiguous send, and foreign-customer access. Verify SQL records, API results and visible UI agree.
 
-Verified locally on 2026-10-28: checkout completed with the worker paused; both queued decisions survived storefront refresh. Resuming produced one accepted confirmation, one saved ready model result and one accepted introduction with three accepted product cards, all on attempt one. Killing the idle worker caused the launcher to replace it while the app remained healthy; receipt counts did not change. SQL rollback regression covers the operator completion path, fencing, policy/flag changes and ambiguous outcomes; a two-process database check demonstrated distinct concurrent claims. The combined suite passed 700 tests with 107 environment-dependent skips, plus typecheck and production build. A separate clean-database bootstrap attempt could not start PostgreSQL because the sandbox denied shared-memory allocation; no live database was reset.
+Verified locally on 2026-10-28: checkout completed with the worker paused; both queued decisions survived storefront refresh. Resuming produced one accepted confirmation, one saved ready model result and one accepted introduction with three accepted product cards, all on attempt one. Killing the idle worker caused the launcher to replace it while the app remained healthy; receipt counts did not change. SQL rollback regression covers the operator completion path, fencing, policy/flag changes and ambiguous outcomes; a two-process database check demonstrated distinct concurrent claims. The combined suite passed 700 tests with 107 environment-dependent skips, plus typecheck and production build. A separate clean-database bootstrap attempt could not start PostgreSQL because the local system had exhausted PostgreSQL shared-memory allocation capacity, including with an escalated disposable PostgreSQL 17 attempt; no live database was reset.
 
 ## Cycle 2 — Customer-owned channel identity
 
@@ -16,14 +16,29 @@ Replace the single configured demo recipient with explicit verified customer-to-
 
 Acceptance: two customer bindings route to distinct verified conversations, relinking/unlinking invalidates old queued work, forged/expired linking challenges fail, and shared demo-chat behavior remains explicit and bounded.
 
+Verified locally on 2026-10-28: the private schema installs twice; four rollback-only SQL groups pass for linking, workflow authorization, actual parent/child reservations and callbacks, and durable jobs. The Node 24 suite passes 726 tests with 108 environment-dependent skips; typecheck and production build pass. Mounted UI tests reproduce StrictMode and lost-response recovery. In the running storefront, Priya's connection purpose was narrowed and restored, and Alex did not inherit the shared recipient. The user completed Alex's real private `/start` proof and browser confirmation; the stored contact is active and verified. Alex's existing transactional-only message preference remained unchanged. Connecting created no new workflow jobs or outgoing messages. Distinct destination routing and stale binding denial are covered with synthetic contacts; two live customer conversations were not exercised.
+
 ## Cycle 3 — Complete support recovery
 
-Turn shipment recovery from a preview into an order-bound case: explicit delay event, matching alternatives, versioned manager decision, durable notification, fresh customer purchase consent, and a simulated replacement receipt. Revalidate price, stock, budget and contact permission; edits invalidate approval.
+Turn shipment recovery from a preview into an order-bound case: explicit delay event, matching alternatives, versioned manager decision, durable notification, fresh customer purchase consent, and a discounted simulated purchase receipt. Start with one same-color product, a fixed ten-percent offer, quantity one and online fulfillment. Revalidate price, stock, budget and contact permission; edits invalidate approval. The promotional offer requires proactive contact permission and the customer explicitly approves its final price.
 
-Acceptance: create/replay delay event, approve/reject only as manager, concurrent/stale decisions, price or inventory changes, revoked contact/consent, idempotent replacement and evidence-backed case closure.
+Acceptance: create/replay delay event for an explicit completed order, approve/reject only as a separate manager, concurrent/stale decisions, price or inventory changes, revoked contact/consent, idempotent discounted checkout and evidence-backed case closure. Approved offer pricing must be resolved inside canonical commerce from the consent binding; never alter catalog prices or trust caller-supplied discounts.
 
 ## Review loop
 
 For each cycle: inspect the owning source, agree the smallest additive contract, implement in owned paths, run meaningful negative and interruption tests, inspect the actual UI, obtain an independent Astra review, repair concrete findings, and commit/push/merge the verified slice. Keep the existing demonstration working between cycles.
 
 Hosting, production identity/channel onboarding, merchant/carrier integrations and real payment processing require their own verified rollout. A completed local slice does not establish those capabilities.
+
+## Bar for a merchant pilot
+
+The product should close one useful loop for a real merchant before expanding the number of agents or channels:
+
+1. Import a merchant's catalog, stock, customer choices and order events through one authenticated integration. Verify event signatures, deduplicate deliveries, show source timestamps and reconcile missed events.
+2. Authenticate staff and customers without local persona switching. Derive organization and role on the server, test tenant isolation, and keep an audit trail of every permission or policy change.
+3. Route messages through verified customer-owned contacts. Support opt-out, contact changes, retention limits and deletion; do not turn a support contact into marketing permission.
+4. Complete one support action and one sales action through approved merchant tools. Persist the proposal, decision, current price/stock checks, execution receipt and customer-visible result.
+5. Measure outcomes against a baseline: successful resolutions, time to resolution, operator workload, recommendation choice rate, opt-outs and per-outcome model/message cost. Attribute metrics to actual receipts; separate fixture benchmarks from merchant outcomes.
+6. Operate through failures: queue-age/error alerts, safe retry controls, dead-letter review, provider timeouts, backup/restore drills and a reproducible rollback. Test the supported hosted topology independently of the local launcher.
+
+The distinguishing behavior is observable in the loop: a support event changes what the customer should receive, sales uses their actual current context, and a human's successful resolution can become a narrowly reviewed reusable procedure. More dashboard pages or model calls do not prove that behavior.

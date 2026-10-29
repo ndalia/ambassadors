@@ -22,6 +22,13 @@ create table if not exists ambassadors_local_workflows.deliveries (
   result_json jsonb,message_id text,created_at timestamptz not null default clock_timestamp(),updated_at timestamptz not null default clock_timestamp(),
   unique(org_id,workflow_id,receipt_id)
 );
+alter table ambassadors_local_workflows.deliveries add column if not exists contact_id uuid;
+alter table ambassadors_local_workflows.deliveries add column if not exists contact_revision integer;
+alter table ambassadors_local_workflows.deliveries add column if not exists contact_purpose text check(contact_purpose in ('transactional','transactional_and_proactive'));
+alter table ambassadors_local_workflows.deliveries add column if not exists bot_digest text;
+-- Historical provider evidence is immutable; old pending work has no authority to choose a new destination.
+update ambassadors_local_workflows.deliveries set status='skipped',reason='This pending delivery has no durable Telegram contact binding.',updated_at=clock_timestamp()
+  where status='sending' and (contact_id is null or contact_revision is null or contact_purpose is null or bot_digest is null);
 create table if not exists ambassadors_local_workflows.manual_runs (
   id uuid primary key default gen_random_uuid(),org_id text not null,actor_id text not null,customer_id text not null,idempotency_key text not null,
   status text not null check(status in ('running','accepted','failed','unknown','skipped')),task_id uuid,receipt_id uuid,reason text,
@@ -65,7 +72,7 @@ returns void language plpgsql security invoker set search_path=pg_catalog,public
 declare r ambassadors_local_workflows.manual_runs%rowtype;
 begin
   if p_org is distinct from 'northline' or p_actor not in ('operator_demo','manager_demo') then raise exception 'UNAUTHORIZED'; end if;
-  if p_status not in ('accepted','failed','unknown') then raise exception 'INVALID_INPUT'; end if;
+  if p_status not in ('accepted','failed','unknown','skipped') then raise exception 'INVALID_INPUT'; end if;
   select * into r from ambassadors_local_workflows.manual_runs where id=p_id and org_id=p_org and actor_id=p_actor for update;
   if not found then raise exception 'NOT_FOUND'; end if;
   if r.status<>'running' then return; end if;
@@ -118,11 +125,13 @@ begin
     'followupsAccepted',(select count(*) from public.agent_events where org_id=p_org and event_type='workflow_accepted' and redacted_data->>'workflowId'='personalized_followup' and created_at>=clock_timestamp()-interval '24 hours'),
     'failedDeliveries',(select count(*) from public.agent_events where org_id=p_org and event_type in ('workflow_failed','workflow_unknown') and created_at>=clock_timestamp()-interval '24 hours'));
 end $$;
-create or replace function public.ambassadors_local_workflow_reserve(p_org text,p_customer text,p_workflow text,p_receipt uuid,p_chat_hash text)
+drop function if exists public.ambassadors_local_workflow_reserve(text,text,text,uuid,text);
+create or replace function public.ambassadors_local_workflow_reserve(p_org text,p_customer text,p_workflow text,p_receipt uuid,p_chat_hash text,p_contact_id uuid,p_contact_revision integer,p_contact_purpose text)
 returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
-declare r ambassadors_local_workflows.deliveries%rowtype;rule ambassadors_local_workflows.rules%rowtype;o record;pref text;why text;is_new boolean:=false;
+declare r ambassadors_local_workflows.deliveries%rowtype;rule ambassadors_local_workflows.rules%rowtype;contact_row ambassadors_local_contacts.contacts%rowtype;o record;pref text;why text;is_new boolean:=false;
 begin
   if p_org is distinct from 'northline' then raise exception 'UNAUTHORIZED'; end if;
+  if p_contact_purpose is not null and p_contact_purpose not in ('transactional','transactional_and_proactive') then raise exception 'INVALID_INPUT'; end if;
   select ord.id,ord.product_id,ord.quantity,ord.total_cents,c.name,c.consented,p.name as product_name into o
     from public.action_receipts a join public.orders ord on ord.id=a.order_id and ord.org_id=a.org_id
     join public.customers c on c.id=ord.customer_id and c.org_id=ord.org_id
@@ -132,21 +141,30 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('workflow:'||p_workflow||':'||p_receipt::text,0));
   select * into r from ambassadors_local_workflows.deliveries where org_id=p_org and workflow_id=p_workflow and receipt_id=p_receipt for update;
   if found then
-    if r.customer_id<>p_customer or r.chat_hash<>p_chat_hash then raise exception 'CONFLICT'; end if;
+    if r.customer_id<>p_customer then raise exception 'CONFLICT'; end if;
+    if r.status='sending' and (r.contact_id is distinct from p_contact_id or r.contact_revision is distinct from p_contact_revision
+      or r.contact_purpose is distinct from p_contact_purpose or r.chat_hash is distinct from p_chat_hash) then
+      raise exception 'CONFLICT';
+    end if;
   else
     select * into rule from ambassadors_local_workflows.rules where id=p_workflow for share;
     if not found then raise exception 'NOT_FOUND'; end if;
     select coalesce((select message_preference from ambassadors_local_context.profiles where org_id=p_org and customer_id=p_customer),'proactive') into pref;
+    select * into contact_row from ambassadors_local_contacts.contacts where id=p_contact_id and org_id=p_org and customer_id=p_customer for share;
     why:=case when not o.consented then 'Profile consent is withdrawn.' when not rule.enabled then 'The workflow is disabled.'
-      when pref='none' then 'The customer has disabled messages.' when p_workflow='personalized_followup' and pref<>'proactive' then 'The customer permits transactional messages only.' else null end;
-    insert into ambassadors_local_workflows.deliveries(org_id,customer_id,workflow_id,receipt_id,order_id,chat_hash,status,reason)
-      values(p_org,p_customer,p_workflow,p_receipt,o.id,p_chat_hash,case when why is null then 'sending' else 'skipped' end,why) returning * into r;
+      when pref='none' then 'The customer has disabled messages.' when p_workflow='personalized_followup' and pref<>'proactive' then 'The customer permits transactional messages only.'
+      when contact_row.id is null or contact_row.status<>'active' or contact_row.revision is distinct from p_contact_revision or contact_row.purpose is distinct from p_contact_purpose
+        or encode(public.digest(contact_row.chat_id,'sha256'),'hex') is distinct from p_chat_hash then 'The Telegram contact changed or is not configured.'
+      when p_workflow='personalized_followup' and contact_row.purpose<>'transactional_and_proactive' then 'The Telegram contact permits transactional messages only.' else null end;
+    insert into ambassadors_local_workflows.deliveries(org_id,customer_id,workflow_id,receipt_id,order_id,chat_hash,status,reason,contact_id,contact_revision,contact_purpose,bot_digest)
+      values(p_org,p_customer,p_workflow,p_receipt,o.id,coalesce(p_chat_hash,''),case when why is null then 'sending' else 'skipped' end,why,p_contact_id,p_contact_revision,p_contact_purpose,contact_row.bot_digest) returning * into r;
     is_new:=true;
     perform public.ambassadors_emit_event(p_org,null,'workflow_'||case when why is null then 'triggered' else 'skipped' end,'brand_agent','ok','workflow.'||p_workflow,null,null,
       'A persisted purchase triggered an event-workflow decision.',jsonb_build_object('workflowId',p_workflow,'workflowReceiptId',r.id,'orderId',o.id,'status',r.status));
   end if;
   return jsonb_strip_nulls(jsonb_build_object('id',r.id,'workflowId',r.workflow_id,'orderId',r.order_id,'status',r.status,'reason',r.reason,'result',r.result_json,
-    'newlyReserved',is_new,'customerName',o.name,'productName',o.product_name,'productId',o.product_id,'quantity',o.quantity,'totalCents',o.total_cents));
+    'newlyReserved',is_new,'customerName',o.name,'productName',o.product_name,'productId',o.product_id,'quantity',o.quantity,'totalCents',o.total_cents,
+    'contactId',r.contact_id,'contactRevision',r.contact_revision,'contactPurpose',r.contact_purpose,'chatHash',r.chat_hash));
 end $$;
 create or replace function public.ambassadors_local_workflow_settle(p_org text,p_customer text,p_id uuid,p_status text,p_result jsonb,p_message_id text,p_reason text)
 returns void language plpgsql security invoker set search_path=pg_catalog,public as $$
@@ -162,7 +180,7 @@ begin
 end $$;
 create or replace function public.ambassadors_local_workflow_authorize(p_org text,p_customer text,p_id uuid)
 returns boolean language plpgsql security invoker set search_path=pg_catalog,public as $$
-declare r ambassadors_local_workflows.deliveries%rowtype;rule ambassadors_local_workflows.rules%rowtype;consent boolean;pref text;why text;
+declare r ambassadors_local_workflows.deliveries%rowtype;rule ambassadors_local_workflows.rules%rowtype;contact_row ambassadors_local_contacts.contacts%rowtype;consent boolean;pref text;why text;
 begin
   if p_org is distinct from 'northline' then raise exception 'UNAUTHORIZED'; end if;
   select * into r from ambassadors_local_workflows.deliveries where id=p_id and org_id=p_org and customer_id=p_customer for update;
@@ -172,8 +190,12 @@ begin
   select consented into consent from public.customers where org_id=p_org and id=p_customer for share;
   select message_preference into pref from ambassadors_local_context.profiles where org_id=p_org and customer_id=p_customer for share;
   pref:=coalesce(pref,'proactive');
+  select * into contact_row from ambassadors_local_contacts.contacts where id=r.contact_id and org_id=p_org and customer_id=p_customer for share;
   why:=case when not coalesce(consent,false) then 'Profile consent is withdrawn.' when not rule.enabled then 'The workflow is disabled.'
-    when pref='none' then 'The customer has disabled messages.' when r.workflow_id='personalized_followup' and pref<>'proactive' then 'The customer permits transactional messages only.' else null end;
+    when pref='none' then 'The customer has disabled messages.' when r.workflow_id='personalized_followup' and pref<>'proactive' then 'The customer permits transactional messages only.'
+    when contact_row.id is null or contact_row.status<>'active' or contact_row.revision is distinct from r.contact_revision or contact_row.purpose is distinct from r.contact_purpose
+      or contact_row.bot_digest is distinct from r.bot_digest or encode(public.digest(contact_row.chat_id,'sha256'),'hex') is distinct from r.chat_hash then 'The Telegram contact changed or is no longer active.'
+    when r.workflow_id='personalized_followup' and contact_row.purpose<>'transactional_and_proactive' then 'The Telegram contact permits transactional messages only.' else null end;
   if why is not null then
     update ambassadors_local_workflows.deliveries set status='skipped',reason=why,updated_at=clock_timestamp() where id=r.id;
     perform public.ambassadors_emit_event(p_org,null,'workflow_skipped','brand_agent','skipped','workflow.'||r.workflow_id,null,null,

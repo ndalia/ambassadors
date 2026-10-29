@@ -13,14 +13,27 @@ declare run uuid:=gen_random_uuid();ord uuid:=gen_random_uuid();receipt uuid:=ge
   return receipt;
 end $$;
 create temporary table proof(label text primary key,id uuid);
-update ambassadors_local_workflow_jobs.config set enabled=false;
+-- Isolate pre-existing local history inside this rollback-only transaction. The live
+-- database may contain accepted demo jobs from an earlier run.
+delete from ambassadors_local_workflow_jobs.events;
+delete from ambassadors_local_workflow_jobs.jobs;
+delete from ambassadors_local_workflow_jobs.dispatches;
+insert into ambassadors_local_contacts.contacts(org_id,customer_id,bot_digest,chat_id,mode,status,purpose,revision,verified_at)
+  values('northline','maya',repeat('a',64),'987654321','shared_demo','active','transactional_and_proactive',1,clock_timestamp())
+  on conflict(org_id,customer_id) do update set bot_digest=excluded.bot_digest,chat_id=excluded.chat_id,mode=excluded.mode,status=excluded.status,
+    purpose=excluded.purpose,revision=ambassadors_local_contacts.contacts.revision+1,verified_at=excluded.verified_at,updated_at=clock_timestamp();
+insert into ambassadors_local_context.profiles(customer_id,org_id,source,message_preference)
+  values('maya','northline','workflow-regression','proactive')
+  on conflict(customer_id) do update set message_preference='proactive';
+update ambassadors_local_workflow_jobs.config set enabled=false,bot_digest=repeat('a',64);
 insert into proof values('legacy',pg_temp.purchase());
 select pg_temp.assert((select mode='legacy' from ambassadors_local_workflow_jobs.dispatches where source_receipt_id=(select id from proof where label='legacy')),'disabled records permanent legacy choice');
 update ambassadors_local_workflow_jobs.config set enabled=true;
 select pg_temp.assert((public.ambassadors_local_workflow_job_dispatch('northline','maya',(select id from proof where label='legacy'))->>'mode')='legacy','reenable preserves old dispatch');
 select pg_temp.assert(not exists(select 1 from ambassadors_local_workflow_jobs.jobs),'no historical backfill');
 insert into proof values('active',pg_temp.purchase());
-select pg_temp.assert((select count(*)=2 from ambassadors_local_workflow_jobs.jobs where source_receipt_id=(select id from proof where label='active')),'two atomic jobs despite run not completed yet');
+select pg_temp.assert((select count(*)=2 and count(contact_id)=2 and count(contact_revision)=2 and count(contact_purpose)=2
+  from ambassadors_local_workflow_jobs.jobs where source_receipt_id=(select id from proof where label='active')),'two contact-bound atomic jobs despite run not completed yet');
 select pg_temp.assert((public.ambassadors_local_workflow_job_dispatch('northline','maya',(select id from proof where label='active'))->'jobs') @> '[{"workflowId":"purchase_confirmation"},{"workflowId":"personalized_followup"}]','dispatch returns saved jobs');
 update ambassadors_local_workflow_jobs.config set enabled=false;
 select pg_temp.assert((public.ambassadors_local_workflow_job_dispatch('northline','maya',(select id from proof where label='active'))->>'mode')='durable','disabled flag cannot steal durable receipt');
@@ -84,12 +97,12 @@ begin
   update ambassadors_local_workflow_jobs.jobs set state='cancelled' where source_receipt_id=receipt and workflow_id='purchase_confirmation';
   data:=jsonb_build_object('taskId',task,'taskVersion',2,'requiredProductIds',jsonb_build_array('tee-black-01'),'requiredCardCount',1);
   update ambassadors_local_workflow_jobs.jobs set state='running',step='delivery',delivery_started=true,effect_inflight=true,lease_owner=gen_random_uuid(),lease_until=clock_timestamp()-interval '1 second',checkpoint_data=data where id=j.id;
-  insert into ambassadors_local_telegram.receipts(id,org_id,customer_id,task_id,task_version,idempotency_key,fingerprint,chat_hash,status,message_id)
-    values(parent,'northline','maya',task,2,'job-'||j.id||'-telegram',repeat('a',64),repeat('b',64),'sending','intro-fixture');
-  insert into ambassadors_local_telegram.children(parent_id,org_id,customer_id,task_id,task_version,product_id,chat_hash,idempotency_key,fingerprint,status,message_id)
-    values(parent,'northline','maya',task,2,'cardigan-cream-01',repeat('b',64),'workflow-extra-'||parent,repeat('c',64),'accepted','extra-message');
-  insert into ambassadors_local_telegram.children(parent_id,org_id,customer_id,task_id,task_version,product_id,chat_hash,idempotency_key,fingerprint,status)
-    values(parent,'northline','maya',task,2,'tee-black-01',repeat('b',64),'workflow-unknown-'||parent,repeat('c',64),'unknown');
+  insert into ambassadors_local_telegram.receipts(id,org_id,customer_id,task_id,task_version,idempotency_key,fingerprint,chat_hash,contact_id,contact_revision,contact_purpose,status,message_id)
+    values(parent,'northline','maya',task,2,'job-'||j.id||'-telegram',repeat('a',64),encode(public.digest('987654321','sha256'),'hex'),j.contact_id,j.contact_revision,j.contact_purpose,'sending','intro-fixture');
+  insert into ambassadors_local_telegram.children(parent_id,org_id,customer_id,task_id,task_version,product_id,chat_hash,idempotency_key,fingerprint,contact_id,contact_revision,contact_purpose,status,message_id)
+    values(parent,'northline','maya',task,2,'cardigan-cream-01',encode(public.digest('987654321','sha256'),'hex'),'workflow-extra-'||parent,repeat('c',64),j.contact_id,j.contact_revision,j.contact_purpose,'accepted','extra-message');
+  insert into ambassadors_local_telegram.children(parent_id,org_id,customer_id,task_id,task_version,product_id,chat_hash,idempotency_key,fingerprint,contact_id,contact_revision,contact_purpose,status)
+    values(parent,'northline','maya',task,2,'tee-black-01',encode(public.digest('987654321','sha256'),'hex'),'workflow-unknown-'||parent,repeat('c',64),j.contact_id,j.contact_revision,j.contact_purpose,'unknown');
   perform public.ambassadors_local_workflow_jobs_claim(gen_random_uuid());
   perform pg_temp.assert((select state='needs_attention' from ambassadors_local_workflow_jobs.jobs where id=j.id),'unrelated accepted extra child cannot prove required delivery');
   update ambassadors_local_telegram.children set status='accepted',message_id='required-message' where parent_id=parent and product_id='tee-black-01';

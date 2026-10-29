@@ -7,11 +7,13 @@ import { getCustomer } from './repositories/reads';
 import * as agents from './agents/customer-agent';
 import { generateTaskReasoning, getOptionalTaskReasoning } from './agents/task-reasoning';
 import { createLocalOutreachTelegramService } from './notifications/local-outreach-telegram';
+import { resolveTelegramContact } from './notifications/telegram-contacts';
 import { reservePurchaseWorkflow, authorizePurchaseWorkflow, settlePurchaseWorkflow, sendPurchaseConfirmation } from './workflows';
 
 type Checkpoint = { taskId?: string; taskVersion?: number; reasoningReceiptId?: string; reasoningReady?: boolean;
   deliveryReceiptId?: string; requiredCardCount?: number; requiredProductIds?: string[]; workflowReceiptId?: string };
-type Claim = { job: WorkflowJob; fence: number; leaseOwner: string; data: Checkpoint; modelStarted: boolean; deliveryStarted: boolean; effectInflight: boolean };
+type JobWithContact = WorkflowJob & { contactId?: string | null; contactRevision?: number | null; contactPurpose?: string | null };
+type Claim = { job: JobWithContact; fence: number; leaseOwner: string; data: Checkpoint; modelStarted: boolean; deliveryStarted: boolean; effectInflight: boolean };
 class JobStopped extends Error {}
 
 export function durablePurchaseJobsEnabled(): boolean {
@@ -76,11 +78,32 @@ export async function processNextWorkflowJob(_request: Request): Promise<{ proce
       return { processed: true, jobId: id, state: claim.job.state };
     }
     const principal: Principal = { actorId: customer.id, customerId: customer.id, role: 'customer', orgId: ORG_ID, expiresAt: Date.now() + 3600000 };
+    const contactIntent = claim.job.workflowId === 'purchase_confirmation' ? 'transactional' : 'proactive';
+    const contactPurpose: 'transactional' | 'transactional_and_proactive' | null = claim.job.contactPurpose === 'transactional' || claim.job.contactPurpose === 'transactional_and_proactive'
+      ? claim.job.contactPurpose : null;
+    const expectedContact = claim.job.contactId && claim.job.contactRevision && contactPurpose
+      ? { contactId: claim.job.contactId, contactRevision: claim.job.contactRevision, contactPurpose } : null;
+    if (!expectedContact) {
+      await checkpoint('done', {}, 'skipped', 'CONTACT_UNBOUND', 'This queued workflow has no durable Telegram contact binding.');
+      return { processed: true, jobId: id, state: claim.job.state };
+    }
+    const currentContact = async () => {
+      if (!expectedContact) return null;
+      const contact = await resolveTelegramContact(principal.customerId!, contactIntent, { contactId: expectedContact.contactId, revision: expectedContact.contactRevision });
+      if (!contact || contact.id !== expectedContact.contactId || contact.revision !== expectedContact.contactRevision || contact.purpose !== expectedContact.contactPurpose) {
+        throw new AppError('CONSENT_REQUIRED', 'The Telegram contact changed before this workflow effect.');
+      }
+      return contact;
+    };
     const origin = process.env.AMBASSADORS_APP_ORIGIN!;
     const url = new URL(origin);
     const request = new Request(`${origin}/api/v1/workflow-jobs`, { method: 'POST', headers: { host: url.host, origin } });
     const key = `job-${id}`;
     const telegram = createLocalOutreachTelegramService({ resolvePrincipal: async () => principal,
+      ...(expectedContact ? { resolveContact: async (customer, purpose) => {
+        const contact = await resolveTelegramContact(customer, purpose === 'transactional' ? 'transactional' : 'proactive', { contactId: expectedContact.contactId, revision: expectedContact.contactRevision });
+        return contact && contact.id === expectedContact.contactId && contact.revision === expectedContact.contactRevision ? contact : null;
+      } } : {}),
       beforeEffect: () => guard('delivery'), afterEffect: () => guard() });
     const requireTelegram = () => {
       const status = telegram.getStatus(request);
@@ -93,6 +116,7 @@ export async function processNextWorkflowJob(_request: Request): Promise<{ proce
       await guard('delivery');
       const outcome = await sendPurchaseConfirmation(principal, claim.job.sourceReceiptId, fetch, {
         beforeEffect: () => guard('delivery'), afterEffect: () => guard(),
+        ...(expectedContact ? { expectedContact } : {}),
       });
       if (outcome.status === 'accepted') await checkpoint('done', { workflowReceiptId: outcome.receiptId, deliveryReceiptId: outcome.receiptId }, 'accepted');
       else if (outcome.status === 'skipped') await checkpoint('done', {}, 'skipped', 'POLICY_BLOCKED', 'The current workflow or contact policy prevented confirmation.');
@@ -115,6 +139,7 @@ export async function processNextWorkflowJob(_request: Request): Promise<{ proce
       if (!reasoning) {
         if (!process.env.OPENAI_API_KEY?.trim()) throw new AppError('NOT_CONFIGURED', 'OpenAI configuration is required.');
         await checkpoint('reasoning');
+        await currentContact();
         await guard('model');
         reasoning = await generateTaskReasoning(principal, task.id, { expectedVersion: task.version, idempotencyKey: `${key}-reasoning` }, {
           beforeEffect: () => guard('model'), afterEffect: () => guard(),
@@ -126,7 +151,7 @@ export async function processNextWorkflowJob(_request: Request): Promise<{ proce
       }
       await checkpoint('reasoning', { reasoningReceiptId: reasoning.id, reasoningReady: true });
       requireTelegram();
-      const workflow = await reservePurchaseWorkflow(principal, claim.job.sourceReceiptId, 'personalized_followup');
+      const workflow = await reservePurchaseWorkflow(principal, claim.job.sourceReceiptId, 'personalized_followup', expectedContact ?? undefined);
       if (workflow.status === 'skipped') {
         await checkpoint('done', {}, 'skipped', 'POLICY_BLOCKED', 'The current contact policy excludes personalized follow-ups.');
         return { processed: true, jobId: id, state: claim.job.state };

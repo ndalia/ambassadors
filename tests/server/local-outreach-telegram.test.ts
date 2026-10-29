@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import { AppError } from '../../src/server/errors';
 import { createLocalOutreachTelegramService, TelegramApiError } from '../../src/server/notifications/local-outreach-telegram';
 
@@ -37,6 +38,12 @@ const catalogNames: Record<string, string> = {
   'denim-wide-01': 'Wide Leg Denim', 'cardigan-cream-01': 'Soft Knit Cardigan', 'denim-black-01': 'Straight Black Jeans',
   'hoodie-charcoal-01': 'Heavyweight Hoodie', 'jacket-navy-01': 'Modern Bomber',
 };
+
+const fixtureContact = async (customer: string, purpose: 'transactional' | 'proactive') => ({
+  id: '00000000-0000-4000-8000-000000000001', customerId: customer, mode: 'shared_demo' as const, status: 'active' as const,
+  purpose: purpose === 'proactive' ? 'transactional_and_proactive' as const : 'transactional' as const, revision: 1,
+  botDigest: createHash('sha256').update(env.TELEGRAM_BOT_TOKEN!).digest('hex'), chatId: env.TELEGRAM_CHAT_ID!, recipientLabel: '…4321',
+});
 
 function fixture(startTask: any = task, withShopping = false, initialMessagePreference: 'proactive' | 'transactional' | 'none' = 'proactive', modelKey = true) {
   let activeTask: any = startTask;
@@ -141,6 +148,7 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
     getCustomerContext: getCustomerContext as never,
     getCustomer: (async () => ({ id: 'maya', name: 'Maya', consented: true, budgetCents: 15000 })) as never,
     getInventory: (async () => catalog) as never,
+    resolveContact: fixtureContact,
     recordSelection: (async (_principal: unknown, id: string, input: { expectedVersion: number; productId: string }) => ({ id: 'selection-1',
       taskId: id, taskVersion: input.expectedVersion, customerId: 'maya', productId: input.productId,
       priceCents: shoppingCandidates.find(item => item.productId === input.productId)!.priceCents,
@@ -361,7 +369,7 @@ describe('local Telegram outreach', () => {
       getCustomerContext: (async () => ({ messagePreference: 'proactive' })) as never,
       getCustomer: (async () => ({ id: 'maya', name: 'Maya', consented: true, budgetCents: 15000 })) as never,
       getInventory: (async () => [{ product: { id: candidate.productId, name: 'Unmapped but valid product', priceCents: candidate.priceCents }, onlineQty: 2, storeQty: 0 }]) as never,
-      store: f.store, api: f.api,
+      store: f.store, api: f.api, resolveContact: fixtureContact,
     });
     const preview = await service.getPreview(request('GET'), taskId);
     expect(preview.productCards).toMatchObject([{ productId: candidate.productId, imageUrl: '', priceCents: 5100 }]);

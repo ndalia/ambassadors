@@ -59,6 +59,35 @@ export type LocalTelegramConnectionStatus = {
   mode: 'local_only';
 };
 
+export type TelegramContactPurpose = 'transactional' | 'transactional_and_proactive';
+export type TelegramContact = {
+  id: ID;
+  mode: 'shared_demo' | 'customer_linked';
+  status: 'active' | 'revoked';
+  purpose: TelegramContactPurpose;
+  revision: number;
+  recipientLabel: string;
+  verifiedAt?: string;
+  updatedAt: string;
+};
+export type TelegramConnectionWorkspace = {
+  customerId: ID;
+  contact: TelegramContact | null;
+  pendingLink?: {
+    id: ID;
+    state: 'waiting_for_telegram' | 'telegram_verified';
+    purpose: TelegramContactPurpose;
+    expiresAt: string;
+  };
+};
+export type TelegramLinkIssue = {
+  customerId: ID;
+  id: ID;
+  state: 'waiting_for_telegram';
+  expiresAt: string;
+  deepLink: string;
+};
+
 export type CustomerTaskSurfaceWire = {
   taskId: ID;
   expectedVersion: number;
