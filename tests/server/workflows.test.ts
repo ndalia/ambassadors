@@ -64,14 +64,44 @@ describe('persisted event workflows', () => {
     await expect(updateWorkflow({ ...principal, actorId: 'operator_demo', role: 'operator' }, 'purchase_confirmation', { enabled: false, expectedRevision: 1, idempotencyKey: 'workflow-test-001' })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
-  it('proposes changes only from actual supplied signals', () => {
-    const definitions: WorkflowDefinition[] = [{ id: 'personalized_followup', name: 'Personalized follow-up', description: '', enabled: true, revision: 2,
-      trigger: 'purchase_completed', contactPolicy: 'proactive_only', updatedAt: '2026-10-28T00:00:00Z' }];
-    const signals: WorkflowWorkspace['signals'] = { periodHours: 24, completedPurchases: 0, proactiveCustomers: 0, transactionalCustomers: 0, optedOutCustomers: 0, confirmationsAccepted: 0, followupsAccepted: 0, failedDeliveries: 0 };
-    expect(proposeWorkflowChanges(definitions, signals)).toEqual([]);
-    const proposals = proposeWorkflowChanges(definitions, { ...signals, optedOutCustomers: 2 });
-    expect(proposals[0]).toMatchObject({ workflowId: 'personalized_followup', enabled: false, expectedRevision: 2 });
-    expect(proposals[0].evidence).toContainEqual({ label: 'Customers with messaging disabled', count: 2 });
+  const followup: WorkflowDefinition = { id: 'personalized_followup', name: 'Personalized follow-up', description: '', enabled: true, revision: 2,
+    trigger: 'purchase_completed', contactPolicy: 'proactive_only', updatedAt: '2026-10-28T00:00:00Z' };
+  const signals: WorkflowWorkspace['signals'] = { periodHours: 24, completedPurchases: 0, proactiveCustomers: 0, transactionalCustomers: 0, optedOutCustomers: 0, confirmationsAccepted: 0, followupsAccepted: 0, failedDeliveries: 0 };
+  it.each([
+    { proactiveCustomers: 2, transactionalCustomers: 1 },
+    { proactiveCustomers: 2, optedOutCustomers: 1 },
+    { optedOutCustomers: 2 },
+    {},
+    { failedDeliveries: 3 },
+  ])('does not propose a global pause from customer preference or unattributed failure counts: %j', counts => {
+    expect(proposeWorkflowChanges([followup], { ...signals, ...counts })).toEqual([]);
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['personalized_followup', 0, 1, 0, false],
+    ['personalized_followup', 1, 0, 2, false],
+    ['personalized_followup', 1, 1, 0, true],
+    ['purchase_confirmation', 0, 0, 1, false],
+    ['purchase_confirmation', 1, 0, 0, false],
+    ['purchase_confirmation', 1, 0, 1, true],
+    ['purchase_confirmation', 1, 1, 0, true],
+  ] as const)('proposes enabling %s only with purchases=%i proactive=%i transactional=%i', (workflowId, completedPurchases, proactiveCustomers, transactionalCustomers, expected) => {
+    const definition: WorkflowDefinition = { ...followup, id: workflowId, enabled: false,
+      contactPolicy: workflowId === 'purchase_confirmation' ? 'transactional_or_proactive' : 'proactive_only' };
+    const proposals = proposeWorkflowChanges([definition], { ...signals, completedPurchases, proactiveCustomers, transactionalCustomers, optedOutCustomers: 3, failedDeliveries: 5 });
+    if (!expected) expect(proposals).toEqual([]);
+    else {
+      expect(proposals).toHaveLength(1);
+      expect(proposals[0]).toMatchObject({ workflowId, enabled: true, expectedRevision: 2 });
+      expect(proposals[0].evidence).toContainEqual({ label: 'Completed purchases in the last 24 hours', count: completedPurchases });
+      expect(proposals[0].evidence).toContainEqual({ label: 'Customers permitting this message type', count: proactiveCustomers + (workflowId === 'purchase_confirmation' ? transactionalCustomers : 0) });
+    }
+  });
+  it('preserves explicit manager pause and activation controls', async () => {
+    for (const enabled of [false, true]) {
+      await updateWorkflow({ ...principal, actorId: 'manager_demo', role: 'manager' }, 'personalized_followup', { enabled, expectedRevision: 2, idempotencyKey: `workflow-manager-${enabled}` });
+      expect(mocks.rpc).toHaveBeenLastCalledWith('ambassadors_local_workflow_update', { p_org: 'northline', p_actor: 'manager_demo', p_id: 'personalized_followup', p_expected_revision: 2, p_enabled: enabled, p_key: `workflow-manager-${enabled}` });
+    }
   });
   it('retires foreground promotions without any reservation, model or provider work', async () => {
     await expect(runPromotionWorkflow(new Request('http://127.0.0.1:3000'), { ...principal, actorId: 'operator_demo', role: 'operator' },

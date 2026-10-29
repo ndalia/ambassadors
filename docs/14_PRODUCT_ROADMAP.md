@@ -334,3 +334,24 @@ card showed its reason and discounted quote. At 375px, the app body and recovery
 panel fit (375px and 339px); the pre-existing 599px document-level width remains a
 separate layout investigation. No customer choices, proposals, orders, consent,
 inventory or provider state were changed by verification.
+
+## Cycle 24 — evidence-based workflow suggestions
+
+Workflow suggestions no longer infer a global follow-up pause from individual
+messaging preferences or unattributed delivery failures. Per-customer opt-outs
+continue to be enforced by the send policy. Managers retain explicit pause and
+activation controls; enable suggestions still require completed purchases and an
+audience permitting that message type. Current preference counts remain facts,
+not evidence that an otherwise eligible audience should lose follow-ups.
+
+The read-only local workspace check used the existing three proactive and one
+transactional-only customers: both staff roles saw zero global pause proposals,
+while customer and anonymous access remained denied. No workflow mutation, SQL,
+model or provider call was initiated by verification.
+
+Node 24 validation passed 1,339 tests with 108 environment-dependent skips,
+typecheck and production build. Both actual staff views show no unsupported pause
+proposal; Manager retains two manual pause controls and Operator has none.
+Workflow copy now describes purchases/preferences/explicit feedback instead of
+claiming that messaging outcomes prove an optimization. Existing UI checks passed
+after the wording update. No SQL, schema, contract or provider changes were needed.
