@@ -1859,3 +1859,31 @@ delimiter lines (assert those counts first), keeping both local database guards,
 and execute with ON_ERROR_STOP. Two separate owner commits expose a window where
 closure can be recorded before the canonical fence exists. Fresh bootstrap starts
 the server only after all owners are installed, so its ordered installers are safe.
+
+## C26 ADR: durable customer order status and receipts
+
+Integrator-approved additive local-only read. GET
+/api/portal/order-history?customerId=... requires the signed portal customer and
+exactly one matching customerId query; no other query is accepted. Return
+PortalOrderHistory with server asOf, fixed limit20, total owned canonical orders,
+and newest20 entries ordered requestedAt/orderId descending. Every entry reuses
+the verified current order projection plus productId, current catalog productName
+(or null), canonical quantity and requestedAt. No orderKey, authorization token,
+contact, merchant external ID or another customer's evidence is returned.
+
+Private ambassadors_local_portal_order_history(p_org,p_customer) obtains one
+coherent snapshot. For each selected canonical order, use the existing C20 proof
+reader with the internally stored key and product, and require a known, matching
+current order. Partial/inconsistent order/run/action-receipt proof fails closed;
+never skip corrupt selected rows and pretend the list is complete. Empty is a
+verified zero-order result, distinct from unavailable storage. Customer consent,
+local configuration and exact identity checks apply. The RPC is service-role only.
+
+This lists existing Ambassadors simulated orders across their normal adapters,
+including requests awaiting human assistance. It does not invent delivery status,
+cancel or retry an order, generate consent, or reinterpret merchant-reported
+purchase facts. Current product names are labels; canonical totals and receipts
+remain historical proof. Existing checkout/journal/closure behavior is unchanged.
+The storefront refreshes visible current-customer status without writes and ignores
+late responses after customer changes or unmount. Missing storage has no fixtures.
+All actions are read-only; no providers, events or arbitrary metrics are generated.
