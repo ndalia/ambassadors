@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "demo": "node scripts/start-local-demo.mjs",
+    "telegram:connect": "node scripts/connect-telegram.mjs",
     "build": "next build --webpack",
     "start": "next start",
     "typecheck": "tsc --noEmit",

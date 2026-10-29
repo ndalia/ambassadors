@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, createCustomerContext, updateCustomerContext, getCustomerBrain, advanceCustomerAgentTask, createCustomerAgentTask, getCustomerOutreachDraft, getCustomerTaskReasoning, generateCustomerTaskReasoning, sendTelegramOutreach, createConsent, getCampaignRecommendations, getDashboard, isSentCampaignConflict, launchCampaign, selectDemoPersona } from '../../src/lib/api-client';
+import { ApiError, getWorkflowWorkspace, updateWorkflowDefinition, createCustomerContext, updateCustomerContext, getCustomerBrain, advanceCustomerAgentTask, createCustomerAgentTask, getCustomerOutreachDraft, getCustomerTaskReasoning, generateCustomerTaskReasoning, sendTelegramOutreach, createConsent, getCampaignRecommendations, getDashboard, isSentCampaignConflict, launchCampaign, selectDemoPersona } from '../../src/lib/api-client';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -188,4 +188,23 @@ it('persists explicit customer context and updates using the returned revision',
   await updateCustomerContext('alex', { ...input, expectedRevision: 3 });
   expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/v1/customers', expect.objectContaining({ method: 'POST', body: JSON.stringify(input) }));
   expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/v1/customers/alex/context', expect.objectContaining({ method: 'PUT', body: JSON.stringify({ ...input, expectedRevision: 3 }) }));
+});
+
+
+it('reads workflow activity from the server and applies only an explicitly versioned rule change', async () => {
+  const definition = { id: 'purchase_confirmation', name: 'Purchase confirmation', enabled: false, revision: 4 };
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, data: { workflows: [definition], signals: { completedPurchases: 3, confirmationsAccepted: 2 }, proposals: [] } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, data: { ...definition, enabled: true, revision: 5 } })));
+  vi.stubGlobal('fetch', fetchMock);
+  const workspace = await getWorkflowWorkspace();
+  expect(workspace.data.signals.completedPurchases).toBe(3);
+  const update = await updateWorkflowDefinition('purchase_confirmation', { expectedRevision: 4, enabled: true, idempotencyKey: 'workflow-apply-001' });
+  expect(update.data.revision).toBe(5);
+  expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/v1/workflows/purchase_confirmation', expect.objectContaining({ method: 'PUT', credentials: 'same-origin', body: JSON.stringify({ expectedRevision: 4, enabled: true, idempotencyKey: 'workflow-apply-001' }) }));
+});
+
+it('surfaces a server role rejection instead of reporting a workflow as applied', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: false, error: { code: 'UNAUTHORIZED', message: 'Only managers can apply workflow changes.' } }), { status: 403 })));
+  await expect(updateWorkflowDefinition('personalized_followup', { expectedRevision: 2, enabled: true, idempotencyKey: 'workflow-operator-001' })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
 });

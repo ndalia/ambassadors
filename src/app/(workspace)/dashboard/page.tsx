@@ -56,11 +56,11 @@ export default function Dashboard() {
     <>
       <PageTitle
         eyebrow="PLATFORM OVERVIEW"
-        title="Customer relationships, rearchitected."
-        description="One intelligence and execution layer for proactive growth, human customers, and personal agents."
+        title="Team outcomes."
+        description="Track completed customer requests, operator handoffs, and approved workflow reuse."
       />
-      {!persona && <div className="notice" role="status">Choose a view below the logo to load workspace data.</div>}
-      {persona && !isStaffPersona(persona) && <div className="notice" role="status">Choose Operator or Manager under View as to see workspace metrics.</div>}
+      {!persona && <div className="notice" role="status">Choose an Operator or Manager role below the logo to load workspace data.</div>}
+      {persona && !isStaffPersona(persona) && <div className="notice" role="status">Choose Operator or Manager under Role to see workspace metrics.</div>}
       {error && <div className="error-banner" role="alert">{error}</div>}
       {isStaffPersona(persona) && (
         <>
@@ -83,8 +83,8 @@ export default function Dashboard() {
               <section className="two-up">
                 <div className="panel">
                   <div className="panel-heading">
-                    <div><div className="eyebrow">PROACTIVE CUSTOMER INTELLIGENCE</div><h2>Three customer profiles</h2></div>
-                    <Link href="/campaigns">Open campaigns <ArrowRight size={15} /></Link>
+                    <div><div className="eyebrow">PROACTIVE CUSTOMER INTELLIGENCE</div><h2>Customer relationships</h2></div>
+                    <Link href="/customers">View customers <ArrowRight size={15} /></Link>
                   </div>
                   {customers.length ? <div className="customer-stack">{customers.map((customer) => (
                     <Link className="customer-row" href={'/customers/' + customer.id} key={customer.id}>

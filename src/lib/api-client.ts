@@ -194,3 +194,6 @@ export const generateCustomerTaskReasoning = (taskId: string, expectedVersion: n
 export const getCustomerContext = (id: string) => request<import('../contracts').CustomerContextView>('/customers/' + encodeURIComponent(id) + '/context');
 export const createCustomerContext = (input: import('../contracts').CustomerContextInput) => request<import('../contracts').CustomerContextView>('/customers', input);
 export const updateCustomerContext = (id: string, input: import('../contracts').CustomerContextInput & { expectedRevision: number }) => request<import('../contracts').CustomerContextView>('/customers/' + encodeURIComponent(id) + '/context', input, 'PUT');
+
+export const getWorkflowWorkspace = () => request<import('../contracts').WorkflowWorkspace>('/workflows');
+export const updateWorkflowDefinition = (id: import('../contracts').WorkflowId, input: { expectedRevision: number; enabled: boolean; idempotencyKey: string }) => request<import('../contracts').WorkflowDefinition>('/workflows/' + encodeURIComponent(id), input, 'PUT');

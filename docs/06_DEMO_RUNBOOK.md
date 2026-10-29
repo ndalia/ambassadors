@@ -1,28 +1,22 @@
-# 06 — Three-minute scripted walkthrough
+# 06 — Product runbook
 
-**Prep:** Run `PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run demo` and open `http://127.0.0.1:3000`. The dedicated local database is initialized on first boot. For a fresh rehearsal, run the same command with `-- --reset-only`, then click **Clear saved demo view** above the workspace. The seed has online stock 0 for `denim-wide-01`, SF store stock 3, Maya Chen, and the `fall-edit` campaign in draft. Actions are authorized by the server.
+Start with `PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run demo`. State persists across restarts. The staff workspace, customer storefront, and Telegram chat are separate surfaces over the same saved customer relationship.
 
-The six walkthrough buttons above the workspace handle role switching and navigation: **Discover → Purchase → Resolve → Approve → Repeat → Outcomes**. Discover requires previewing all three customers before launch. In Resolve, **Use demo resolution notes** fills editable evidence; **Complete resolution and propose playbook** still requires an explicit click. In Purchase and Repeat, tick the scoped one-item approval before confirming.
+1. Open `/customers` as Operator. Create a fictional customer, add styles, colors, budget and context, and record their permission for model recommendations. Inspect the visible ranking factors and select another customer without changing staff role.
+2. Open Conversations. Start an experience for that customer. The system creates and advances a persisted task, ranks eligible catalog products, saves OpenAI explanations when configured, and sends Telegram product cards. Use Why this, Choose this, and More options on the phone. A choice records interest; it does not buy.
+3. Open the customer's storefront in a separate tab. Review their edit, explicitly approve one item, and confirm the purchase. The canonical commerce engine determines price, consent, stock and exception handling. This MVP records simulated commerce; Telegram and configured OpenAI calls are real provider operations.
+4. Return to the staff customer profile. Completed orders appear in history and change subsequent recommendations. Change the storefront's message choice to Order updates only or No messages and inspect the saved preference in the staff profile.
+5. Open Workflows. Review the purchase confirmation and personalized follow-up definitions, contact policy and persisted recent activity. Switch to Manager to explicitly pause, activate or apply an evidence-based proposal. Promotional recommendations require proactive messaging permission; no messages blocks both workflows.
+6. For an exception, use Maya's Wide Leg Denim path: online stock starts at zero while SF store stock exists. The Operator inbox exposes the saved failure and structured resolution. A manager reviews any resulting playbook proposal in Approvals before it can be reused.
+7. Review Intelligence and Team outcomes for event-derived requests, completed outcomes, failures and approved playbook reuse. An empty state is valid when no matching activity exists.
 
-**0:00 — Hero / brand (20s).** Say: “Every customer gets a persistent relationship, and now personal agents become a new customer channel.” Open Campaigns, preview the consented targets, and launch Fall Edit. Show the saved customer-specific recommendations. This records a simulated campaign event; it sends no email.
+## Verification boundaries
 
-**0:20 — Proactive personalization (30s).** Open Maya’s customer experience and show preferences and product suggestions. Confirm a purchase of Wide Leg Denim with fresh, one-item consent.
+- A2UI support is the implemented v0.9.1 Text, Column and Button catalog, adapted to Telegram inline controls. External A2A/MCP proof uses the official-client scripts in `src/server/README.md`.
+- Telegram receipts record provider acceptance, not reading or delivery. Ambiguous sends do not auto-retry.
+- Ranking and workflow guards are deterministic. The model writes explanations; it cannot change policy or authorize purchases.
+- Workflows and dynamic customer setup currently use the isolated local database. Hosting and payment processing require separate setup.
 
-**0:50 — Exception (30s).** Online stock is 0; current automation can't invoke store fulfillment. Show actual persisted run, typed error and created case rather than fake success.
+## Repeat a rehearsal
 
-**1:20 — Human completion (35s).** Open operator queue; inspect trace; operator finds SF location stock, resolves simulated store fulfillment, logs exact steps, policy citation/approval requirement, and time spent.
-
-**1:55 — Learning (30s).** Show the proposed narrow playbook; the manager reviews and approves it. Maya then requests again with fresh consent, and the workflow can reuse the approved playbook. Show the persisted run and receipt or case outcome.
-
-**2:25 — Agent Lab / protocols (20s).** Agent Lab is an internal illustration; it sends no A2A or MCP request. For protocol proof, run `scripts/verify-a2a.mjs` or `scripts/verify-mcp.mjs` separately against the local server with the configured demo token; see `src/server/README.md`.
-
-**2:45 — Observability (15s).** Show persisted cases, requests, outcomes, failure causes, and playbook reuse. If you show operator minutes, describe them as recorded database RPC elapsed time, not operator screen time.
-
-### Don't overclaim
-- Customer purchases and inventory are simulated.
-- Data and metrics are illustrative unless specifically generated live during the demo.
-- Approved playbook reuse is workflow improvement, not weight-level model training.
-- A2A/MCP behavior is proven by their official-client verification scripts, not by Agent Lab.
-
-### Emergency fallback
-Label the Agent Lab interaction **internal personal-agent illustration**. Do not call it a protocol-compliant exchange; use the separate verification scripts for A2A/MCP protocol results.
+Only when saved activity may be discarded, run `npm run demo -- --reset-only` and clear saved workflow links in the browser. This resets fictional commerce data in the dedicated local database. Do not reset during an ongoing review of real provider receipts.

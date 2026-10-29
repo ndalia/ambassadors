@@ -1,19 +1,19 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { errorMessage, getCustomer, getCustomers, isDemoPersona, isStaffPersona, selectDemoPersona, type DemoPersona } from '@/lib/api-client';
+import { errorMessage, getCustomer, getCustomers, selectDemoPersona } from '@/lib/api-client';
 import type { Customer } from '@/contracts';
 
-export type WorkspaceRole = 'operator' | 'manager' | 'customer';
+export type WorkspaceRole = 'operator' | 'manager';
+type StaffPersona = 'operator_demo' | 'manager_demo';
 type DemoSessionContextValue = {
-  persona: DemoPersona | null;
+  persona: StaffPersona | null;
   workspaceRole: WorkspaceRole;
   selectedCustomerId: string;
   customers: Customer[];
   busy: boolean;
   restoring: boolean;
   error: string | null;
-  selectPersona: (persona: DemoPersona) => Promise<boolean>;
   selectWorkspaceRole: (role: WorkspaceRole) => Promise<boolean>;
   selectCustomer: (id: string) => Promise<boolean>;
   refreshCustomers: () => Promise<void>;
@@ -23,16 +23,16 @@ const PERSONA_KEY = 'ambassadors.localDemoPersona';
 const CUSTOMER_KEY = 'ambassadors.selectedCustomer';
 
 export function DemoSessionProvider({ children }: { children: ReactNode }) {
-  const [persona, setPersona] = useState<DemoPersona | null>(null);
+  const [persona, setPersona] = useState<StaffPersona | null>(null);
   const [selectedCustomerId, setSelectedCustomerId] = useState('maya');
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const restoreStarted = useRef(false);
-  const workspaceRole: WorkspaceRole = persona === 'manager_demo' ? 'manager' : persona === 'operator_demo' || !persona ? 'operator' : 'customer';
+  const workspaceRole: WorkspaceRole = persona === 'manager_demo' ? 'manager' : 'operator';
 
-  const selectPersona = useCallback(async (next: DemoPersona, isRestore = false) => {
+  const selectPersona = useCallback(async (next: StaffPersona, isRestore = false) => {
     setBusy(true); setError(null);
     try {
       await selectDemoPersona(next);
@@ -46,11 +46,7 @@ export function DemoSessionProvider({ children }: { children: ReactNode }) {
   const refreshCustomers = useCallback(async () => {
     if (!persona) return;
     try {
-      if (isStaffPersona(persona)) setCustomers((await getCustomers()).data);
-      else {
-        const customer = (await getCustomer(persona)).data;
-        setCustomers((current) => current.some((item) => item.id === customer.id) ? current : [...current, customer]);
-      }
+      setCustomers((await getCustomers()).data);
     } catch (reason) { setError(errorMessage(reason)); }
   }, [persona]);
 
@@ -65,18 +61,15 @@ export function DemoSessionProvider({ children }: { children: ReactNode }) {
       const savedCustomer = window.localStorage.getItem(CUSTOMER_KEY);
       if (savedCustomer) setSelectedCustomerId(savedCustomer);
     } catch { /* The active view can still be selected without browser persistence. */ }
-    const next = isDemoPersona(savedPersona) ? savedPersona : 'operator_demo';
+    const next = savedPersona === 'manager_demo' ? 'manager_demo' : 'operator_demo';
     void selectPersona(next, true);
   }, [selectPersona]);
 
   const selectWorkspaceRole = useCallback(async (role: WorkspaceRole) => {
     if (role === 'operator') return selectPersona('operator_demo');
     if (role === 'manager') return selectPersona('manager_demo');
-    if (!isDemoPersona(selectedCustomerId) || isStaffPersona(selectedCustomerId)) {
-      setError('Customer purchase view is not available for this profile yet.'); return false;
-    }
-    return selectPersona(selectedCustomerId);
-  }, [selectPersona, selectedCustomerId]);
+    return false;
+  }, [selectPersona]);
 
   const selectCustomer = useCallback(async (id: string) => {
     if (!customers.some((customer) => customer.id === id)) {
@@ -85,16 +78,12 @@ export function DemoSessionProvider({ children }: { children: ReactNode }) {
         setCustomers((current) => [...current.filter((customer) => customer.id !== id), profile]);
       } catch (reason) { setError(errorMessage(reason)); return false; }
     }
-    if (workspaceRole === 'customer') {
-      if (!isDemoPersona(id) || isStaffPersona(id)) { setError('Customer purchase view is not available for this profile yet.'); return false; }
-      if (!await selectPersona(id)) return false;
-    }
     setSelectedCustomerId(id);
     try { window.localStorage.setItem(CUSTOMER_KEY, id); } catch { /* Selection remains active for this view. */ }
     return true;
-  }, [customers, workspaceRole, selectPersona]);
+  }, [customers]);
 
-  return <DemoSessionContext.Provider value={{ persona, workspaceRole, selectedCustomerId, customers, busy, restoring, error, selectPersona, selectWorkspaceRole, selectCustomer, refreshCustomers }}>{children}</DemoSessionContext.Provider>;
+  return <DemoSessionContext.Provider value={{ persona, workspaceRole, selectedCustomerId, customers, busy, restoring, error, selectWorkspaceRole, selectCustomer, refreshCustomers }}>{children}</DemoSessionContext.Provider>;
 }
 
 export function useDemoSession() {

@@ -38,8 +38,9 @@ const catalogNames: Record<string, string> = {
   'hoodie-charcoal-01': 'Heavyweight Hoodie', 'jacket-navy-01': 'Modern Bomber',
 };
 
-function fixture(startTask: any = task, withShopping = false) {
+function fixture(startTask: any = task, withShopping = false, initialMessagePreference: 'proactive' | 'transactional' | 'none' = 'proactive') {
   let activeTask: any = startTask;
+  let messagePreference = initialMessagePreference;
   const rows = new Map<string, Record<string, unknown>>();
   const childRows = new Map<string, Record<string, unknown>>();
   const callbacks: Callback[] = [];
@@ -136,6 +137,7 @@ function fixture(startTask: any = task, withShopping = false) {
     resolvePrincipal: async () => principal, getTask: async () => activeTask, getDraft: async () => draft,
     getOptionalReasoning: (async () => withShopping ? reasoning : null) as never,
     getReasoning: (async () => reasoning) as never,
+    getCustomerContext: (async () => ({ messagePreference })) as never,
     getCustomer: (async () => ({ id: 'maya', name: 'Maya', consented: true, budgetCents: 15000 })) as never,
     getInventory: (async () => catalog) as never,
     recordSelection: (async (_principal: unknown, id: string, input: { expectedVersion: number; productId: string }) => ({ id: 'selection-1',
@@ -145,7 +147,8 @@ function fixture(startTask: any = task, withShopping = false) {
     advanceTask: advanceTask as never, cancelTask: cancelTask as never, store, api,
   });
   return { service, store, api, advanceTask, cancelTask, callbacks, productCallbacks, childRows,
-    get rows() { return rows; }, setTask(value: any) { activeTask = value; } };
+    get rows() { return rows; }, setTask(value: any) { activeTask = value; },
+    setMessagePreference(value: 'proactive' | 'transactional' | 'none') { messagePreference = value; } };
 }
 
 describe('local Telegram outreach', () => {
@@ -308,12 +311,58 @@ describe('local Telegram outreach', () => {
     expect([...f.childRows.values()][0]).toMatchObject({ status: 'failed', errorCode: 'TELEGRAM_400' });
   });
 
+  it.each(['transactional', 'none'] as const)('blocks recommendation sends when preference is %s before reserving or calling Telegram', async preference => {
+    const f = fixture(task, false, preference);
+    await expect(f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: `telegram-preference-${preference}` }))
+      .rejects.toMatchObject({ code: 'CONSENT_REQUIRED' });
+    expect(f.store.reserve).not.toHaveBeenCalled();
+    expect(f.api.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('blocks a product callback when proactive messaging is disabled after delivery', async () => {
+    const f = fixture(task, true);
+    await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-preference-after-send' });
+    f.setMessagePreference('none');
+    const more = f.api.sendPhoto.mock.calls[2]?.[3]?.[2]?.[0]?.callback_data;
+    f.api.getUpdates.mockResolvedValueOnce([{ update_id: 33, callback_query: { id: 'more-disabled', data: more,
+      from: { id: 987654321 }, message: { message_id: 9004, chat: { id: 987654321 } } } }]);
+    await expect(f.service.pollCallbacks()).resolves.toEqual({ actionsProcessed: 0, offset: 34 });
+    expect(f.api.sendPhoto).toHaveBeenCalledTimes(3);
+    expect(f.store.childReserve).toHaveBeenCalledTimes(3);
+    expect(f.api.answerCallbackQuery).toHaveBeenLastCalledWith(expect.anything(), 'more-disabled', expect.stringContaining('proactive messages'));
+  });
+
+  it('keeps an unmapped recommendation as a correctly priced text card with actions', async () => {
+    const candidate = { productId: 'catalog-product-without-photo', priceCents: 5100, rationale: 'A grounded reason.' };
+    const f = fixture(task, true);
+    const service = createLocalOutreachTelegramService({ env: () => ({ ...env, OPENAI_API_KEY: 'test-key-present' }), now: () => now,
+      assertLocalRequest: vi.fn(), assertSameOrigin: vi.fn(), resolvePrincipal: async () => principal, getTask: async () => task,
+      getOptionalReasoning: (async () => ({ status: 'ready', taskVersion: 2, result: { summary: 'A match.', topProductId: candidate.productId,
+        candidateRationales: [candidate], message: 'A match for you.', metadata: { model: 'gpt-5.4-mini', responseId: 'resp_mock', inputTokens: 10, outputTokens: 5 } } })) as never,
+      getCustomerContext: (async () => ({ messagePreference: 'proactive' })) as never,
+      getCustomer: (async () => ({ id: 'maya', name: 'Maya', consented: true, budgetCents: 15000 })) as never,
+      getInventory: (async () => [{ product: { id: candidate.productId, name: 'Unmapped but valid product', priceCents: candidate.priceCents }, onlineQty: 2, storeQty: 0 }]) as never,
+      store: f.store, api: f.api,
+    });
+    const preview = await service.getPreview(request('GET'), taskId);
+    expect(preview.productCards).toMatchObject([{ productId: candidate.productId, imageUrl: '', priceCents: 5100 }]);
+    expect((preview as any).shoppingA2uiMessages[1].updateComponents.components).toContainEqual(
+      expect.objectContaining({ component: 'Text', text: 'Unmapped but valid product — $51.00' }));
+    const receipt = await service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-unmapped-card' });
+    expect(receipt.status).toBe('accepted');
+    expect(f.api.sendPhoto).not.toHaveBeenCalled();
+    expect(f.api.sendMessage).toHaveBeenCalledTimes(2);
+    expect(f.api.sendMessage.mock.calls[1]?.[1]).toBe('Unmapped but valid product — $51.00\nA grounded reason.');
+    expect(f.api.sendMessage.mock.calls[1]?.[2]?.[0]?.[0]?.text).toBe('Why this');
+  });
+
   it('accepts a database-backed customer UUID instead of only the three demo personas', async () => {
     const dynamicId = 'customer-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
     const dynamicPrincipal = { ...principal, actorId: dynamicId, customerId: dynamicId };
     const dynamicTask = { ...task, customerId: dynamicId };
     const service = createLocalOutreachTelegramService({ env: () => ({ ...env }), now: () => now,
       assertLocalRequest: vi.fn(), resolvePrincipal: async () => dynamicPrincipal, getTask: async () => dynamicTask,
+      getCustomerContext: (async () => ({ messagePreference: 'proactive' })) as never,
       getDraft: async () => ({ ...draft, customerId: dynamicId }) });
     const preview = await service.getPreview(request('GET'), taskId);
     expect(preview.customerId).toBe(dynamicId);

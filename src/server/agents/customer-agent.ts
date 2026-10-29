@@ -341,8 +341,12 @@ async function proposalsCheckpoint(
     ...(styles ? { preferredStyles: styles } : {}),
     ...(colors ? { preferredColors: colors } : {}),
   };
-  const context = await getCustomerContext(principal, customer.id);
-  const signals = applyPurchaseSignals(scopedCustomer, context.purchaseHistory, await getCatalogWithStock());
+  const allInventory = await getCatalogWithStock();
+  const contextEnabled = process.env.AMBASSADORS_CONTEXT_LAYER_ENABLED === 'true'
+    && process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true';
+  const signals = contextEnabled
+    ? applyPurchaseSignals(scopedCustomer, (await getCustomerContext(principal, customer.id)).purchaseHistory, allInventory)
+    : { customer: scopedCustomer, inventory: allInventory };
   const inventory = signals.inventory.filter(({ product, onlineQty, storeQty }) =>
     product.priceCents <= customer.budgetCents && (onlineQty > 0 || storeQty > 0));
   const { recommendations } = rankRecommendations(signals.customer, inventory);

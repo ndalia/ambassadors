@@ -23,7 +23,7 @@ npm run demo
 
 The local demo command uses PostgreSQL on loopback port 54329 and PostgREST. On this machine, use `PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run demo`. It creates only the isolated `ambassadors_demo_20261028` database, applies the managed migrations, seeds fictional data on first boot, and starts all app services. Credentials are generated in process memory; no hosted account or API key is needed. State persists between restarts.
 
-To repeat the story, run `npm run demo -- --reset-only` and click **Clear saved demo view** above the workspace. See [`docs/09_LOCAL_SETUP.md`](docs/09_LOCAL_SETUP.md) for prerequisites and [`the three-minute runbook`](docs/06_DEMO_RUNBOOK.md) for the role-by-role walkthrough. Running `npm run dev` without database configuration provides read-only fixtures; mutations return `NOT_CONFIGURED`.
+To repeat the story, run `npm run demo -- --reset-only` and clear saved workflow links in the browser. See [`docs/09_LOCAL_SETUP.md`](docs/09_LOCAL_SETUP.md) for prerequisites and [`the product runbook`](docs/06_DEMO_RUNBOOK.md) for the separate staff, storefront and Telegram experiences. Running `npm run dev` without database configuration provides read-only fixtures; mutations return `NOT_CONFIGURED`.
 
 ## Dev commands
 
@@ -37,12 +37,12 @@ npm run build      # Production build
 ## What the demo proves
 
 1. Brand triggers a campaign; distinct recommendations are generated using three customer profiles.
-2. Customer gets an A2UI-like card experience and explicitly approves a **simulated** purchase.
+2. Customer uses a separate storefront and Telegram A2UI v0.9.1 product cards; purchases require explicit one-item consent.
 3. Online stock / fulfillment rule forces a human-operated case.
 4. Operator resolves it and captures a structured workflow; manager approves reusable playbook.
 5. With fresh customer consent, a similar request can reuse the manager-approved playbook.
-6. A2A and MCP endpoints are available for official-client verification; Agent Lab is an internal illustration and sends no protocol request.
-7. Business console shows event-derived conversions, outcomes, failures, and operator effort.
+6. Conversations runs persisted customer-agent tasks, bounded OpenAI explanations and real Telegram sends when configured. A2A and MCP remain separate official-client protocol surfaces.
+7. Staff can create customer context, inspect deterministic recommendation factors, manage workflow rules, and see completed purchases update preferences and current recommendations. Operational metrics come from saved events.
 
 ## Ownership
 

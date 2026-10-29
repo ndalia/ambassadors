@@ -45,9 +45,12 @@ grant execute on function ambassadors_local_telegram.child_json(ambassadors_loca
 create or replace function public.ambassadors_local_telegram_child_reserve(
   p_org text,p_actor text,p_task uuid,p_parent_id uuid,p_task_version integer,p_product_id text,p_key text,p_fingerprint text,p_chat_hash text,p_callbacks jsonb
 ) returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
-declare parent ambassadors_local_telegram.receipts%rowtype;r ambassadors_local_telegram.children%rowtype;cb jsonb;t record;
+declare parent ambassadors_local_telegram.receipts%rowtype;r ambassadors_local_telegram.children%rowtype;cb jsonb;t record;message_preference text;
 begin
   if p_org is distinct from 'northline' or not exists(select 1 from public.customers c where c.org_id=p_org and c.id=p_actor) then raise exception 'UNAUTHORIZED'; end if;
+  select p.message_preference into message_preference from ambassadors_local_context.profiles p
+    where p.org_id=p_org and p.customer_id=p_actor for update;
+  if found and message_preference<>'proactive' then raise exception 'CONSENT_REQUIRED'; end if;
   if length(p_key) not between 8 and 160 or p_fingerprint !~ '^[a-f0-9]{64}$' or p_chat_hash !~ '^[a-f0-9]{64}$'
     or jsonb_typeof(p_callbacks)<>'array' or jsonb_array_length(p_callbacks)>3 then raise exception 'INVALID_INPUT'; end if;
   select x.version,x.state,x.brain_revision,a.brain_revision as current_brain,c.consented,c.budget_cents into t from public.agent_tasks x

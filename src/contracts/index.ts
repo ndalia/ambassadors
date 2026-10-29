@@ -156,5 +156,41 @@ export type CustomerContextView = {
 
 export type PortalOrderResult = {
   order: OrderAttempt;
+  confirmation?: { status: 'accepted' | 'skipped' | 'failed'; reason?: string; receiptId?: ID };
   outreach?: { status: 'accepted' | 'skipped' | 'failed'; reason?: string; receipt?: LocalTelegramReceipt };
+};
+
+export type WorkflowId = 'purchase_confirmation' | 'personalized_followup';
+export type WorkflowDefinition = {
+  id: WorkflowId;
+  name: string;
+  description: string;
+  trigger: 'purchase_completed';
+  enabled: boolean;
+  revision: number;
+  contactPolicy: 'transactional_or_proactive' | 'proactive_only';
+  updatedAt: string;
+};
+export type WorkflowProposal = {
+  id: string;
+  workflowId: WorkflowId;
+  title: string;
+  rationale: string;
+  expectedRevision: number;
+  enabled: boolean;
+  evidence: { label: string; count: number }[];
+};
+export type WorkflowWorkspace = {
+  workflows: WorkflowDefinition[];
+  signals: {
+    periodHours: number;
+    completedPurchases: number;
+    proactiveCustomers: number;
+    transactionalCustomers: number;
+    optedOutCustomers: number;
+    confirmationsAccepted: number;
+    followupsAccepted: number;
+    failedDeliveries: number;
+  };
+  proposals: WorkflowProposal[];
 };

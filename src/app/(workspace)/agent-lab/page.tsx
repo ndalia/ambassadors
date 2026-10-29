@@ -235,7 +235,7 @@ export default function AgentLab() {
       const experience = experiences[customer.id];
       const active = experience?.phase && experience.phase !== 'accepted' && !experience.error;
       return <article key={customer.id} className={'experience-person ' + customer.color + (selectedCustomerId === customer.id ? ' selected' : '')}>
-        <div className="experience-portrait">{customer.productId && productVisuals[customer.productId] && <img src={productVisuals[customer.productId].imageUrl} alt={productVisuals[customer.productId].imageAlt} />}<span className="experience-initials">{customer.initials}</span><div className="experience-style">{customer.style}</div></div>
+        <div className="experience-portrait">{customer.productId && productVisuals[customer.productId]?.imageUrl && <img src={productVisuals[customer.productId].imageUrl} alt={productVisuals[customer.productId].imageAlt} />}<span className="experience-initials">{customer.initials}</span><div className="experience-style">{customer.style}</div></div>
         <div className="experience-person-content"><div className="experience-person-heading"><h2>{customer.fullName}</h2><span>{customer.budget} budget</span></div><p>{customer.detail}</p>
           <button className="button button-primary" type="button" disabled={busy || reasoningBusy || switching || transportBusy || !customer.consented} onClick={() => void startExperience(customer.id)}>
             {!customer.consented ? 'Customer permission needed' : active ? phaseCopy[experience.phase!] + '…' : experience?.receipt ? 'View ' + customer.name + "'s experience" : experience?.error ? 'Resume ' + customer.name + "'s experience" : 'Start ' + customer.name + "'s experience"}<ArrowRight size={14} />
@@ -251,7 +251,7 @@ export default function AgentLab() {
     {customerId && experiences[customerId]?.receipt && reasoning?.status === 'ready' && reasoning.result && <section className="experience-result"><div className="section-heading"><h2>{brain?.profile.name.split(' ')[0]}'s personal edit</h2><span className="muted-small">Explore these picks in Telegram</span></div><div className="experience-item-grid">{reasoning.result.candidateRationales.slice(0, 3).map((candidate) => {
       const product = products.find((item) => item.id === candidate.productId);
       const visual = productVisuals[candidate.productId];
-      return <article className="experience-item" key={candidate.productId}>{visual && <img src={visual.imageUrl} alt={visual.imageAlt} />}<div><h3>{product?.name ?? candidate.productId}</h3><strong>${(candidate.priceCents / 100).toFixed(2)}</strong><p>{candidate.rationale}</p></div></article>;
+      return <article className="experience-item" key={candidate.productId}>{visual?.imageUrl && <img src={visual.imageUrl} alt={visual.imageAlt} />}<div><h3>{product?.name ?? candidate.productId}</h3><strong>${(candidate.priceCents / 100).toFixed(2)}</strong><p>{candidate.rationale}</p></div></article>;
     })}</div><p className="experience-next-action">In Telegram, ask why an item fits, see more options, or choose a favorite.</p></section>}
     <details className="workflow-inspector"><summary>Inspect workflow</summary>
     {error && <div className="error-banner" role="alert">{error}</div>}

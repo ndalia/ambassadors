@@ -342,6 +342,63 @@ No public webhook or hosted service is required.
 
 ### Commerce read endpoints
 
+### Customer context, reasoning, and storefront (additive ADR, 2026-10-28)
+
+The integrator-approved types are exported from `src/contracts/index.ts`.
+These additive routes do not change the frozen commerce or task-action contracts.
+
+| Endpoint | Input / result |
+|---|---|
+| `POST /api/v1/customers` | `CustomerContextInput` → `Result<CustomerContextView>`; staff only |
+| `GET /api/v1/customers/:id/context` | `Result<CustomerContextView>`; staff or owning customer |
+| `PUT /api/v1/customers/:id/context` | `CustomerContextInput & { expectedRevision }` → updated view; staff only |
+| `GET /api/v1/customer-agent/tasks/:id/reasoning` | `Result<CustomerTaskReasoning>` |
+| `POST /api/v1/customer-agent/tasks/:id/reasoning` | `{ expectedVersion, idempotencyKey }` → saved reasoning |
+
+Context mutations use revision checks, explicit profile/model consent and durable
+idempotency receipts. A context edit increments the customer brain revision;
+old task proposals cannot be committed as current. Ranking is deterministic from
+styles, colors, budget, sale and stock. Completed orders add preference signals
+and exclude recently bought items. OpenAI receives only the authorized context
+and eligible catalog candidates, writes explanations, and cannot set prices or
+authorize purchases. Model calls reserve a task/version slot before provider I/O;
+unknown outcomes are not retried automatically.
+
+`/api/v1/customers/:id/agent/*` is a trusted staff adapter for the corresponding
+first-party bootstrap, brain, task, reasoning and Telegram endpoints. It derives
+tenant and operator identity from the staff session and checks the selected
+customer in the database. It never mints purchase consent or changes the staff
+cookie. Dynamic customer IDs are issued only after a database ownership check.
+
+`/shop/:customerId` uses `/api/portal/*` and the separate HttpOnly
+`ambassadors_portal_session` cookie scoped to `/api/portal`. Session selection is
+local-only and checks an existing, consented customer. Catalog, context, consent,
+order and preference routes derive customer identity from that cookie. Explicit
+one-item consent and the existing canonical order function determine every
+purchase. Orders return `PortalOrderResult`; follow-up failure never rolls back
+an already committed order. Contact choices are `proactive`, `transactional`, or
+`none`. Promotional cards require `proactive`; order confirmations allow
+transactional messages and always respect `none`.
+
+The Telegram shopping surface adds `explain_product`, `choose_product`, and
+`more_options` to a separate A2UI v0.9.1 producer. Signed callback bindings retain
+the exact owner, task/version, product and action. Product cards use current
+server prices and saved explanations; a card without reference imagery remains
+a functional text card. A choice records interest and does not create an order.
+
+### Local workflow policies (additive ADR, 2026-10-28)
+
+`GET /api/v1/workflows` returns `Result<WorkflowWorkspace>` for staff: the
+`purchase_confirmation` and `personalized_followup` definitions, persisted
+24-hour activity, contact-preference counts and evidence-based proposals.
+`PUT /api/v1/workflows/:id` accepts `{ expectedRevision, enabled, idempotencyKey }`
+and returns `Result<WorkflowDefinition>`. Only a manager may apply a change.
+Revisions and receipts prevent stale or duplicate updates. Proposals use saved
+signals and do not activate themselves. These rules govern actual post-purchase
+behavior in the local storefront; they do not claim hosted automation support.
+
+### Commerce read endpoint table
+
 | Endpoint | Returns | Owner |
 |---|---|---|
 | `GET /api/v1/customers` | `Result<Customer[]>` | A |
