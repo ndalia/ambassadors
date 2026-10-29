@@ -130,6 +130,11 @@ export const getCatalog = () => request<Product[]>('/catalog');
 export const getDashboard = () => request<DashboardMetrics>('/dashboard');
 export const getRelationshipOutcomes = () => request<import('../contracts').RelationshipOutcomes>('/outcomes');
 export const getCases = () => request<HumanCase[]>('/cases');
+export async function getCasePurchaseApproval(caseId: string) {
+  const result = await request<import('../contracts').FulfillmentApproval>('/cases/' + encodeURIComponent(caseId) + '/purchase-approval');
+  if (result.data.caseId !== caseId) throw new ApiError('INVALID_RESPONSE', 'The approval status did not match this fulfillment case.');
+  return result;
+}
 export const getRun = (id: string) => request<AgentRun>('/runs/' + encodeURIComponent(id));
 export const getPlaybooks = () => request<Playbook[]>('/playbooks');
 

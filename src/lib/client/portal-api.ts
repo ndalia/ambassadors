@@ -109,6 +109,18 @@ export async function getPortalRecoveryOffers(customerId: string) {
   if (result.customerId !== customerId || result.offers.some((offer) => offer.customerId !== customerId)) throw new ApiError('UNAUTHORIZED', 'The recovery offers do not match this customer.');
   return result;
 }
+export async function getPortalFulfillmentApprovals(customerId: string) {
+  const result = await portalRequest<import('../../contracts').FulfillmentApprovalList>('/fulfillment-approvals?customerId=' + encodeURIComponent(customerId));
+  if (result.customerId !== customerId || result.cases.some((item) => item.customerId !== customerId)) throw new ApiError('UNAUTHORIZED', 'The fulfillment approvals do not match this customer. Reload this customer view.');
+  return result;
+}
+export async function approvePortalFulfillment(caseId: string, input: { customerId: string; expectedConsentReference: string; approved: boolean; idempotencyKey: string }) {
+  if (input.approved !== true) throw new ApiError('CONSENT_REQUIRED', 'Confirm the existing item, quantity and total before approving fulfillment.');
+  await openPortalSession(input.customerId);
+  const result = await portalRequest<import('../../contracts').FulfillmentApprovalReceipt>('/fulfillment-approvals/' + encodeURIComponent(caseId), { ...input, approved: true });
+  if (result.customerId !== input.customerId || result.caseId !== caseId) throw new ApiError('INVALID_RESPONSE', 'The approval record did not match this customer and request.');
+  return result;
+}
 export const createPortalRecoveryConsent = (id: string, input: { customerId: string; expectedVersion: number; idempotencyKey: string }) => portalRequest<DemoPurchaseConsent>('/recovery-offers/' + encodeURIComponent(id) + '/consents', input);
 export async function purchasePortalRecoveryOffer(customerId: string, offer: import('../../contracts').CustomerRecoveryOffer, confirmed: boolean, pending: PortalPendingPurchase): Promise<PortalOrderResult> {
   if (!confirmed) throw new ApiError('CONSENT_REQUIRED', 'Approve this new one-item order before purchasing.');

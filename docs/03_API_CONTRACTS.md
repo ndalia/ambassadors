@@ -784,6 +784,49 @@ when its feature flag and dedicated token are configured. Verify it through loca
 HTTP first. Cloud Zapier delivery requires a separately deployed authenticated
 endpoint; this ADR does not authorize exposing the local persona dashboard.
 
+### Customer reapproval for pending fulfillment (additive local ADR, 2026-10-29)
+
+An expired approval does not authorize an Operator to complete a pending store
+fulfillment. The owning customer can explicitly approve the existing item,
+quantity, and unchanged total again. This local-only addition leaves canonical
+order resolution and its price, budget, consent, stock, receipt and learning
+checks unchanged; it never creates a second order or fulfills by itself.
+
+- `GET /api/portal/fulfillment-approvals?customerId=...` returns
+  `Result<FulfillmentApprovalList>` for the storefront cookie owner only.
+- `POST /api/portal/fulfillment-approvals/:caseId` accepts
+  `{customerId, expectedConsentReference: UUID, approved: true, idempotencyKey}`
+  and returns `Result<FulfillmentApprovalReceipt>`.
+- `GET /api/v1/cases/:caseId/purchase-approval` is staff-readable and returns
+  `Result<FulfillmentApproval>`. It grants no approval mutation authority.
+
+The shared view and token-free receipt are defined in `src/contracts/index.ts`.
+`canApprove` describes customer eligibility, never staff authority. The current
+consent row ID is a non-bearer CAS reference; no raw token or token hash is
+returned. Only an expired, correctly scoped consent already reserved to the
+original run is replaceable. Missing or inconsistent bindings stay blocked.
+Catalog price must still equal the order's unit price; this slice does not
+reprice orders. Product, quantity and amount are server-derived throughout.
+
+SQL RPCs are `ambassadors_local_fulfillment_approvals(p_org,p_actor)`,
+`ambassadors_local_fulfillment_approval_get(p_org,p_actor,p_case)`, and
+`ambassadors_local_fulfillment_reapprove(p_org,p_actor,p_case,p_expected_consent,p_key)`.
+The mutation derives the owner from the customer principal, locks case → order
+→ old consent → customer → product → store inventory consistently with canonical
+resolution, then revalidates scope, price, budget, the $100 store policy and
+stock. It inserts a new 15-minute consent with a random hash and
+`used_run_id=original run`, updates only the order's consent pointer, and records
+a non-secret issuance receipt plus metadata-only event. The old grant stays
+immutable. Approval itself changes no stock, case/run state, action receipts,
+learning traces, workflow jobs, or messages.
+
+Exact replay returns the original saved issuance receipt even after expiry or
+resolution, without extending authority. Changed payload or a competing stale
+CAS conflicts. Clients hold the original request on uncertain failure, refresh
+after success/conflict/replay, and require a new explicit customer confirmation
+before any later renewal. The Operator sees current approval state and a link
+to the exact customer/case; only the customer storefront can reapprove.
+
 ### Commerce read endpoints (continued)
 
 | Endpoint | Returns | Owner |
