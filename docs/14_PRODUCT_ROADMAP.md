@@ -80,6 +80,10 @@ Guarded SQL installed twice. Feedback, related Telegram contact/reservation and 
 
 The offline fixture benchmark passes its six original cases, two counterfactuals and six new feedback checks. Full Node 24 tests passed 964 with 108 environment-dependent skips, plus typecheck and production build. A shared unknown-write classifier now retains original requests after structured internal errors across feedback, response, investigation and fulfillment approval; four mounted regressions reproduced the prior loss before the repair. No new model or outgoing provider calls were used for the live feedback checks. Legacy campaign/A2A ranking and Telegram-native feedback controls remain outside this slice.
 
+## Recommendation consent compatibility repair
+
+The final send guard must preserve canonical task semantics: memory-storage grants are optional. A consented customer can prepare recommendations with no memory grant, while a task bound to a grant must still match the current effective grant. A newly added non-null child requirement incorrectly blocked the existing no-memory flow. The corrected regression reproduced the failure against the running database before the one-line fix; after repair, repeated installation and feedback plus Telegram contact/reservation rollback regressions pass. Canonical no-memory cards are allowed, revoked non-null grants are denied, and feedback/brain/contact freshness checks remain intact. No live model or message was sent for this repair.
+
 ## Review loop
 
 For each cycle: inspect the owning source, agree the smallest additive contract, implement in owned paths, run meaningful negative and interruption tests, inspect the actual UI, obtain an independent Astra review, repair concrete findings, and commit/push/merge the verified slice. Keep the existing demonstration working between cycles.

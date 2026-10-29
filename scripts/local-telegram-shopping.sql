@@ -192,7 +192,7 @@ begin
   if p_child and (v_task.state<>'input_required' or v_task.checkpoint_json->>'step' is distinct from 'proposals_ready') then return false;end if;
   select id into v_consent from public.agent_memory_consents where org_id=p_org and customer_id=p_actor and customer_agent_id=v_agent.id
     and purpose='recommendations' and revoked_at is null and expires_at>clock_timestamp() order by created_at desc,id desc limit 1;
-  if v_task.memory_consent_id is distinct from v_consent or (p_child and v_consent is null) then return false;end if;
+  if v_task.memory_consent_id is distinct from v_consent then return false;end if;
   if coalesce((select message_preference from ambassadors_local_context.profiles where org_id=p_org and customer_id=p_actor),'proactive')<>'proactive' then return false;end if;
   if p_child then
     select * into v_child from ambassadors_local_telegram.children where id=p_receipt and org_id=p_org and customer_id=p_actor and task_id=p_task for update;
