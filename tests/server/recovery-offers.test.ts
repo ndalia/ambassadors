@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({ rpc: vi.fn(), context: vi.fn(), catalog: vi.fn(), customer: vi.fn() }));
 vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', isDbConfigured: () => true, rpc: m.rpc }));
-vi.mock('../../src/server/agents/customer-context', () => ({ getCustomerContext: m.context }));
+vi.mock('../../src/server/agents/customer-context', () => ({ getCustomerRecommendationSnapshot: async () => ({ context: await m.context(), inventory: await m.catalog(), feedback: [] }) }));
 vi.mock('../../src/server/repositories/reads', () => ({ getCatalogWithStock: m.catalog, getCustomer: m.customer }));
 import { issueSession } from '../../src/server/auth';
 import { issuePortalSession } from '../../src/server/portal';

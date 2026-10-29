@@ -314,3 +314,23 @@ enabled. No purchase, consent or provider call was initiated by those checks.
 The live browser check covered storefront rendering and the 375px confirmation
 baseline. Closure/reload/fresh-confirmation behavior was verified with mounted
 UI tests, not an invented browser journal. GitHub CI remains billing-blocked.
+## Cycle 23 — shared customer feedback in support recovery
+
+Actual shipment-delay matches now use the existing customer recommendation
+snapshot, including saved feedback. A rejected item is excluded from fresh
+matching and cannot be proposed through the normal operator path. Likes affect
+the existing deterministic score and explanation; clearing a choice restores its
+eligibility. The same-color, online-stock, budget, purchased-item and discounted
+quote checks remain. Existing approved offers and separate customer consent are
+not reinterpreted or revoked. No model, schema, endpoint or DTO was added.
+
+Four new regressions failed before the change. Afterward the integrated Node 24
+suite passed 1,327 tests with 108 environment skips, plus build and typecheck.
+Tests use the real context snapshot and ranker with persisted-feedback RPC fixtures,
+including rejection before the proposal mutation. Read-only local HTTP checked
+two existing cases and three matches; these cases had no saved votes, so this
+smoke does not independently establish live-vote exclusion. The actual support
+card showed its reason and discounted quote. At 375px, the app body and recovery
+panel fit (375px and 339px); the pre-existing 599px document-level width remains a
+separate layout investigation. No customer choices, proposals, orders, consent,
+inventory or provider state were changed by verification.

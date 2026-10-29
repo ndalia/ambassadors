@@ -871,6 +871,14 @@ Telegram selections as votes and does not change saved style/color preferences,
 profile revision, notes, memories, consent, message choice or purchase authority.
 Legacy campaign/A2A ranking is outside this slice.
 
+Actual shipment-delay recovery matching also uses the canonical recommendation
+snapshot and its saved feedback. Exact rejected products are excluded from fresh
+matches and proposals; liked items contribute the existing deterministic feedback
+score and explanation. Same-color, online-stock, budget, original-item and prior
+purchase exclusions still apply at the discounted quote. This extends ranking,
+not purchase policy: existing approved offers and their separate consent flow are
+unchanged. No endpoint or DTO changes are required.
+
 - `GET /api/portal/recommendation-feedback?customerId=...` returns
   `Result<RecommendationFeedbackWorkspace>` for the exact storefront cookie owner.
 - `POST /api/portal/recommendation-feedback` accepts
