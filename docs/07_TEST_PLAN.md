@@ -105,3 +105,25 @@ without repeating the save. Wrong-source evidence, held context, read failures,
 active or unproven experience outcomes, Manager inspection and late customer
 responses must stay safe. Explicit queueing uses the existing customer/actor/key
 body; interrupted experience submission retains the existing recovery lifecycle.
+
+## Effective recommendation preview (C34)
+
+Use a profile of technical/olive and active customer memory of classic/navy.
+With otherwise identical products/history/feedback/stock, the selected Operator
+preview must match fresh execution order, scores and factors (B/C/D rather than
+profile A/B/C). Cover independent fields, explicit empty overrides, missing or
+inactive memory, purchase affinity, feedback, zero stock/budget and empty results.
+Generic context and historical task artifacts must retain their prior semantics.
+
+Run the canonical disposable verifier with its exact confirmation argument.
+Check real service-only permissions, org/actor/customer consent, latest grant,
+expiry/revocation/supersession, absent/disabled agent, bounded purchase history,
+reinstall and READ ONLY calls with unchanged row fingerprints. Do not infer a
+concurrency guarantee from a single-statement snapshot test.
+
+Mounted UI checks must prove selected-Operator-only fetches, effective field
+sources and explicit None values, no profile fallback as an agent preview,
+validated timestamps, pending/error snapshots, stale-scope rejection and no
+overlapping/hidden-tab polling. Automatic preview rendering must not call the
+legacy brain/task/surface/reasoning/outreach chain. Explicit inspection retains
+historical access; closing or changing scope stops its polling and late chains.

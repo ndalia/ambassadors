@@ -6,8 +6,7 @@ import { rpc } from '../db';
 import { AppError } from '../errors';
 import { idempotencyKey } from '../validation';
 import { getCatalogWithStock } from '../repositories/reads';
-import { rankRecommendations } from '../domain/recommendation-ranking';
-import { applyPurchaseSignals } from '../domain/purchase-signals';
+import { rankPurchaseRecommendations } from './recommendation-personalization';
 import { getRecommendationFeedback, recommendationFeedbackSignals } from './recommendation-feedback';
 import { getMerchantOrderHistory, merchantHistoryRows } from '../integrations/zapier-order-events';
 
@@ -46,16 +45,31 @@ export async function getCustomerRecommendationSnapshot(principal: Principal, cu
   const merchant = process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true'
     ? merchantHistoryRows(await getMerchantOrderHistory(principal, customerId)) : [];
   const purchaseHistory = [...(saved.purchaseHistory ?? []), ...merchant].sort((a, b) => Date.parse(b.purchasedAt) - Date.parse(a.purchasedAt) || a.orderId.localeCompare(b.orderId));
-  const signals = applyPurchaseSignals(saved.customer, purchaseHistory, allInventory);
-  const inventory = signals.inventory.filter(item => item.product.priceCents <= saved.customer.budgetCents && item.onlineQty + item.storeQty > 0);
-  const ranked = rankRecommendations(signals.customer, inventory, feedbackSignals, signals.styleSources);
-  const recommendations = ranked.provenance.map(item => ({
-    product: inventory.find(row => row.product.id === item.productId)!.product,
-    score: item.score, reason: item.reason, factors: item.scoreComponents,
-  }));
+  const recommendations = rankPurchaseRecommendations(saved.customer, purchaseHistory, allInventory, feedbackSignals).entries;
   const context: CustomerContextView = { ...saved, purchaseHistory, messagePreference: saved.messagePreference ?? 'proactive',
     feedbackRevision: feedback.revision, recommendations };
   return { context, inventory: allInventory, feedback: feedbackSignals };
+}
+
+function recommendationContextEnabled() {
+  return process.env.AMBASSADORS_CONTEXT_LAYER_ENABLED === 'true'
+    && process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true';
+}
+
+export async function getFreshRecommendationInputs(principal: Principal, customerId: string, savedHistory?: CustomerContextView['purchaseHistory']) {
+  if (recommendationContextEnabled() && savedHistory === undefined) {
+    const snapshot = await getCustomerRecommendationSnapshot(principal, customerId);
+    return { inventory: snapshot.inventory, feedback: snapshot.feedback, history: snapshot.context.purchaseHistory,
+      feedbackRevision: snapshot.context.feedbackRevision };
+  }
+  const inventory = await getCatalogWithStock();
+  const local = process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true';
+  const feedback = local ? await getRecommendationFeedback(principal, customerId) : null;
+  const merchant = local ? merchantHistoryRows(await getMerchantOrderHistory(principal, customerId)) : [];
+  const history = [...(recommendationContextEnabled() ? savedHistory ?? [] : []), ...merchant]
+    .sort((a, b) => Date.parse(b.purchasedAt) - Date.parse(a.purchasedAt) || a.orderId.localeCompare(b.orderId));
+  return { inventory, feedback: feedback ? recommendationFeedbackSignals(feedback, inventory) : [], history,
+    feedbackRevision: feedback?.revision ?? 0 };
 }
 
 export async function getCustomerContext(principal: Principal, customerId: string): Promise<CustomerContextView> {

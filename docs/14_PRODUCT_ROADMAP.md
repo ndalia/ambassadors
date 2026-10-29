@@ -615,3 +615,35 @@ receipts and workflow jobs. No live workflow or provider action was started.
 GitHub CI job 123778542110 never started because of the account billing/spending
 restriction. The local checks above executed successfully; no hosted deployment
 is claimed.
+
+## Cycle 34 — preview the effective customer preferences
+
+The selected Operator preview now applies active customer-confirmed styles and
+colors before purchase affinity and explicit feedback, using the same pure
+preference/ranking composition as fresh task execution. Each field shows its
+source; an explicit empty choice stays empty. Other cards and Manager views
+remain labeled as profile edits. Generic context/storefront ranking and external
+A2A remain unchanged. Saved experience cards retain their receipt/version proof.
+
+The new local Operator endpoint uses a service-only STABLE SQL reader that reads
+profile and applicable memory in one statement. It neither initializes an agent
+nor scrubs expired memory, emits events or creates tasks. Missing memory falls
+back per field; invalid reads fail closed. The preview is observed evidence, not
+send or purchase authority. Legacy brain/task/analysis inspection is now an
+explicit customer/persona-scoped action rather than a background page effect;
+closing or changing scope stops its polls and late chains. A small execution
+read reorder takes the profile after the brain snapshot, keeping fresh preference
+computation consistent with the revision used by canonical settlement.
+
+The profile technical/olive versus confirmed classic/navy fixture now previews
+the execution order B/C/D instead of profile A/B/C, with identical scores/factors.
+Canonical disposable SQL passed twice, including actual READ ONLY absent-agent
+and expired-memory calls, scope/role/consent selection, safe projection, reinstall
+and unchanged state fingerprints. The dedicated database was removed. This is
+single-statement observation evidence, not a concurrent execution guarantee.
+
+Integrated Node 24 verification passed 1,548 tests with 109 environment skips,
+production build, sequential typecheck and diff check. Astra cleared the frozen
+backend/contract patch. Combined UI review, guarded local reader installation and
+actual read-only runtime verification are pending. No provider call or new live
+customer workflow has been initiated for this cycle.

@@ -281,6 +281,7 @@ export async function getTelegramFeedbackRefreshes(customerId: string) {
 export const getCustomerTaskReasoning = (taskId: string, customerId?: string) => request<import('../contracts').CustomerTaskReasoning>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/reasoning', customerId));
 export const generateCustomerTaskReasoning = (taskId: string, expectedVersion: number, idempotencyKey: string, customerId?: string) => request<import('../contracts').CustomerTaskReasoning>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/reasoning', customerId), { expectedVersion, idempotencyKey });
 export const getCustomerContext = (id: string) => request<import('../contracts').CustomerContextView>('/customers/' + encodeURIComponent(id) + '/context');
+export const getCustomerRecommendationPreview = (id: string) => request<import('../contracts').CustomerRecommendationPreview>('/customers/' + encodeURIComponent(id) + '/recommendation-preview');
 export async function getCustomerRecommendationFeedback(customerId: string) {
   const result = await request<import('../contracts').RecommendationFeedbackWorkspace>('/customers/' + encodeURIComponent(customerId) + '/recommendation-feedback');
   if (result.data.customerId !== customerId) throw new ApiError('UNAUTHORIZED', 'The recommendation feedback does not match this customer.');

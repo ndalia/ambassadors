@@ -3,6 +3,7 @@ import type { Principal } from '../auth';
 import { AppError } from '../errors';
 import { getCatalogWithStock, getCustomer } from '../repositories/reads';
 import { getBrain, getTask } from './customer-agent';
+import { effectiveRecommendationPreferences } from './recommendation-personalization';
 import { getOptionalTaskReasoning } from './task-reasoning';
 
 export async function getCustomerOutreach(principal: Principal, taskId: string): Promise<CustomerOutreachDraft> {
@@ -20,8 +21,7 @@ export async function getCustomerOutreach(principal: Principal, taskId: string):
     || selected.onlineQty + selected.storeQty <= 0) {
     throw new AppError('CONFLICT', 'The offer changed. Prepare recommendations again before reviewing a draft.');
   }
-  const preferredStyles = brain.memories.find(memory => memory.key === 'preferred_styles')?.value ?? customer.preferredStyles;
-  const preferredColors = brain.memories.find(memory => memory.key === 'preferred_colors')?.value ?? customer.preferredColors;
+  const { preferredStyles, preferredColors } = effectiveRecommendationPreferences(customer, brain.memories).customer;
   const { product } = selected;
   const price = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(product.priceCents / 100);
   const reasoning = await getOptionalTaskReasoning(principal, taskId);
