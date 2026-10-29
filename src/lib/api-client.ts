@@ -139,7 +139,7 @@ export async function selectDemoPersona(persona: DemoPersona) {
 }
 export const getCustomers = () => request<Customer[]>('/customers');
 export const getCustomer = (id: string) => request<Customer>('/customers/' + encodeURIComponent(id));
-export const createQueuedCampaign = (input: { name: string; customerIds: string[]; idempotencyKey: string }) => request<import('../contracts').QueuedCampaignReceipt>('/queued-campaigns', input);
+export const createQueuedCampaign = (input: { name: string; customerIds: string[]; idempotencyKey: string }, expectedActorId: 'operator_demo' | 'manager_demo') => request<import('../contracts').QueuedCampaignReceipt>('/queued-campaigns', { ...input, expectedActorId });
 export const getQueuedCampaigns = () => request<import('../contracts').QueuedCampaignList>('/queued-campaigns');
 export const getQueuedCampaign = (id: string) => request<import('../contracts').QueuedCampaignDetail>('/queued-campaigns/' + encodeURIComponent(id));
 export const getCustomerReplies = (customerId?: string) => request<import('../contracts').CustomerReplyList>('/customer-replies' + (customerId ? '?customerId=' + encodeURIComponent(customerId) : ''));

@@ -12,7 +12,7 @@ const name = z.string().regex(/^[^\u0000-\u001f\u007f-\u009f]*$/).trim().min(1).
 const customerId = id.refine(value => value === value.trim() && !/[\u0000-\u001f\u007f-\u009f]/.test(value));
 const sortIds = (values: string[]) => [...values].sort((a, b) => Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8')));
 export const queuedCampaignInput = z.object({ name, customerIds: z.array(customerId).min(1).max(10).refine(values => new Set(values).size === values.length),
-  idempotencyKey: idempotencyKey.refine(value => value === value.trim()) }).strict();
+  idempotencyKey: idempotencyKey.refine(value => value === value.trim()), expectedActorId: z.enum(['operator_demo', 'manager_demo']) }).strict();
 const timestamp = z.string().datetime({ offset: true });
 const receiptSchema = z.object({ id: z.uuid(), name, createdAt: timestamp, recipients: z.array(z.object({ customerId, commandId: z.uuid() })).min(1).max(10) });
 const snapshotSchema = z.object({ receipt: receiptSchema, members: z.array(customerExperienceSchema).min(1).max(10) });
@@ -39,6 +39,7 @@ function verifySnapshot(snapshot: QueuedCampaignSnapshot): void {
 }
 export async function enqueueQueuedCampaign(request: Request, principal: Principal, raw: unknown): Promise<QueuedCampaignReceipt> {
   access(principal); const input = queuedCampaignInput.parse(raw);
+  if (input.expectedActorId !== principal.actorId) throw new AppError('UNAUTHORIZED', 'The signed-in role changed. Switch away and back to the original role, then recover this campaign.', { reason: 'WORKSPACE_ACTOR_CHANGED' });
   const status = createLocalOutreachTelegramService().getStatus(request); const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   let rawReceipt: unknown;
   try {

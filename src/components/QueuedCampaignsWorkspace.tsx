@@ -101,7 +101,7 @@ export function QueuedCampaignSession({ actorId }: { actorId: CampaignJournal['a
     mutationPending.current = true; setSubmitting(true); setMutationError(null);
     const scope = generation.current;
     try {
-      const result = await createQueuedCampaign(saved.body);
+      const result = await createQueuedCampaign(saved.body, saved.actorId);
       const checked = validateCampaignReceipt(result.data, saved.body);
       if (generation.current !== scope) return;
       setReceipt(checked); currentReceipt.current = checked; setDetail(null);

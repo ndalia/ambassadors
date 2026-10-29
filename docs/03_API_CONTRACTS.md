@@ -1962,7 +1962,7 @@ Legacy Fall Edit previews, simulated launch receipts and their routes remain
 unchanged and are not reinterpreted as messaging evidence.
 
 - `POST /api/v1/queued-campaigns` accepts exactly
-  `{name, customerIds, idempotencyKey}`. Trimmed name length is 1–120, without
+  `{name, customerIds, idempotencyKey, expectedActorId}`. Trimmed name length is 1–120, without
   control characters. Require 1–10 unique valid customer IDs; normalize their
   order. Return `Result<QueuedCampaignReceipt>`.
 - `GET /api/v1/queued-campaigns` accepts no query and returns
@@ -1971,7 +1971,12 @@ unchanged and are not reinterpreted as messaging evidence.
   `Result<QueuedCampaignDetail>` for the exact campaign.
 
 Derive staff actor, organization, transport readiness and bot digest on the
-server. Creation is one transaction: parent request lock, normalized replay
+server. `expectedActorId` is a required Operator/Manager precondition, populated
+from the saved journal's actor. Reject a mismatch with the authenticated actor
+before inspecting transport or calling an RPC. It grants no authority; the RPC
+actor still comes from the session. This prevents a shared cookie changed in
+another tab from replaying the same key under another staff identity.
+Creation is one transaction: parent request lock, normalized replay
 comparison, full audience validation, then canonical customer-ID-order calls to
 the existing enqueue function with distinct server-derived child keys. Any
 invalid or active/unresolved member aborts every parent/child/event write.

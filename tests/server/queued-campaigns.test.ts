@@ -13,7 +13,7 @@ import { GET as detail } from '../../src/app/api/v1/queued-campaigns/[id]/route'
 const origin = 'http://127.0.0.1:3000';
 const id = '11111111-1111-4111-8111-111111111111'; const jordan = '22222222-2222-4222-8222-222222222222'; const maya = '33333333-3333-4333-8333-333333333333';
 const at = '2026-10-29T20:00:00Z'; const token = 'unit-server-only-token';
-const input = { name: '  Weekend edit  ', customerIds: ['maya', 'jordan'], idempotencyKey: 'queued-campaign-001' };
+const input = { name: '  Weekend edit  ', customerIds: ['maya', 'jordan'], idempotencyKey: 'queued-campaign-001', expectedActorId: 'manager_demo' };
 const receipt = { id, name: 'Weekend edit', createdAt: at, recipients: [{ customerId: 'jordan', commandId: jordan }, { customerId: 'maya', commandId: maya }] };
 const command = (id: string, customerId: string) => ({ id, customerId, customerName: customerId, state: 'queued', step: 'queued', version: 1, attempt: 0,
   reasonCode: null, effectiveOutcome: null, taskId: null, taskVersion: null, reasoningReceiptId: null, deliveryReceiptId: null, createdAt: at, updatedAt: at, expiresAt: at });
@@ -35,6 +35,14 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe('queued campaign boundary and immutable receipts', () => {
+  it('checks the intended actor against the signed session before transport or enqueue', async () => {
+    const mismatch = await POST(request({ ...input, expectedActorId: 'operator_demo' }));
+    expect(mismatch.status).toBe(403);
+    expect((await mismatch.json()).error).toMatchObject({ code: 'UNAUTHORIZED', details: { reason: 'WORKSPACE_ACTOR_CHANGED' } });
+    expect(m.status).not.toHaveBeenCalled(); expect(m.rpc).not.toHaveBeenCalled();
+    expect((await POST(request({ ...input, expectedActorId: 'manager_demo' }))).status).toBe(200);
+    expect(m.rpc).toHaveBeenCalledExactlyOnceWith('ambassadors_local_queued_campaign_enqueue', expect.objectContaining({ p_actor: 'manager_demo' }));
+  });
   it('uses real staff scope, sorted audience and server transport metadata and returns creation proof only', async () => {
     const response = await POST(request(input)); expect(response.status).toBe(200);
     expect((await response.json()).data).toEqual(receipt);
@@ -55,7 +63,7 @@ describe('queued campaign boundary and immutable receipts', () => {
     for (const changes of [{ name: '' }, { name: ' ' }, { name: 'x'.repeat(121) }, { name: 'Edit\n' }, { name: 'Edit\u0085' }, { customerIds: [] },
       { customerIds: ['maya', 'maya'] }, { customerIds: Array.from({ length: 11 }, (_, index) => `customer-${index}`) },
       { customerIds: [''] }, { customerIds: [' maya'] }, { customerIds: ['maya\n'] }, { customerIds: ['x'.repeat(121)] },
-      { actorId: 'operator_demo' }, { orgId: 'other' }, { botDigest: 'forged' }, { transportEnabled: true }, { prompt: 'arbitrary instructions' }, { idempotencyKey: 'short' }]) {
+      { actorId: 'operator_demo' }, { expectedActorId: 'maya' }, { expectedActorId: undefined }, { orgId: 'other' }, { botDigest: 'forged' }, { transportEnabled: true }, { prompt: 'arbitrary instructions' }, { idempotencyKey: 'short' }]) {
       expect((await POST(request({ ...input, ...changes }))).status).toBe(400);
     }
     expect(m.rpc).not.toHaveBeenCalled(); expect(m.status).not.toHaveBeenCalled();
@@ -76,7 +84,7 @@ describe('queued campaign boundary and immutable receipts', () => {
     expect(m.rpc).not.toHaveBeenCalled();
   });
   it('permits Operators and fails closed when database storage is unavailable', async () => {
-    expect((await POST(request(input, 'operator_demo'))).status).toBe(200);
+    expect((await POST(request({ ...input, expectedActorId: 'operator_demo' }, 'operator_demo'))).status).toBe(200);
     expect(m.rpc).toHaveBeenLastCalledWith('ambassadors_local_queued_campaign_enqueue', expect.objectContaining({ p_actor: 'operator_demo' }));
     m.rpc.mockClear(); m.configured = false;
     expect((await GET(request())).status).toBe(503); expect((await POST(request(input))).status).toBe(503);

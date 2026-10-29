@@ -19,7 +19,7 @@ const savedReceipt = (ids = ['maya'], name = 'October edit', id = campaignId): Q
 const snapshot = (ids = ['maya'], name = 'October edit'): QueuedCampaignSnapshot => ({ receipt: savedReceipt(ids, name), members: ids.map((id, index) => command(id, index)) });
 const ok = (data: unknown) => new Response(JSON.stringify({ ok: true, data }));
 let root: Root; let container: HTMLDivElement; let campaigns: QueuedCampaignSnapshot[];
-let postHandler: null | ((body: { name: string; customerIds: string[]; idempotencyKey: string }) => Response | Promise<Response>);
+let postHandler: null | ((body: { name: string; customerIds: string[]; idempotencyKey: string; expectedActorId: 'operator_demo' | 'manager_demo' }) => Response | Promise<Response>);
 let readHandler: null | (() => Response | Promise<Response>);
 const fetchMock = vi.fn();
 const posts = () => fetchMock.mock.calls.filter(([, init]) => init.method === 'POST');
@@ -58,11 +58,11 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it('requires an explicit exact audience and saves normalized name and sorted IDs before one API call', async () => {
-  postHandler = (body) => { expect(readCampaignJournal(localStorage)?.body).toEqual(body); campaigns = [snapshot(body.customerIds, body.name)]; return ok(campaigns[0].receipt); };
+  postHandler = (body) => { const journal = readCampaignJournal(localStorage)!; expect(body).toEqual({ ...journal.body, expectedActorId: journal.actorId }); expect(Object.keys(journal.body).sort()).toEqual(['customerIds', 'idempotencyKey', 'name']); campaigns = [snapshot(body.customerIds, body.name)]; return ok(campaigns[0].receipt); };
   await render(); expect(container.querySelectorAll('input:checked')).toHaveLength(0); expect(button('Queue personalized messages')?.disabled).toBe(true);
   await choose(['maya', 'jordan'], '  October edit  '); await click('Queue personalized messages');
   expect(posts()).toHaveLength(1); const body = JSON.parse(posts()[0][1].body); expect(body.customerIds).toEqual(['jordan', 'maya']); expect(body.name).toBe('October edit');
-  expect(Object.keys(body).sort()).toEqual(['customerIds', 'idempotencyKey', 'name']); expect(container.textContent).toContain('Campaign saved');
+  expect(Object.keys(body).sort()).toEqual(['customerIds', 'expectedActorId', 'idempotencyKey', 'name']); expect(body.expectedActorId).toBe('operator_demo'); expect(container.textContent).toContain('Campaign saved');
   expect(container.textContent).toContain('no proof of delivery or reading'); expect(container.textContent).toContain('Queued'); expect(localStorage.length).toBe(0);
   expect(container.textContent).not.toContain('Start a new experience'); expect(container.textContent).not.toContain('Resend');
 });
