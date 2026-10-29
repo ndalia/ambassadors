@@ -18,6 +18,9 @@ describe.runIf(process.env.AMBASSADORS_A2A_FEEDBACK_LIVE === 'true')('A2A feedba
     PGDATABASE: database, PGGSSENCMODE: 'disable', PGCONNECT_TIMEOUT: '3' });
   let owned = false;
   let postgrest: ChildProcess | undefined;
+  let postgrestDone: Promise<void> | undefined;
+  let postgrestStopped = false;
+  let postgrestFailed = false;
   let proxy: Server | undefined;
   let app: Server | undefined;
   let origin = '';
@@ -57,7 +60,12 @@ describe.runIf(process.env.AMBASSADORS_A2A_FEEDBACK_LIVE === 'true')('A2A feedba
         PGRST_DB_SCHEMAS: 'public', PGRST_JWT_SECRET: secret, PGRST_SERVER_HOST: '127.0.0.1', PGRST_SERVER_PORT: String(port) },
       stdio: 'ignore',
     });
+    postgrestDone = new Promise(resolve => {
+      postgrest!.once('error', () => { postgrestFailed = true; postgrestStopped = true; resolve(); });
+      postgrest!.once('close', () => { postgrestStopped = true; resolve(); });
+    });
     for (let attempt = 0; ; attempt++) {
+      if (postgrestFailed || postgrestStopped) throw new Error('Disposable PostgREST did not start.');
       try { if ((await fetch(`http://127.0.0.1:${port}/organizations?select=id`, { headers: { Authorization: `Bearer ${serviceToken}` } })).ok) break; } catch { /* startup */ }
       if (attempt === 79) throw new Error('Disposable PostgREST did not start.');
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -108,12 +116,21 @@ describe.runIf(process.env.AMBASSADORS_A2A_FEEDBACK_LIVE === 'true')('A2A feedba
   }, 30000);
 
   afterAll(async () => {
-    await close(app); await close(proxy);
-    if (postgrest && postgrest.exitCode === null) {
-      const exited = new Promise(resolve => postgrest!.once('exit', resolve)); postgrest.kill('SIGTERM'); await exited;
+    try {
+      await close(app); await close(proxy);
+      if (postgrest && !postgrestStopped) {
+        const waitForStop = async () => {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try { await Promise.race([postgrestDone, new Promise(resolve => { timer = setTimeout(resolve, 2000); })]); }
+          finally { clearTimeout(timer); }
+        };
+        postgrest.kill('SIGTERM'); await waitForStop();
+        if (!postgrestStopped) { postgrest.kill('SIGKILL'); await waitForStop(); }
+      }
+    } finally {
+      try { if (owned) sql(`drop database "${database}";`, 'postgres'); }
+      finally { vi.unstubAllEnvs(); }
     }
-    if (owned) sql(`drop database "${database}";`, 'postgres');
-    vi.unstubAllEnvs();
   });
 
   const request = (task?: Task, checkpointed = false) => ({ tenant: 'northline', message: {
