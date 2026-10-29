@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import type { Customer, CustomerContextView } from '../../contracts';
+import type { CustomerContextView } from '../../contracts';
 import type { Principal } from '../auth';
 import { rpc } from '../db';
 import { AppError } from '../errors';
 import { idempotencyKey } from '../validation';
-import { getCatalogWithStock, type ProductStock } from '../repositories/reads';
+import { getCatalogWithStock } from '../repositories/reads';
 import { rankRecommendations } from '../domain/recommendation-ranking';
+import { applyPurchaseSignals } from '../domain/purchase-signals';
+
+export { applyPurchaseSignals } from '../domain/purchase-signals';
 
 const preference = z.string().trim().min(1).max(40).transform(value => value.toLowerCase());
 export const customerContextInput = z.object({
@@ -21,15 +24,6 @@ export const customerContextInput = z.object({
   idempotencyKey,
 }).strict();
 export const customerContextUpdate = customerContextInput.extend({ expectedRevision: z.number().int().nonnegative() }).strict();
-
-export function applyPurchaseSignals(customer: Customer, history: CustomerContextView['purchaseHistory'], inventory: ProductStock[]) {
-  const purchased = new Set(history.map(item => item.productId));
-  const previousProducts = inventory.filter(item => purchased.has(item.product.id)).map(item => item.product);
-  return {
-    customer: { ...customer, preferredStyles: [...new Set([...customer.preferredStyles, ...previousProducts.flatMap(item => item.tags)])] },
-    inventory: inventory.filter(item => !purchased.has(item.product.id)),
-  };
-}
 
 function access(principal: Principal, customerId?: string, mutation = false) {
   if (principal.orgId !== 'northline' || !['operator', 'manager', 'customer'].includes(principal.role)
