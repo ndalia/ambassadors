@@ -8,7 +8,7 @@ const id='11111111-1111-4111-8111-111111111111',origin='http://127.0.0.1:3000';
 const operator={actorId:'operator_demo',role:'operator' as const,orgId:'northline' as const,expiresAt:Date.now()+60000};
 const snapshot={asOf:'2026-10-28T22:00:00.000Z',windowStart:'2026-10-27T22:00:00.000Z',periodHours:24,
  sales:{completedOrders:2},marketing:{promotionsAccepted:1,followupsAccepted:1},support:{repliesReceived:3,repliesResolved:1,operatorRepliesAccepted:1,recoveryPurchasesCompleted:1},
- backlog:{fulfillmentCases:0,unresolvedReplies:2,pendingResponses:0,responseAttention:1,pendingRecoveryApprovals:1},attention:[{kind:'operator_response',id,customerId:'maya',customerName:'Maya',referenceId:id,replyStatus:'resolved',status:'needs_attention',reasonCode:'PROVIDER_OUTCOME_UNKNOWN',createdAt:'2026-10-28T21:59:00Z'}]};
+ backlog:{fulfillmentCases:0,unresolvedReplies:2,pendingResponses:0,responseAttention:1,acknowledgedResponseUncertainty:0,pendingRecoveryApprovals:1},attention:[{kind:'operator_response',id,customerId:'maya',customerName:'Maya',referenceId:id,replyStatus:'resolved',status:'needs_attention',reasonCode:'PROVIDER_OUTCOME_UNKNOWN',createdAt:'2026-10-28T21:59:00Z'}]};
 function request(role:'operator_demo'|'manager_demo'|'maya'='operator_demo',query='') {return new Request(origin+'/api/v1/outcomes'+query,{headers:{origin,cookie:issueSession(role).cookie.split(';')[0]!}});}
 beforeEach(()=>{vi.resetAllMocks();m.configured=true;vi.stubEnv('AMBASSADORS_AUTH_MODE','local');vi.stubEnv('AMBASSADORS_LOCAL_DEMO','true');vi.stubEnv('AMBASSADORS_APP_ORIGIN',origin);vi.stubEnv('AMBASSADORS_SESSION_SECRET','relationship-outcomes-unit-secret-at-least-32-chars');m.rpc.mockResolvedValue(snapshot);});
 afterEach(()=>vi.unstubAllEnvs());

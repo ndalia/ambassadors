@@ -119,6 +119,77 @@ do $$ declare f record;v_reply uuid;v_id uuid;v_owner uuid;v_claim jsonb;v_fence
   begin perform public.ambassadors_local_customer_reply_response_enqueue('northline','operator_demo',v_reply,1,repeat('x',4097),'oversize-'||v_reply::text,f.bot);raise exception 'Oversize response accepted';exception when raise_exception then if sqlerrm<>'INVALID_INPUT' then raise;end if;end;
   perform pg_temp.assert(not exists(select 1 from ambassadors_local_replies.responses where reply_id=v_reply),'denied commands do not persist text');
 end $$;
+-- Investigation is separate from delivery. Acknowledgment first, then late provider proof.
+do $$ declare f record;v_reply uuid;v_id uuid;v_owner uuid:=gen_random_uuid();v_claim jsonb;v_fence bigint;v_before jsonb;v_review jsonb;v_get jsonb;v_key text;begin
+  select * into f from fixture;select id into v_reply from turns where label='turn-11';v_key:='investigation-'||v_reply;
+  v_id:=(public.ambassadors_local_customer_reply_response_enqueue('northline','operator_demo',v_reply,1,'An uncertain support response for review.','queue-'||v_reply,f.bot)->>'id')::uuid;
+  perform pg_temp.assert(public.ambassadors_local_customer_reply_response_get('northline','manager_demo',v_reply)#>>'{review,blockedReason}'='NOT_UNCERTAIN','queued response cannot be acknowledged');
+  v_claim:=public.ambassadors_local_customer_reply_response_claim(v_owner,120);v_fence:=(v_claim->>'fence')::bigint;
+  perform public.ambassadors_local_customer_reply_response_reserve(v_id,v_owner,v_fence);
+  perform public.ambassadors_local_customer_reply_response_settle(v_id,v_owner,v_fence,'unknown',null,'PROVIDER_OUTCOME_UNKNOWN');
+  perform public.ambassadors_local_customer_reply_response_finish(v_id,v_owner,v_fence);
+  v_get:=public.ambassadors_local_customer_reply_response_get('northline','manager_demo',v_reply);
+  perform pg_temp.assert(v_get#>>'{review,version}'='0' and v_get#>>'{review,canAcknowledge}'='true' and v_get#>'{review,notes}'='null'::jsonb,'manager sees independent version zero and uncertainty eligibility');
+  perform pg_temp.assert(public.ambassadors_local_customer_reply_response_get('northline','operator_demo',v_reply)#>>'{review,blockedReason}'='MANAGER_REQUIRED','operator cannot acknowledge');
+  begin perform public.ambassadors_local_customer_reply_response_review('northline','operator_demo',v_reply,0,'PRIVATE investigated without evidence.',v_key);raise exception 'Operator acknowledged';exception when raise_exception then if sqlerrm<>'UNAUTHORIZED' then raise;end if;end;
+  begin perform public.ambassadors_local_customer_reply_response_review('northline',f.customer,v_reply,0,'PRIVATE investigated without evidence.',v_key);raise exception 'Customer acknowledged';exception when raise_exception then if sqlerrm<>'UNAUTHORIZED' then raise;end if;end;
+  begin perform public.ambassadors_local_customer_reply_response_review('other','manager_demo',v_reply,0,'PRIVATE investigated without evidence.',v_key);raise exception 'Foreign workspace acknowledged';exception when raise_exception then if sqlerrm<>'UNAUTHORIZED' then raise;end if;end;
+  begin perform public.ambassadors_local_customer_reply_response_review('northline','manager_demo',v_reply,1,'PRIVATE investigated without evidence.',v_key);raise exception 'Stale version acknowledged';exception when raise_exception then if sqlerrm<>'CONFLICT' then raise;end if;end;
+  begin perform public.ambassadors_local_customer_reply_response_review('northline','manager_demo',v_reply,0,'short',v_key);raise exception 'Short notes acknowledged';exception when raise_exception then if sqlerrm<>'INVALID_INPUT' then raise;end if;end;
+  begin perform public.ambassadors_local_customer_reply_response_review('northline','manager_demo',gen_random_uuid(),0,'PRIVATE investigated without evidence.',v_key);raise exception 'Missing response acknowledged';exception when raise_exception then if sqlerrm<>'NOT_FOUND' then raise;end if;end;
+  -- Review is not messaging authority and remains available after all send permissions are withdrawn.
+  update ambassadors_local_workflow_jobs.config set enabled=false where id;
+  update ambassadors_local_contacts.contacts set status='revoked' where customer_id=f.customer;
+  update public.customers set consented=false where id=f.customer;
+  update ambassadors_local_context.profiles set message_preference='none' where customer_id=f.customer;
+  select to_jsonb(r) into v_before from ambassadors_local_replies.responses r where id=v_id;
+  v_review:=public.ambassadors_local_customer_reply_response_review('northline','manager_demo',v_reply,0,'  PRIVATE investigated without provider proof.  ',v_key);
+  perform pg_temp.assert(v_review#>>'{review,version}'='1' and v_review#>>'{review,status}'='acknowledged' and v_review#>>'{review,blockedReason}'='ALREADY_ACKNOWLEDGED' and v_review#>>'{review,notes}'='PRIVATE investigated without provider proof.','immutable review has trimmed notes and no send implication');
+  perform pg_temp.assert((select to_jsonb(r)=v_before from ambassadors_local_replies.responses r where id=v_id),'acknowledgment changes no response, lease, fence or attempt field');
+  perform pg_temp.assert((select status='open' and version=1 from ambassadors_local_replies.replies where id=v_reply),'acknowledgment does not resolve or review the incoming turn');
+  perform pg_temp.assert(public.ambassadors_local_customer_reply_response_review('northline','manager_demo',v_reply,0,'PRIVATE investigated without provider proof.',v_key)=v_review,'exact normalized replay');
+  begin perform public.ambassadors_local_customer_reply_response_review('northline','manager_demo',v_reply,0,'PRIVATE changed investigation notes.',v_key);raise exception 'Changed replay accepted';exception when raise_exception then if sqlerrm<>'CONFLICT' then raise;end if;end;
+  begin perform public.ambassadors_local_customer_reply_response_review('northline','manager_demo',v_reply,0,'PRIVATE investigated without provider proof.',v_key||'-new');raise exception 'Second acknowledgment accepted';exception when raise_exception then if sqlerrm<>'CONFLICT' then raise;end if;end;
+  begin update ambassadors_local_replies.response_reviews set notes='PRIVATE edited notes' where response_id=v_id;raise exception 'Review edited';exception when raise_exception then if sqlerrm<>'CONFLICT' then raise;end if;end;
+  begin delete from ambassadors_local_replies.response_reviews where response_id=v_id;raise exception 'Review erased';exception when raise_exception then if sqlerrm<>'CONFLICT' then raise;end if;end;
+  -- Original reservation evidence remains valid after review, even while sending is off.
+  perform public.ambassadors_local_customer_reply_response_settle(v_id,v_owner,v_fence,'accepted','8011',null);
+  v_get:=public.ambassadors_local_customer_reply_response_get('northline','manager_demo',v_reply);
+  perform pg_temp.assert(v_get#>>'{response,status}'='accepted' and v_get#>'{response,acceptedAt}'<>'null'::jsonb and v_get#>'{response,reasonCode}'='null'::jsonb and v_get#>>'{review,status}'='acknowledged' and v_get#>>'{review,blockedReason}'='OUTCOME_KNOWN','public projection shows late proof with review history before reconciliation');
+  perform pg_temp.assert((select ambassadors_local_replies.response_context(r)#>>'{response,status}'='needs_attention' and to_jsonb(r)=v_before from ambassadors_local_replies.responses r where id=v_id),'public reads and settlement leave private worker DTO unchanged');
+  perform pg_temp.assert(public.ambassadors_local_customer_reply_response_review('northline','manager_demo',v_reply,0,'PRIVATE investigated without provider proof.',v_key)=v_review,'saved acknowledgment replay does not rewrite historical snapshot after proof');
+  perform pg_temp.assert((select count(*)=1 from ambassadors_local_replies.response_reviews where response_id=v_id) and (select count(*)=1 from ambassadors_local_replies.response_audit where response_id=v_id and action='investigation_acknowledged'),'one immutable review and audit');
+  update ambassadors_local_workflow_jobs.config set enabled=true where id;
+  update ambassadors_local_contacts.contacts set status='active' where customer_id=f.customer;
+  update public.customers set consented=true where id=f.customer;
+  update ambassadors_local_context.profiles set message_preference='transactional' where customer_id=f.customer;
+  begin perform public.ambassadors_local_customer_reply_response_enqueue('northline','operator_demo',v_reply,1,'Attempt a second response after review.','after-review-'||v_reply,f.bot);raise exception 'Review allowed resend';exception when raise_exception then if sqlerrm<>'CONFLICT' then raise;end if;end;
+  perform public.ambassadors_local_customer_reply_response_claim(gen_random_uuid(),120);
+  perform pg_temp.assert((select status='accepted' from ambassadors_local_replies.responses where id=v_id),'normal recovery reconciles late proof without another send');
+end $$;
+-- The other settlement ordering: known failure first must reject review before job finish.
+do $$ declare f record;v_reply uuid;v_id uuid;v_owner uuid:=gen_random_uuid();v_claim jsonb;v_fence bigint;v_get jsonb;begin
+  select * into f from fixture;select id into v_reply from turns where label='turn-12';
+  v_id:=(public.ambassadors_local_customer_reply_response_enqueue('northline','operator_demo',v_reply,1,'Known failed response remains a delivery fact.','queue-'||v_reply,f.bot)->>'id')::uuid;
+  v_claim:=public.ambassadors_local_customer_reply_response_claim(v_owner,120);v_fence:=(v_claim->>'fence')::bigint;
+  perform public.ambassadors_local_customer_reply_response_reserve(v_id,v_owner,v_fence);
+  perform public.ambassadors_local_customer_reply_response_settle(v_id,v_owner,v_fence,'unknown',null,'PROVIDER_OUTCOME_UNKNOWN');
+  perform public.ambassadors_local_customer_reply_response_finish(v_id,v_owner,v_fence);
+  perform public.ambassadors_local_customer_reply_response_settle(v_id,v_owner,v_fence,'failed',null,'PROVIDER_REJECTED');
+  v_get:=public.ambassadors_local_customer_reply_response_get('northline','manager_demo',v_reply);
+  perform pg_temp.assert(v_get#>>'{response,status}'='failed' and v_get#>>'{response,reasonCode}'='PROVIDER_REJECTED' and v_get#>>'{review,blockedReason}'='OUTCOME_KNOWN','known failure projected immediately');
+  begin perform public.ambassadors_local_customer_reply_response_review('northline','manager_demo',v_reply,0,'PRIVATE stale investigation attempt.','review-known-'||v_reply);raise exception 'Known failure acknowledged';exception when raise_exception then if sqlerrm<>'CONFLICT' then raise;end if;end;
+  select source_id into v_reply from accepted_response;
+  begin perform public.ambassadors_local_customer_reply_response_review('northline','manager_demo',v_reply,0,'PRIVATE stale accepted investigation.','review-accepted-'||v_reply);raise exception 'Known acceptance acknowledged';exception when raise_exception then if sqlerrm<>'CONFLICT' then raise;end if;end;
+  select id into v_reply from turns where label='turn-10';
+  v_id:=(public.ambassadors_local_customer_reply_response_enqueue('northline','operator_demo',v_reply,1,'No original reservation exists.','queue-'||v_reply,f.bot)->>'id')::uuid;
+  update ambassadors_local_replies.responses set status='needs_attention' where id=v_id;
+  perform pg_temp.assert(public.ambassadors_local_customer_reply_response_get('northline','manager_demo',v_reply)#>>'{review,blockedReason}'='NOT_UNCERTAIN','unreserved state is not an uncertain send');
+  begin perform public.ambassadors_local_customer_reply_response_review('northline','manager_demo',v_reply,0,'PRIVATE unreserved investigation attempt.','review-unreserved-'||v_reply);raise exception 'Unreserved response acknowledged';exception when raise_exception then if sqlerrm<>'CONFLICT' then raise;end if;end;
+end $$;
+select pg_temp.assert(not exists(select 1 from public.agent_events where event_type='operator_reply_investigation_acknowledged' and redacted_data->>'customerId'=(select customer from fixture) and (redacted_data ? 'notes' or summary like '%PRIVATE%' or redacted_data::text like '%PRIVATE%')),'investigation events contain no private notes');
+select pg_temp.assert(not has_table_privilege('authenticated','ambassadors_local_replies.response_reviews','select') and not has_table_privilege('anon','ambassadors_local_replies.response_review_commands','select') and not has_function_privilege('authenticated','public.ambassadors_local_customer_reply_response_review(text,text,uuid,integer,text,text)','execute'),'investigation data and RPC service-only');
+select pg_temp.assert((select count(*)=2 from pg_constraint where conrelid in ('ambassadors_local_replies.response_reviews'::regclass,'ambassadors_local_replies.response_review_commands'::regclass) and confrelid='ambassadors_local_replies.responses'::regclass and contype='f' and confdeltype='c'),'investigation notes and command snapshots follow response on reset');
 select pg_temp.assert(not exists(select 1 from public.orders where customer_id in(select customer from fixture union all select other_customer from fixture)),'no commerce');
 select pg_temp.assert(not exists(select 1 from public.agent_tasks where customer_id in(select customer from fixture union all select other_customer from fixture)),'no model tasks');
 select pg_temp.assert((select notes='Private notes unchanged' and message_preference='transactional' from ambassadors_local_context.profiles where customer_id=(select customer from fixture)),'support responses do not alter context');

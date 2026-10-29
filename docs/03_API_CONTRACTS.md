@@ -657,6 +657,45 @@ An accepted response becomes a valid reply-intake source with
 `referenceId` equal to the original incoming reply ID. The usual exact bot/chat
 and current-contact checks apply, so shared chats remain customer-specific.
 
+### Investigation of uncertain responses (additive local ADR, 2026-10-28)
+
+A Manager may acknowledge one investigation of an uncertain operator response.
+This records human review only: delivery stays uncertain, the original reservation
+and one-response limit remain, and no resend, acceptance, case resolution or
+preference change is authorized.
+
+`CustomerReplyResponseWorkspace.review` contains a separate version (0 or 1),
+unreviewed/acknowledged status, nullable private notes/reviewer/time, and
+server-derived `canAcknowledge`/finite `blockedReason`. A Manager-only
+`POST /api/v1/customer-replies/:replyId/response/review` accepts
+`{ expectedReviewVersion: 0, notes, idempotencyKey }` and returns
+`Result<CustomerReplyResponseWorkspace>`. Notes are trimmed, 10–2000 characters.
+One acknowledgment is immutable; there is no edit or reopen action in this slice.
+Exact command replay returns its saved snapshot; changed payload or a second
+acknowledgment conflicts. The client refreshes the workspace after acknowledgment
+because provider evidence may have advanced independently.
+
+Require the existing response, original send reservation, persisted uncertain
+state, no accepted/failed evidence, and unreviewed version zero. Serialize against
+provider settlement using the same evidence advisory lock before the response
+row lock. Terminal proof committed first causes a conflict; genuine proof arriving
+after acknowledgment remains valid and reconciles delivery without erasing the
+historical review. Review remains available to a local authorized Manager when
+Telegram/sending is disabled or the contact is revoked. Private review and command
+receipts follow their response/customer on reset; public events omit notes.
+
+Public response-workspace reads project known accepted/failed evidence immediately
+without waiting for job reconciliation. Private claim/guard DTOs and worker lease
+semantics remain unchanged, and GET does not mutate state. A Manager is never
+offered acknowledgment of a known outcome. Finite review blocks are
+`MANAGER_REQUIRED`, `OUTCOME_KNOWN`, `NOT_UNCERTAIN`, `ALREADY_ACKNOWLEDGED`.
+
+The operations dashboard counts only unacknowledged uncertain outcomes in its
+actionable attention. A separate `acknowledgedResponseUncertainty` backlog count
+retains reviewed uncertainty visibly; terminal provider proof removes both
+uncertainty buckets. Labels say “Manager reviewed; send outcome still unknown”
+and never imply delivery or success.
+
 ### Relationship outcomes (additive local ADR, 2026-10-28)
 
 `GET /api/v1/outcomes` returns staff-only `Result<RelationshipOutcomes>` for the

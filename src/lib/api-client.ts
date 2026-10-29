@@ -125,6 +125,7 @@ export const getCustomerReplies = (customerId?: string) => request<import('../co
 export const reviewCustomerReply = (id: string, input: { status: 'reviewed' | 'resolved'; notes: string; expectedVersion: number; idempotencyKey: string }) => request<import('../contracts').CustomerReply>('/customer-replies/' + encodeURIComponent(id) + '/review', input);
 export const getCustomerReplyResponse = (id: string) => request<import('../contracts').CustomerReplyResponseWorkspace>('/customer-replies/' + encodeURIComponent(id) + '/response');
 export const sendCustomerReplyResponse = (id: string, input: { text: string; expectedReplyVersion: number; idempotencyKey: string }) => request<import('../contracts').CustomerReplyResponse>('/customer-replies/' + encodeURIComponent(id) + '/response', input);
+export const acknowledgeCustomerReplyResponse = (id: string, input: { expectedReviewVersion: 0; notes: string; idempotencyKey: string }) => request<import('../contracts').CustomerReplyResponseWorkspace>('/customer-replies/' + encodeURIComponent(id) + '/response/review', input);
 export const getCatalog = () => request<Product[]>('/catalog');
 export const getDashboard = () => request<DashboardMetrics>('/dashboard');
 export const getRelationshipOutcomes = () => request<import('../contracts').RelationshipOutcomes>('/outcomes');

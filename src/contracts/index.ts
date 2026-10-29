@@ -356,6 +356,15 @@ export type CustomerReplyResponseWorkspace = {
   canRespond: boolean;
   blockedReason: string | null;
   response: CustomerReplyResponse | null;
+  review: {
+    version: 0 | 1;
+    status: 'unreviewed' | 'acknowledged';
+    notes: string | null;
+    reviewedBy: ID | null;
+    reviewedAt: string | null;
+    canAcknowledge: boolean;
+    blockedReason: null | 'MANAGER_REQUIRED' | 'OUTCOME_KNOWN' | 'NOT_UNCERTAIN' | 'ALREADY_ACKNOWLEDGED';
+  };
 };
 
 export type ZapierCustomerPreferencePatch = Partial<Pick<Customer, 'preferredStyles' | 'preferredColors' | 'size' | 'budgetCents'>>;
@@ -401,6 +410,6 @@ export type RelationshipOutcomes = {
   sales: { completedOrders: number };
   marketing: { promotionsAccepted: number; followupsAccepted: number };
   support: { repliesReceived: number; repliesResolved: number; operatorRepliesAccepted: number; recoveryPurchasesCompleted: number };
-  backlog: { unresolvedReplies: number; pendingResponses: number; responseAttention: number; pendingRecoveryApprovals: number; fulfillmentCases: number };
+  backlog: { unresolvedReplies: number; pendingResponses: number; responseAttention: number; acknowledgedResponseUncertainty: number; pendingRecoveryApprovals: number; fulfillmentCases: number };
   attention: RelationshipAttentionItem[];
 };
