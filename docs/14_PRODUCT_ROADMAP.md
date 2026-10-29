@@ -392,3 +392,28 @@ two receipts, preserved the same IDs/states after reload, and switched to Jordan
 distinct history. The page and identifiers fit at 375px. Pending-to-completed state
 changes were verified in rollback SQL and mounted UI tests, not fabricated as a
 live browser transaction. The retained C22 validation closure/event stayed intact.
+
+## Cycle 27 — discover replies across all customers
+
+Operators and Managers can open a separate all-customer reply queue from the
+relationship dashboard or selected customer's inbox. It reads the existing full
+organization list, defaults to unresolved (open plus reviewed), and shows exact
+per-status counts and resolved history from each successful snapshot. Failed
+reads preserve an explicitly historical view, rather than inventing empty counts.
+Queue rows open the existing exact customer/reply detail. Normal navigation selects
+the clicked customer before client routing; role changes cannot complete stale
+navigation. Existing review, response, context and investigation permissions stay
+in the customer-specific detail. No backend, API, DTO or SQL changed, and disabling
+intake does not gate the saved-history read.
+
+Node 24 validation passed 1,384 tests with 108 environment skips, typecheck and
+production build. Focused tests cover multi-customer/status snapshots, reviewed
+replies remaining unresolved, exact links, role/StrictMode/deferred response fences,
+load/error/history, visibility/non-overlap polling and status refresh. Live staff
+API counts matched the union of customer-filtered reads, with customer/anonymous
+access denied. Both staff views showed one open and one resolved existing reply;
+there were no reviewed replies and only one reply-owning customer in live data.
+Cross-customer rows and reviewed counts therefore use mounted fixtures. The actual
+browser navigated from a Maya-selected queue to Alex's exact reply and retained
+resolved history. The queue fit at 375px. No synthetic primary replies, review,
+context, phone, provider, database or process mutations were performed.
