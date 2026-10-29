@@ -11,7 +11,17 @@ process.on('SIGINT', () => { stopped = true; });
 process.on('SIGTERM', () => { stopped = true; });
 while (!stopped) {
   try {
-    await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
+    const response = await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
+    if (response.ok) {
+      const payload = await response.json();
+      const counts = payload?.data?.messageOutcomes;
+      const safe = {};
+      for (const reason of ['unthreaded','private_sender_required','bot_reply_required','disabled','invalid_text','source_not_found','contact_not_current','ambiguous_source','intake_ignored']) {
+        const count = counts?.[reason];
+        if (Number.isSafeInteger(count) && count > 0 && count <= 100) safe[reason] = count;
+      }
+      if (Object.keys(safe).length) console.info('Telegram reply intake:', JSON.stringify(safe));
+    }
   } catch {
     // The durable provider cursor and task idempotency receipts govern the next poll.
   }

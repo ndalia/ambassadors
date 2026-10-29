@@ -93,3 +93,12 @@ original order continues separately. The durable notification respects proactive
 contact permission. Carrier events and real payment processing remain separate
 integrations. The local launcher enables recovery unless
 `AMBASSADORS_RECOVERY_OFFERS_ENABLED=false` is explicitly set.
+
+Customer replies appear in their own staff inbox. In Telegram, reply to a specific
+recommendation, product card, order confirmation or recovery-offer message from
+the bot. Plain messages without a reply reference are not assigned to a customer,
+including in the shared workspace chat. The source contact must still be active.
+An Operator records review or resolution notes; a Manager can inspect. Copying a
+reply and opening customer context does not save preferences automatically. The
+launcher enables this private local feature unless
+`AMBASSADORS_CUSTOMER_REPLIES_ENABLED=false` is set.

@@ -121,6 +121,8 @@ export const selectDemoPersona = (persona: DemoPersona) =>
   request<DemoSessionInfo>('/demo/session', { persona });
 export const getCustomers = () => request<Customer[]>('/customers');
 export const getCustomer = (id: string) => request<Customer>('/customers/' + encodeURIComponent(id));
+export const getCustomerReplies = (customerId?: string) => request<import('../contracts').CustomerReplyList>('/customer-replies' + (customerId ? '?customerId=' + encodeURIComponent(customerId) : ''));
+export const reviewCustomerReply = (id: string, input: { status: 'reviewed' | 'resolved'; notes: string; expectedVersion: number; idempotencyKey: string }) => request<import('../contracts').CustomerReply>('/customer-replies/' + encodeURIComponent(id) + '/review', input);
 export const getCatalog = () => request<Product[]>('/catalog');
 export const getDashboard = () => request<DashboardMetrics>('/dashboard');
 export const getCases = () => request<HumanCase[]>('/cases');

@@ -321,3 +321,18 @@ export type CustomerRecoveryOffer = Omit<RecoveryOffer, 'proposedBy' | 'approved
   blockedReason?: string;
 };
 export type PortalRecoveryOffers = { customerId: ID; offers: CustomerRecoveryOffer[] };
+
+export type CustomerReply = {
+  id: ID;
+  customerId: ID;
+  customerName: string;
+  text: string;
+  source: { kind: 'recommendation' | 'product_card' | 'order_confirmation' | 'recovery_offer'; id: ID; referenceId: ID | null };
+  status: 'open' | 'reviewed' | 'resolved';
+  version: number;
+  receivedAt: string;
+  reviewNotes: string | null;
+  reviewedBy: ID | null;
+  reviewedAt: string | null;
+};
+export type CustomerReplyList = { replies: CustomerReply[] };

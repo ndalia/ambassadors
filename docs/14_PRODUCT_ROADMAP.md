@@ -26,6 +26,18 @@ Acceptance: create/replay delay event for an explicit completed order, approve/r
 
 Verified locally on 2026-10-28: Maya's completed cream cardigan order produced a cream trench offer; manager approval generated one Telegram acceptance receipt, and the storefront completed a fresh-consent purchase at $115.20 while catalog price stayed $128. Alex's olive vest produced an olive overshirt offer at $88.20. His transactional-only preference suppressed the proactive offer and personalized follow-up while preserving the order confirmation. Two real database sessions raced separate consents for Alex's offer: one checkout committed, the other was denied, one stock unit was consumed, and replay returned the original receipt. The resulting fictional orders are retained for inspection. The Node 24 suite passed 761 tests with 108 environment-dependent skips; typecheck and production build passed. Recovery commerce, notification, durable-job and Telegram contact rollback regressions passed against the running database, and the private schema installed twice. Astra reviewed the final implementation and fixes. Clean-cluster bootstrap remains blocked by local PostgreSQL shared-memory allocation capacity; hosted GitHub CI remains blocked by account runner availability.
 
+## Cycle 4 — Customer replies with accountable review
+
+Record private Telegram text replies against the exact accepted outgoing message, not the current dashboard selection or a shared chat's guessed identity. Show a separate customer-replies inbox with immutable text, source receipt, explicit operator review/resolution and audit. Keep customer-context edits separate and intentional; do not automatically extract preferences or change contact permission.
+
+Acceptance: duplicate updates/messages, shared-chat attribution, revoked contact, ambiguous/unknown source, group or non-text messages, source-message acceptance after partial card failure, intake failure before cursor advancement, stale or repeated operator review and safe cross-customer UI transitions.
+
+Verified locally on 2026-10-28: the user sent a real threaded Telegram reply to Alex's order confirmation. It appeared under Alex with the correct order reference, then UI review and resolution persisted versions two and three, three audit records and two replay receipts. Opening customer context selected Alex; his existing olive/weekend-trip preferences and transactional-only messaging were preserved. Unthreaded messages were intentionally unassigned. The private schema installed repeatedly and the rollback SQL regression passed, including contact withdrawal, attribution, deduplication, CAS and reset ownership of private replay content. Full Node 24 tests passed 781 with 108 environment-dependent skips; typecheck and production build passed. Astra independently reviewed the implementation. Fixed aggregate intake diagnostics contain no message text or identifiers.
+
+## Cycle 5 — Zapier customer updates
+
+Use Zapier as the integration layer. The first requested event is a customer update that changes saved preferences and current recommendations. Authenticate the connection, map the exact customer, preserve consent and message choices, deduplicate events, reject changed replays and stale updates, and expose an applied receipt. Start with an existing customer and explicit preference fields; broader commerce imports and external actions need their own contracts.
+
 ## Review loop
 
 For each cycle: inspect the owning source, agree the smallest additive contract, implement in owned paths, run meaningful negative and interruption tests, inspect the actual UI, obtain an independent Astra review, repair concrete findings, and commit/push/merge the verified slice. Keep the existing demonstration working between cycles.
@@ -36,7 +48,7 @@ Hosting, production identity/channel onboarding, merchant/carrier integrations a
 
 The product should close one useful loop for a real merchant before expanding the number of agents or channels:
 
-1. Import a merchant's catalog, stock, customer choices and order events through one authenticated integration. Verify event signatures, deduplicate deliveries, show source timestamps and reconcile missed events.
+1. Import a merchant's catalog, stock, customer choices and order events through authenticated Zapier integrations. Authenticate requests, deduplicate deliveries, show source timestamps and reconcile missed events.
 2. Authenticate staff and customers without local persona switching. Derive organization and role on the server, test tenant isolation, and keep an audit trail of every permission or policy change.
 3. Route messages through verified customer-owned contacts. Support opt-out, contact changes, retention limits and deletion; do not turn a support contact into marketing permission.
 4. Complete one support action and one sales action through approved merchant tools. Persist the proposal, decision, current price/stock checks, execution receipt and customer-visible result.
