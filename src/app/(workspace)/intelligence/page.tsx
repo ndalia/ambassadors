@@ -64,7 +64,7 @@ export default function Intelligence() {
       <PageTitle
         eyebrow="LEARNING + OBSERVABILITY"
         title="Workflow intelligence."
-        description="Understand recorded failures, operator effort, and the outcomes of approved playbooks."
+        description="Understand recorded failures, operator resolutions, and the outcomes of approved playbooks."
       />
       <section className="intelligence-agent-link"><div><strong>Workflow rules</strong><p>Review purchase triggers, customer contact policies, and proposed improvements from actual activity.</p></div><Link className="button button-secondary" href="/workflows">Open Workflows <span aria-hidden="true">→</span></Link></section>
       {!persona && <div className="notice" role="status">Choose Operator or Manager under Role to load workflow learning.</div>}
@@ -82,7 +82,7 @@ export default function Intelligence() {
               <section className="metric-grid" aria-label="Learning metrics">
                 <MetricCard label="Requests" value={metrics.totalRequests} sub={live ? 'Derived from persisted events' : 'Illustrative sample'} />
                 <MetricCard label="Completed outcomes" value={metrics.completedOutcomes} sub="Receipt-backed outcomes" />
-                <MetricCard label="Operator minutes" value={metrics.operatorMinutes} sub="Database RPC elapsed estimate" />
+                <MetricCard label="Resolution RPC estimate (min)" value={metrics.operatorMinutes} sub="Rounded service estimate; not human work" />
                 <MetricCard label="Approved reuses" value={reuseCount} sub="Recorded playbook reuse events" />
               </section>
 
@@ -101,7 +101,6 @@ export default function Intelligence() {
                       <strong>Escalated to an operator</strong>
                       <ul>
                         <li>{metrics.escalations} {metrics.escalations === 1 ? 'escalation' : 'escalations'} recorded</li>
-                        <li>{metrics.operatorMinutes} operator minutes</li>
                         <li>Case + evidence + proposed rule</li>
                       </ul>
                     </div>
