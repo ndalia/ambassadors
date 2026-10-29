@@ -6,10 +6,43 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowRight, ClipboardCheck, Pencil } from 'lucide-react';
 import { PageTitle } from '@/components/PageTitle';
 import { useDemoSession } from '@/components/DemoSessionProvider';
-import { createIdempotencyKey, errorMessage, getCatalog, getCases, getCustomer, getCustomers, getPlaybooks, getRun, isStaffPersona, notifyWorkflowChanged, resolveCase, type DataMode } from '@/lib/api-client';
+import { ApiError, createIdempotencyKey, errorMessage, getCasePurchaseApproval, getCatalog, getCases, getCustomer, getCustomers, getPlaybooks, getRun, isStaffPersona, notifyWorkflowChanged, resolveCase, type DataMode } from '@/lib/api-client';
 import { eventTone, filterCases, type CaseFilter } from '@/lib/client/operator-view';
 import { formatCode } from '@/lib/client/dashboard-format';
-import type { AgentRun, Customer, HumanCase, Playbook, Product } from '@/contracts';
+import { fulfillmentBlockedReason } from '@/lib/client/fulfillment-approval';
+import type { AgentRun, Customer, FulfillmentApproval, HumanCase, Playbook, Product } from '@/contracts';
+
+function CasePurchaseApproval({ caseId, customerId, onReady, onClosed }: { caseId: string; customerId: string; onReady: (caseId: string, ready: boolean) => void; onClosed: (caseId: string) => void }) {
+  const [approval, setApproval] = useState<FulfillmentApproval | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [loading, setLoading] = useState(false);
+  const active = useRef(false);
+  const sequence = useRef(0);
+  const inFlight = useRef(false);
+  const refresh = useCallback(async () => {
+    if (!active.current || inFlight.current || document.hidden) return;
+    inFlight.current = true; const request = ++sequence.current; setLoading(true);
+    try {
+      const result = await getCasePurchaseApproval(caseId);
+      if (!active.current || request !== sequence.current) return;
+      if (result.data.customerId !== customerId) throw new ApiError('UNAUTHORIZED', 'The approval status does not match this customer.');
+      setApproval(result.data); setError(null); setNow(Date.now());
+      if (result.data.blockedReason === 'CASE_NOT_PENDING') onClosed(caseId);
+    } catch (reason) { if (active.current && request === sequence.current) { setApproval(null); onReady(caseId, false); setError(errorMessage(reason)); } }
+    finally { inFlight.current = false; if (active.current && request === sequence.current) setLoading(false); }
+  }, [caseId, customerId, onReady, onClosed]);
+  useEffect(() => {
+    active.current = true; setApproval(null); onReady(caseId, false); void refresh();
+    const interval = window.setInterval(() => { setNow(Date.now()); void refresh(); }, 5000);
+    return () => { active.current = false; sequence.current++; window.clearInterval(interval); onReady(caseId, false); };
+  }, [caseId, onReady, refresh]);
+  const expiry = approval?.expiresAt ? Date.parse(approval.expiresAt) : NaN;
+  const activeGrant = approval?.approvalStatus === 'active' && Number.isFinite(expiry) && expiry > now;
+  const ready = Boolean(activeGrant && (approval?.blockedReason === null || approval?.blockedReason === 'ACTIVE_APPROVAL'));
+  useEffect(() => { onReady(caseId, ready); }, [caseId, ready, onReady]);
+  return <div className="trace-panel" aria-label="Customer purchase approval"><div className="trace-head"><h3>Customer purchase approval</h3><button className="button button-tertiary" type="button" disabled={loading} onClick={() => void refresh()}>Refresh approval status</button></div><p>{!approval ? 'Approval status is not confirmed.' : activeGrant ? ready ? 'Active until ' + new Date(approval.expiresAt!).toLocaleString() : 'Approval remains active; fulfillment is blocked.' : approval.approvalStatus === 'expired' || Number.isFinite(expiry) && expiry <= now ? 'The customer approval has expired.' : approval.approvalStatus === 'missing' ? 'This request has no current customer approval.' : 'Approval status is not confirmed.'}</p>{approval?.blockedReason && approval.blockedReason !== 'ACTIVE_APPROVAL' && <p>{fulfillmentBlockedReason(approval.blockedReason)}</p>}{error && <p className="error-text" role="alert">{error}</p>}<a className="inline-link" href={'/shop/' + encodeURIComponent(customerId) + '#fulfillment-' + encodeURIComponent(caseId)} target="_blank" rel="noreferrer">Open customer approval view <ArrowRight size={14} /></a><p className="muted-small">Only the customer can approve the existing item, quantity and total. Approval does not complete fulfillment.</p></div>;
+}
 
 export default function Operator() {
   return <Suspense fallback={<p className="loading-state" role="status">Opening exception inbox…</p>}><OperatorEntry /></Suspense>;
@@ -43,6 +76,9 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
   const [reviewing, setReviewing] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [targetNotice, setTargetNotice] = useState<string | null>(null);
+  const [approvalReadiness, setApprovalReadiness] = useState<{ caseId: string; ready: boolean } | null>(null);
+  const selectedCaseRef = useRef(selectedCaseId); selectedCaseRef.current = selectedCaseId;
+  const approvalChanged = useCallback((caseId: string, ready: boolean) => { if (selectedCaseRef.current === caseId) setApprovalReadiness({ caseId, ready }); }, []);
   const requestedHandled = useRef(false);
   const activeQueue = useRef(false);
   const queueSequence = useRef(0);
@@ -89,6 +125,7 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
       if (activeQueue.current && request === queueSequence.current) setLoading(false);
     }
   }, [persona, requestedCaseId]);
+  const approvalCaseClosed = useCallback((caseId: string) => { if (activeQueue.current && selectedCaseRef.current === caseId) void refreshQueue(); }, [refreshQueue]);
 
   useEffect(() => {
     activeQueue.current = true; void refreshQueue();
@@ -115,19 +152,21 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
       .catch((reason) => { if (active) setDetailError(errorMessage(reason)); })
       .finally(() => { if (active) setDetailLoading(false); });
     return () => { active = false; };
-  }, [selectedCaseId, selectedCase?.runId, dataMode]);
+  }, [selectedCaseId, selectedCase?.runId, selectedCase?.state, dataMode]);
 
   async function submitResolution(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedCase || !resolution.trim() || !evidence.trim() || dataMode !== 'live_demo') return;
+    if (!selectedCase || submitting || !resolution.trim() || !evidence.trim() || dataMode !== 'live_demo') return;
     if (!reviewing) {
       setReviewing(true);
       return;
     }
+    if (!approvalReadiness?.ready || approvalReadiness.caseId !== selectedCase.id) return;
     const signature = resolution.trim() + '\n' + evidence.trim();
     const previous = resolutionKeys.current.get(selectedCase.id);
     const idempotencyKey = previous?.signature === signature ? previous.key : createIdempotencyKey('case-resolve');
     resolutionKeys.current.set(selectedCase.id, { signature, key: idempotencyKey });
+    const resolvingCaseId = selectedCase.id;
     setSubmitting(true);
     setError(null);
     try {
@@ -138,20 +177,25 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
         evidence: evidence.trim(),
         idempotencyKey,
       });
+      if (!activeQueue.current) return;
       setCases((current) => current.map((item) => item.id === response.data.id ? response.data : item));
+      if (selectedCaseRef.current !== resolvingCaseId) { notifyWorkflowChanged(); return; }
       const [runResult, playbookResult] = await Promise.all([
         getRun(response.data.runId),
         getPlaybooks(),
       ]);
+      if (!activeQueue.current) return;
+      if (selectedCaseRef.current !== resolvingCaseId) { notifyWorkflowChanged(); return; }
       setRun(runResult.data);
       setPlaybooks(playbookResult.data);
       setReviewing(false);
       setFilter('all');
       notifyWorkflowChanged();
     } catch (reason) {
-      setError(errorMessage(reason));
+      if (activeQueue.current && selectedCaseRef.current === resolvingCaseId) setError(errorMessage(reason));
+      if (activeQueue.current && (!(reason instanceof ApiError) || ['NETWORK_ERROR', 'INVALID_RESPONSE', 'HTTP_ERROR'].includes(reason.code))) void refreshQueue();
     } finally {
-      setSubmitting(false);
+      if (activeQueue.current) setSubmitting(false);
     }
   }
 
@@ -159,6 +203,7 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
   const openCount = cases.filter((item) => item.state !== 'resolved').length;
   const attempted = run?.events.filter((event) => event.type === 'tool_called' || event.type === 'tool_failed') ?? [];
   const canResolve = dataMode === 'live_demo';
+  const canComplete = canResolve && approvalReadiness?.caseId === selectedCase?.id && approvalReadiness?.ready === true;
 
   return (
     <>
@@ -225,6 +270,7 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
                     <div><small>Budget check</small><strong>{customer && product ? (product.priceCents <= customer.budgetCents ? 'Within budget' : 'Over budget') : 'Unknown'}</strong>{customer && <em>Budget {'$' + (customer.budgetCents / 100).toFixed(0)}</em>}</div>
                     <div><small>Suggested location</small><strong>{selectedCase.locationSuggestion ?? 'Not provided'}</strong><em>Suggested by the server</em></div>
                   </div>
+                  {selectedCase.state !== 'resolved' && <CasePurchaseApproval key={selectedCase.id} caseId={selectedCase.id} customerId={selectedCase.customerId} onReady={approvalChanged} onClosed={approvalCaseClosed} />}
                   {detailLoading && <p className="muted-small" role="status">Loading persisted run trace…</p>}
                   {detailError && <p className="error-text" role="alert">{detailError}</p>}
                   {dataMode === 'seeded' && <div className="notice">This case is sample data. It has no persisted run or resolution, and write actions are disabled.</div>}
@@ -293,8 +339,8 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
                           <div className="review-text"><small>Evidence</small><p>{evidence.trim()}</p></div>
                           <div className="modal-actions review-actions">
                             <button className="button button-secondary" type="button" onClick={() => setReviewing(false)} disabled={submitting}><Pencil size={14} aria-hidden="true" /> Edit</button>
-                            <button className="button button-primary" type="submit" disabled={!canResolve || submitting}>
-                              {submitting ? 'Saving resolution…' : 'Complete resolution and propose playbook'}
+                            <button className="button button-primary" type="submit" disabled={!canComplete || submitting}>
+                              {submitting ? 'Saving resolution…' : !canComplete ? 'Waiting for customer approval' : 'Complete resolution and propose playbook'}
                             </button>
                           </div>
                         </div>

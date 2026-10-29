@@ -10,6 +10,16 @@ export type CampaignLaunchReceipt = { campaignId: ID; eventIds: ID[]; customersT
 export type AgentEvent = { id: ID; runId: ID; type: 'requested' | 'tool_called' | 'tool_failed' | 'human_case_created' | 'human_resolved' | 'playbook_proposed' | 'playbook_approved' | 'completed' | 'failed'; actor: 'customer' | 'personal_agent' | 'brand_agent' | 'operator' | 'manager'; timestamp: string; summary: string; metadata?: Record<string, unknown> };
 export type AgentRun = { id: ID; customerId: ID; state: 'requested' | 'running' | 'needs_human' | 'completed' | 'failed'; task: string; events: AgentEvent[]; receiptId?: ID };
 export type HumanCase = { id: ID; runId: ID; customerId: ID; failureCode: string; state: 'pending' | 'in_progress' | 'resolved'; productId: ID; summary: string; locationSuggestion?: string; operatorMinutes?: number; resolution?: string; evidence?: string };
+export type FulfillmentApproval = {
+  caseId: ID; orderId: ID; customerId: ID;
+  product: { id: ID; name: string; color: string };
+  quantity: number; unitPriceCents: number; totalCents: number; location: 'SF-STORE';
+  consentReference: ID | null; expiresAt: string | null; approvalStatus: 'active' | 'expired' | 'missing';
+  canApprove: boolean;
+  blockedReason: null | 'ACTIVE_APPROVAL' | 'CASE_NOT_PENDING' | 'SCOPE_MISMATCH' | 'CUSTOMER_DISABLED' | 'PRICE_CHANGED' | 'OVER_BUDGET' | 'POLICY_LIMIT' | 'STOCK_UNAVAILABLE';
+};
+export type FulfillmentApprovalList = { customerId: ID; cases: FulfillmentApproval[] };
+export type FulfillmentApprovalReceipt = { id: ID; caseId: ID; orderId: ID; customerId: ID; totalCents: number; expiresAt: string; simulated: true };
 export type Playbook = { id: ID; code: string; status: 'proposed' | 'approved' | 'rejected'; description: string; constraints: { maxOrderValueCents: number; storeStockGte: number; customerConsentRequired: boolean }; approvedBy?: ID; sourceCaseId: ID; enabled: boolean };
 export type DemoPurchaseConsent = { authorizationToken: string; customerId: ID; productId: ID; maxPriceCents: number; expiresAt: string; simulated: true };
 export type ActionReceipt = { id: ID; runId: ID; kind: 'simulated_order' | 'simulated_store_fulfillment'; completedAt: string; simulated: true; totalCents: number; status: 'completed' | 'human_required'; productId: ID };

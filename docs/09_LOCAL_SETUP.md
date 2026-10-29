@@ -11,7 +11,7 @@ For the prepared local machine, use the one-command persisted demo:
 PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run demo
 ```
 
-This requires the installed PostgreSQL service on `127.0.0.1:54329`, `psql` on PATH, and PostgREST (the prepared binary is detected at `/private/tmp/ambassadors-postgrest/postgrest`; otherwise use `AMBASSADORS_POSTGREST_BIN`). It creates and seeds only `ambassadors_demo_20261028` on first boot, then starts PostgREST, its URL-prefix adapter, and Next.js at `http://127.0.0.1:3000`. Set `AMBASSADORS_LOCAL_PGPORT` if your local PostgreSQL uses another port. No hosted credentials are required; generated session and service credentials remain in the startup process environment. Stop with Ctrl+C; database state is retained.
+This requires the installed PostgreSQL service on `127.0.0.1:54329`, `psql` on PATH, and PostgREST (the prepared binary is detected at `/private/tmp/ambassadors-postgrest/postgrest`; otherwise use `AMBASSADORS_POSTGREST_BIN`). It creates and seeds only `ambassadors_demo_20261028` on first boot, then starts PostgREST, its URL-prefix adapter, and Next.js at `http://127.0.0.1:3000`. Local fulfillment approvals and their verification deliberately require this exact database and port; alternative `AMBASSADORS_LOCAL_PGPORT` values are not supported for this storyline. No hosted credentials are required; generated session and service credentials remain in the startup process environment. Stop with Ctrl+C; database state is retained.
 
 For a fresh storyline while the app is running:
 
@@ -35,6 +35,10 @@ Open `http://127.0.0.1:3000` or `/landing.html`. For current backend behavior an
 The staff workspace uses Operator and Manager roles. Operators handle customer context, conversations and exceptions; managers review approvals, workflows and operational outcomes. The selected customer is independent of the staff role. `/shop/:customerId` is a separate storefront with its own HttpOnly session cookie; opening or switching it does not replace the staff session.
 
 Create a customer from `/customers`, save their preferences and context, and explicitly record permission for model recommendations. Saved context drives deterministic ranking. Completed purchases add preference signals and remove recently bought items from current recommendations. The storefront can choose recommendations and updates, order updates only, or no messages.
+
+Pending store fulfillment appears in the owning customer's storefront. If the original approval expired, the customer can confirm the same item, quantity and total again for fifteen minutes. This records permission on the existing order; the Operator completes fulfillment separately. The exception inbox shows current approval state and links to the exact storefront request. Prices that changed, missing stock, insufficient budget and inconsistent bindings remain blocked. Replaying an approval record never extends its expiry.
+
+The rollback regression is `tests/server/fulfillment-approvals-regression.sql`. With an existing eligible expired case, the real two-session check is `node scripts/verify-local-fulfillment-approval-concurrency.mjs --case-id CASE_UUID --confirm-rollback-check`. It rolls back every transaction and performs no provider calls; it verifies lock ordering rather than committed competing purchases.
 
 ## Live reasoning and Telegram
 
