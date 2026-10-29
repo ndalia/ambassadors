@@ -234,7 +234,7 @@ export default function Campaigns() {
                   <Megaphone size={16} /> {launching ? 'Recording launch…' : launchReceipt ? 'Campaign recorded' : campaignAlreadySent ? 'Campaign already sent' : 'Launch simulated campaign'}
                 </button>
                 {!canWrite && <span className="muted-small">Connect the isolated demo database to enable persisted previews and launch.</span>}
-                {canWrite && !previewsComplete && <span className="muted-small">Preview all three customers before launching.</span>}
+                {canWrite && !previewsComplete && <span className="muted-small">Preview every customer before launching.</span>}
               </div>
               {launchReceipt && <div className="success-panel" role="status">
                 <strong>Simulated campaign launch recorded.</strong>
