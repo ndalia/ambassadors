@@ -1612,3 +1612,69 @@ original keys even if availability is now zero or unknown: the previous attempt
 may have consumed the last unit. Label that action as checking the previous order;
 never start a fresh purchase to recover an uncertain outcome. Do not hide historical
 orders, rewrite existing consent, or introduce a client-side authority bypass.
+
+### Reply-linked customer context (additive local ADR, 2026-10-29)
+
+`GET /api/v1/customer-replies/:id/context` returns
+`CustomerReplyContextWorkspace` for local staff. It separates the stored reply
+ID/version, current five editable profile values and revision, immutable prior
+application receipt, and current eligibility. Managers inspect; only Operators
+apply. History remains readable when reply intake or Telegram transport is off.
+
+`POST` on that path accepts strict
+`{expectedReplyVersion,expectedContextRevision,patch,idempotencyKey}`. A nonempty
+patch may contain only preferredStyles, preferredColors, size, budgetCents and
+notes, with existing context normalization and limits (12 preferences of at most
+40 characters, trimmed/lowercased; size 1..12; budget 0..1,000,000 cents; replacement
+notes trimmed and at most 2,000 characters). Customer identity, name, consent and
+message preference are derived/preserved, never accepted in this input. Existing
+notes are not truncated; omitted values remain unchanged even if legacy notes
+exceed the replacement limit.
+
+The Operator explicitly reviews immutable message evidence and a before/after
+diff. No model or automatic preference parser runs. Appending a reply observation
+to notes is an explicit draft action requiring final review. Applying context
+does not review, resolve or change the incoming reply. Resolved replies remain
+usable evidence, with the current reply version participating in CAS.
+
+The server derives customer and contact from the persisted incoming reply. Its
+customer must remain consented and the exact incoming contact ID/revision/purpose
+must still be active. Contact checks do not require transport to be enabled or
+permission to send promotional messages; this command edits context and sends
+nothing. Existing AMBASSADORS_CUSTOMER_REPLIES_ENABLED gates fresh applications.
+SQL receives that server-derived boolean, excluded from the replay fingerprint.
+An exact replay returns its saved receipt before current policy/feature checks.
+
+One immutable application is allowed per reply. The fingerprint binds actor,
+reply, both expected revisions and the full normalized submitted patch. Changed
+replay, a different key after an application, stale reply/context revisions, or
+an entirely unchanged patch is denied without effects. Serialize on command
+advisory lock, then reply FOR SHARE, contact FOR SHARE, customer FOR UPDATE,
+profile/agent. Recheck the unique reply application after the serialization
+locks. This ordering is compatible with existing reply response enqueue, which
+locks the reply before checking contact/customer policy.
+
+The private receipt and allowed context changes commit atomically, incrementing
+profile and agent brain revisions once using the existing context-save semantics.
+Implement the restricted partial write directly if necessary to preserve omitted
+legacy values; do not weaken canonical validation or change unrelated context
+mutations. Receipt patch/previousValues contain only effectively changed fields,
+with previous/resulting context revisions, captured reply version, actor and time.
+Public events contain source/receipt/customer IDs and changed field names only.
+No reply text, notes or preference values go into public audit metadata.
+
+Private RPCs are ambassadors_local_reply_context_get(p_org,p_actor,p_reply) and
+ambassadors_local_reply_context_apply(p_org,p_actor,p_reply,p_expected_reply_version,
+p_expected_context_revision,p_patch,p_key,p_enabled). POST returns the immutable
+receipt; current context is read separately through GET. Block reasons are
+OPERATOR_REQUIRED, ALREADY_APPLIED, CONSENT_WITHDRAWN, CONTACT_CHANGED and
+FEATURE_DISABLED. No new permission, consent, purchase, vote or messaging action
+is granted. Existing manual context editing can correct later mistakes while
+this source-linked receipt remains historical.
+
+Keep an unknown write's original body/key in a page-owned in-memory journal keyed
+by reply and customer, across role/customer/reply selection. No sensitive drafts
+in localStorage. On full reload, GET recovers an existing committed application;
+the database's unique reply application prevents fresh-key duplicate application.
+Do not silently adopt newer revisions after a conflict: show refreshed current
+values and require explicit review before another apply.

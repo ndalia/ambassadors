@@ -83,4 +83,14 @@ describe('local demo boot safety', () => {
     expect(enabled({ AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED: 'true', AMBASSADORS_ZAPIER_TOKEN: ' ' + 'x'.repeat(32) })).toBe(false);
     expect(source).toContain('AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED: String(zapierCatalogUpdatesEnabled)');
   });
+
+  it('installs reply context only after its canonical context and incoming reply dependencies', () => {
+    const { calls } = run(['--reset-only'], { exists: true, initialized: true, tables: 1 });
+    const contextIndex = calls.findIndex(call => call.input.includes('create schema if not exists ambassadors_local_context'));
+    const repliesIndex = calls.findIndex(call => call.input.includes('create schema if not exists ambassadors_local_replies'));
+    const applyIndex = calls.findIndex(call => call.input.includes('function public.ambassadors_local_reply_context_apply('));
+    expect(contextIndex).toBeGreaterThanOrEqual(0);
+    expect(repliesIndex).toBeGreaterThan(contextIndex);
+    expect(applyIndex).toBeGreaterThan(repliesIndex);
+  });
 });

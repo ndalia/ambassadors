@@ -46,11 +46,41 @@ describe('private customer reply intake and staff review', () => {
     }
     expect(m.rpc).toHaveBeenCalledOnce();
   });
-  it('requires the local feature flag and keeps manager review read-only', async () => {
-    await expect(reviewCustomerReply({ ...operator, role: 'manager', actorId: 'manager_demo' }, id, { status: 'reviewed', expectedVersion: 1, notes: 'Reviewed the request carefully.', idempotencyKey: 'reply-review-001' })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+  it('requires the feature flag for review/intake writes and keeps managers read-only', async () => {
+    const review = { status: 'reviewed' as const, expectedVersion: 1, notes: 'Reviewed the request carefully.', idempotencyKey: 'reply-review-001' };
+    await expect(reviewCustomerReply({ ...operator, role: 'manager', actorId: 'manager_demo' }, id, review)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
     vi.stubEnv('AMBASSADORS_CUSTOMER_REPLIES_ENABLED', 'false');
-    await expect(listCustomerReplies(operator)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+    await expect(reviewCustomerReply(operator, id, review)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+    expect((await POST(request(`/api/v1/customer-replies/${id}/review`, review), { params: Promise.resolve({ id }) })).status).toBe(503);
     expect((await intakeCustomerReply(input)).disposition).toBe('ignored');
+    expect(m.rpc).not.toHaveBeenCalled();
+  });
+  it('keeps saved inbox history available to both staff roles when intake and transport are disabled', async () => {
+    vi.stubEnv('AMBASSADORS_CUSTOMER_REPLIES_ENABLED', 'false');
+    vi.stubEnv('AMBASSADORS_LOCAL_TELEGRAM_ENABLED', 'false');
+    for (const persona of ['operator_demo', 'manager_demo'] as const) {
+      const response = await GET(request('/api/v1/customer-replies?customerId=maya', undefined, persona));
+      expect(response.status).toBe(200);
+      const data = (await response.json()).data;
+      expect(data.replies[0]).toMatchObject({ id, customerId: 'maya', text: reply.text });
+      expect(JSON.stringify(data)).not.toMatch(/chat_id|chatId|bot_digest|secret|private/);
+      expect(m.rpc).toHaveBeenLastCalledWith('ambassadors_local_customer_replies_list', { p_org: 'northline', p_actor: persona, p_customer: 'maya' });
+    }
+    await expect(listCustomerReplies(operator)).resolves.toMatchObject({ replies: [{ id }] });
+  });
+  it('retains local staff authorization and strict list filters while intake is disabled', async () => {
+    vi.stubEnv('AMBASSADORS_CUSTOMER_REPLIES_ENABLED', 'false');
+    expect((await GET(request('/api/v1/customer-replies', undefined, 'maya'))).status).toBe(403);
+    const base = request('/api/v1/customer-replies');
+    for (const changed of [{ cookie: '' }, { authorization: 'Bearer external' }, { host: 'remote.invalid' }]) {
+      const headers = new Headers(base.headers);
+      for (const [key, value] of Object.entries(changed)) headers.set(key, value);
+      expect((await GET(new Request(base, { headers }))).status).toBe(403);
+    }
+    expect((await GET(request('/api/v1/customer-replies?customerId=maya&customerId=jordan'))).status).toBe(400);
+    await expect(listCustomerReplies({ ...operator, orgId: 'other' as 'northline' })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    vi.stubEnv('AMBASSADORS_LOCAL_DEMO', 'false');
+    await expect(listCustomerReplies(operator)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
     expect(m.rpc).not.toHaveBeenCalled();
   });
   it('projects staff DTOs without private provider identifiers while preserving text as untrusted data', async () => {
