@@ -28,6 +28,11 @@ export type Playbook = { id: ID; code: string; status: 'proposed' | 'approved' |
 export type DemoPurchaseConsent = { authorizationToken: string; customerId: ID; productId: ID; maxPriceCents: number; expiresAt: string; simulated: true };
 export type ActionReceipt = { id: ID; runId: ID; kind: 'simulated_order' | 'simulated_store_fulfillment'; completedAt: string; simulated: true; totalCents: number; status: 'completed' | 'human_required'; productId: ID };
 export type OrderAttempt = { run: AgentRun; orderId?: ID; receipt?: ActionReceipt; humanCase?: HumanCase };
+export type PortalOrderRequestOutcome = {
+  customerId: ID; productId: ID; orderKey: string; checkedAt: string;
+  recordedState: AgentRun['state'] | null;
+  current: { orderId: ID; runId: ID; state: AgentRun['state']; totalCents: number; receipt: ActionReceipt | null } | null;
+};
 export type DashboardMetrics = { totalRequests: number; completedOutcomes: number; orders: number; escalations: number; operatorMinutes: number; automatedPlaybookReuses: number; a2aRequests: number; topFailureCodes: { code: string; count: number }[]; dataMode: 'seeded' | 'live_demo' };
 export type PersonalAgentRequest = { customerId: ID; budgetCents: number; preferredStyles: string[]; intent: 'recommend_and_prepare_cart'; customerApprovalRequired: true };
 export type PersonalAgentResponse = { proposals: { productId: ID; priceCents: number; rationale: string }[]; requiresCustomerApproval: true; simulated: true };

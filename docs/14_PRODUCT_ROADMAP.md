@@ -248,3 +248,36 @@ of diagnostic storage and responses. Inventory/source revision hashes and stock
 receipt, order, and model counts stayed unchanged. Operator and Manager browser views showed the retained records; at 375px the
 page and diagnostic identifiers fit the viewport. All temporary diagnostic UUIDs
 were removed after verification. No provider calls were initiated.
+
+## Cycle 20 — saved storefront order outcomes after reload
+
+Both regular and goodwill checkouts retain only customer, product and order
+correlation keys in tab-scoped session storage before submitting an order. Approval
+tokens, profile details, prices and response bodies are never persisted there.
+After reload, the customer can check the saved outcome without submitting another
+purchase or generating another approval. An unconfirmed request blocks a new
+purchase of that product across both checkout paths; unavailable or corrupt
+storage also blocks submission. A missing outcome is not treated as failure.
+
+The authenticated read verifies the immutable order-attempt receipt against the
+canonical order, run and action receipt in one database snapshot. It shows the
+original recorded state separately from current fulfillment, including an order
+that an operator completed after its original response required human assistance.
+Price changes and removed catalog products do not prevent reading saved proof.
+Independent Sol review caught malformed POST results that could clear the journal;
+strict result bindings and negative regressions now retain recovery metadata.
+
+Integrated verification on 2026-10-29 passed 1,292 Node 24 tests with 108 environment
+skips, production build and typecheck. Guarded rollback SQL covered later commits,
+human fulfillment, partial/foreign proof, receipt bindings, private ACLs and zero
+read effects. All 11 existing orders matched canonical state. Actual local HTTP
+verified recorded and absent outcomes, strict queries and customer boundaries;
+browser checks found no storefront errors or overflow at 375px. Mounted UI tests
+verified lost response, full remount, product removal, cross-path blocking,
+customer-switch races and storage failures. Orders (11), model receipts (24) and
+workflow jobs (8) remained unchanged; no provider was called.
+
+This recovers recorded outcomes within the same browser tab. It does not resume a
+genuinely unrecorded command, restore lost approval authority, or safely declare an
+unconfirmed request abandoned. Hosted customer identity and merchant checkout
+remain separate rollout work. GitHub CI is still blocked from starting by billing.

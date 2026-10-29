@@ -5,7 +5,7 @@ import type { Product } from '../../src/contracts';
 const product: Product = { id: 'denim-wide-01', name: 'Wide Leg Denim', category: 'Denim', color: 'navy', tags: ['wide-leg'], priceCents: 8900, isSale: true, imageHint: '' };
 const session = { customerId: 'maya', role: 'customer' };
 const consent = { authorizationToken: 'scoped-approval-token', customerId: 'maya', productId: product.id, maxPriceCents: 8900, simulated: true, expiresAt: '2026-10-28T23:00:00.000Z' };
-const order = { order: { run: { id: 'run-1', customerId: 'maya' }, receipt: { id: 'receipt-1', totalCents: 8900 } }, outreach: { status: 'failed', reason: 'Bot unavailable.' } };
+const order = { order: { orderId: 'order-1', run: { id: 'run-1', customerId: 'maya', state: 'completed' }, receipt: { id: 'receipt-1', productId: product.id, runId: 'run-1', totalCents: 8900, status: 'completed', simulated: true, kind: 'simulated_order', completedAt: '2026-10-29T18:00:00Z' } }, outreach: { status: 'failed', reason: 'Bot unavailable.' } };
 function response(data: unknown) { return new Response(JSON.stringify({ ok: true, data }), { status: 200 }); }
 function mismatch() { return new Response(JSON.stringify({ ok: false, error: { code: 'UNAUTHORIZED', message: 'Portal customer does not match this request.' } }), { status: 403 }); }
 afterEach(() => vi.unstubAllGlobals());
