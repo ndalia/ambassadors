@@ -355,3 +355,11 @@ proposal; Manager retains two manual pause controls and Operator has none.
 Workflow copy now describes purchases/preferences/explicit feedback instead of
 claiming that messaging outcomes prove an optimization. Existing UI checks passed
 after the wording update. No SQL, schema, contract or provider changes were needed.
+## Cycle 25 — accurate service-timing labels
+
+Intelligence and playbook review now identify the existing duration as a rounded
+resolution RPC estimate in minutes, explicitly excluding human work. The
+organization-wide aggregate is no longer presented as time spent on the first
+request. Existing escalation and reuse counts remain. This changes only display
+wording and removes one comparison row; stored values, DTOs, SQL and controls are
+unchanged. Fourteen existing focused UI checks, typecheck and diff check passed.
