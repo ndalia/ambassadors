@@ -437,14 +437,22 @@ Nine failing regressions reproduced the omissions before repair. Thirty focused
 Node 24 tests and typecheck passed afterward, covering the actual campaign
 service, real ranker and feedback validation, staff/customer boundaries,
 malformed or foreign snapshots, unavailable local storage, hosted compatibility
-and empty historical readback. No SQL, database mutation or provider call was
-needed for this slice.
+and empty historical readback. Focused verification used no SQL or provider calls.
 
 Integrated with the merged all-customer queue, verification passed 1,393 Node 24
 tests with 108 environment skips, production build and typecheck. The worker
 runtime fixture required loopback access; the sandbox-only attempt was denied
 before that fixture could bind. Independent Astra source review found no material
 blocker. GitHub CI remained blocked before startup by account billing.
+
+The merged live app then saved one fresh preview for existing fictional Alex.
+Its ten ranked items and canonical generation timestamp survived a full reload.
+That snapshot is intentionally retained; the campaign remains draft. Orders
+(11), model receipts (24) and workflow jobs (8) stayed unchanged. Current live
+feedback was empty, so exclusion and positive scoring are established by the
+regressions rather than claimed as a live-vote test. The browser also exposed a
+hardcoded three-customer instruction beside four customers; it now says to
+preview every customer.
 
 External A2A feedback remains a separate lifecycle change. Independent Astra
 review identified the required delegated-feedback privacy boundary, bounded
