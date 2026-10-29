@@ -83,3 +83,12 @@ it('uses staff-scoped operations while keeping the selected workspace role intac
   expect(mocks.generateCustomerTaskReasoning).toHaveBeenCalledWith(task.id, 2, expect.any(String), 'maya');
   expect(mocks.sendTelegramOutreach).toHaveBeenCalledWith(task.id, 2, expect.any(String), 'maya');
 });
+
+
+it('creates distinct request keys only for an explicit fresh experience attempt', async () => {
+  const input = options();
+  await startCustomerExperience('maya', input);
+  const originalCreateKey = mocks.createCustomerAgentTask.mock.calls[0][0];
+  await startCustomerExperience('maya', { ...input, attemptId: 'explicit-new-attempt' });
+  expect(mocks.createCustomerAgentTask.mock.calls[1][0]).not.toBe(originalCreateKey);
+});

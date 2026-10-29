@@ -1,4 +1,4 @@
-import type { CustomerContextView, DemoPurchaseConsent, OrderAttempt, PortalOrderResult, Product, Result } from '../../contracts';
+import type { CustomerContextView, DemoPurchaseConsent, PortalOrderResult, Product, Result } from '../../contracts';
 import { ApiError, createIdempotencyKey } from '../api-client';
 
 async function portalRequest<T>(path: string, input?: unknown): Promise<T> {
@@ -10,18 +10,32 @@ async function portalRequest<T>(path: string, input?: unknown): Promise<T> {
   if (!response.ok) throw new ApiError('HTTP_ERROR', 'The store could not complete this request.');
   return result.data;
 }
-export const openPortalSession = (customerId: string) => portalRequest<{ customerId: string; role: 'customer'; expiresAt: string; simulated: true }>('/session', { customerId });
+export async function openPortalSession(customerId: string) {
+  const session = await portalRequest<{ customerId: string; role: 'customer'; expiresAt: string; simulated: true }>('/session', { customerId });
+  if (session.customerId !== customerId) throw new ApiError('UNAUTHORIZED', 'The store session does not match this customer.');
+  return session;
+}
 export const getPortalCustomers = () => portalRequest<{ id: string; name: string }[]>('/customers');
 export const getPortalCatalog = () => portalRequest<Product[]>('/catalog');
-export const getPortalCustomer = () => portalRequest<CustomerContextView>('/customer');
-export const createPortalConsent = (input: { productId: string; maxPriceCents: number; idempotencyKey: string }) => portalRequest<DemoPurchaseConsent>('/consents', input);
-export const createPortalOrder = (input: { productId: string; qty: number; authorizationToken: string; idempotencyKey: string }) => portalRequest<PortalOrderResult>('/orders', input);
+export async function getPortalCustomer(customerId: string) {
+  const view = await portalRequest<CustomerContextView>('/customer?customerId=' + encodeURIComponent(customerId));
+  if (view.customer.id !== customerId) throw new ApiError('UNAUTHORIZED', 'The store session changed. Reload this customer view.');
+  return view;
+}
+export const createPortalConsent = (input: { customerId: string; productId: string; maxPriceCents: number; idempotencyKey: string }) => portalRequest<DemoPurchaseConsent>('/consents', input);
+export const createPortalOrder = (input: { customerId: string; productId: string; qty: number; authorizationToken: string; idempotencyKey: string }) => portalRequest<PortalOrderResult>('/orders', input);
 
 export type PortalPendingPurchase = { consentKey: string; orderKey: string; consent?: DemoPurchaseConsent };
-export async function purchasePortalProduct(product: Product, confirmed: boolean, pending: PortalPendingPurchase): Promise<PortalOrderResult> {
+export async function purchasePortalProduct(customerId: string, product: Product, confirmed: boolean, pending: PortalPendingPurchase): Promise<PortalOrderResult> {
   if (!confirmed) throw new ApiError('CONSENT_REQUIRED', 'Confirm this purchase before placing the order.');
-  if (!pending.consent) pending.consent = await createPortalConsent({ productId: product.id, maxPriceCents: product.priceCents, idempotencyKey: pending.consentKey });
-  try { return await createPortalOrder({ productId: product.id, qty: 1, authorizationToken: pending.consent.authorizationToken, idempotencyKey: pending.orderKey }); }
+  await openPortalSession(customerId);
+  if (!pending.consent) pending.consent = await createPortalConsent({ customerId, productId: product.id, maxPriceCents: product.priceCents, idempotencyKey: pending.consentKey });
+  if (pending.consent.customerId !== customerId || pending.consent.productId !== product.id) throw new ApiError('UNAUTHORIZED', 'This approval belongs to another customer or item.');
+  try {
+    const result = await createPortalOrder({ customerId, productId: product.id, qty: 1, authorizationToken: pending.consent.authorizationToken, idempotencyKey: pending.orderKey });
+    if (result.order.run.customerId !== customerId) throw new ApiError('UNAUTHORIZED', 'The order response does not match this customer.');
+    return result;
+  }
   catch (reason) {
     if (reason instanceof ApiError && reason.code === 'CONSENT_REQUIRED') {
       pending.consent = undefined; pending.consentKey = createIdempotencyKey('shop-consent'); pending.orderKey = createIdempotencyKey('shop-order');
@@ -30,4 +44,9 @@ export async function purchasePortalProduct(product: Product, confirmed: boolean
   }
 }
 
-export const updatePortalPreferences = (input: { messagePreference: 'proactive' | 'transactional' | 'none'; idempotencyKey: string }) => portalRequest<CustomerContextView>('/preferences', input);
+export async function updatePortalPreferences(input: { customerId: string; messagePreference: 'proactive' | 'transactional' | 'none'; idempotencyKey: string }) {
+  await openPortalSession(input.customerId);
+  const view = await portalRequest<CustomerContextView>('/preferences', input);
+  if (view.customer.id !== input.customerId) throw new ApiError('UNAUTHORIZED', 'The preference response does not match this customer.');
+  return view;
+}

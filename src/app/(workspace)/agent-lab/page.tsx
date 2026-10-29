@@ -17,7 +17,7 @@ import {
   getCustomerBrain, getCustomerTaskSurface, getCustomerOutreachDraft, getCustomerTaskReasoning, generateCustomerTaskReasoning, submitCustomerTaskAction, isStaffPersona,
   type CustomerAgentTaskView, type CustomerBrainView, type CustomerTaskSurface,
 } from '@/lib/api-client';
-import type { CustomerOutreachDraft, CustomerTaskReasoning, LocalTelegramReceipt, Product } from '@/contracts';
+import type { CustomerContextView, CustomerOutreachDraft, CustomerTaskReasoning, LocalTelegramReceipt, Product } from '@/contracts';
 
 const TASK_KEY = 'ambassadors.agentTask.';
 const phaseCopy: Record<ExperiencePhase, string> = {
@@ -34,11 +34,11 @@ export default function AgentLab() {
   const [tasks, setTasks] = useState<Record<string, CustomerAgentTaskView>>({});
   const [surfaces, setSurfaces] = useState<Record<string, CustomerTaskSurface>>({});
   const [products, setProducts] = useState<Product[]>([]);
-  const [topProducts, setTopProducts] = useState<Record<string, string | undefined>>({});
+  const [personalEdits, setPersonalEdits] = useState<Record<string, CustomerContextView['recommendations']>>({});
   const customers = workspaceCustomers.map((profile) => ({ id: profile.id, name: profile.name.split(' ')[0], fullName: profile.name,
     initials: profile.name.split(' ').map((part) => part[0]).join('').slice(0, 2), consented: profile.consented, style: profile.preferredStyles.slice(0, 2).join(' · '),
     detail: 'Size ' + profile.size + ' · ' + profile.preferredColors.join(', '), budget: '$' + (profile.budgetCents / 100).toFixed(0), color: 'cream',
-    productId: topProducts[profile.id],
+    productId: personalEdits[profile.id]?.[0]?.product.id, edit: personalEdits[profile.id] ?? [],
   }));
   const [drafts, setDrafts] = useState<Record<string, CustomerOutreachDraft>>({});
   const [busy, setBusy] = useState(false);
@@ -98,9 +98,9 @@ export default function AgentLab() {
     let active = true;
     void Promise.allSettled(workspaceCustomers.map(async (profile) => {
       const view = (await getCustomerContext(profile.id)).data;
-      return [profile.id, view.recommendations[0]?.product.id] as const;
+      return [profile.id, view.recommendations.slice(0, 3)] as const;
     })).then((results) => {
-      if (active) setTopProducts(Object.fromEntries(results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : [])));
+      if (active) setPersonalEdits(Object.fromEntries(results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : [])));
     });
     return () => { active = false; };
   }, [persona, workspaceCustomers]);
@@ -211,16 +211,23 @@ export default function AgentLab() {
     finally { setBusy(false); }
   }
 
-  async function startExperience(id: string) {
+  async function startExperience(id: string, fresh = false) {
     if (experienceLock.current || busy || reasoningBusy || transportBusy) return;
-    if (experiences[id]?.receipt?.status === 'accepted') { await selectCustomer(id); return; }
+    if (!fresh && experiences[id]?.receipt?.status === 'accepted') { await selectCustomer(id); return; }
     experienceLock.current = true;
     setBusy(true); setError(null);
     setExperiences((current) => ({ ...current, [id]: {} }));
     try {
+      if (fresh) {
+        const previous = window.sessionStorage.getItem('ambassadors.experienceTask.' + id);
+        if (previous) window.sessionStorage.setItem('ambassadors.previousExperienceTask.' + id, previous);
+        window.sessionStorage.removeItem('ambassadors.experienceTask.' + id);
+        window.sessionStorage.setItem('ambassadors.experienceAttempt.' + id, createIdempotencyKey('new-experience'));
+      }
       const receipt = await startCustomerExperience(id, {
         selectCustomer, staffMode: isStaffPersona(persona), keyFor: actionKey, storage: window.sessionStorage,
         existingTaskId: window.sessionStorage.getItem('ambassadors.experienceTask.' + id) ?? undefined,
+        attemptId: window.sessionStorage.getItem('ambassadors.experienceAttempt.' + id) ?? undefined,
         onUpdate: (update) => {
           if (update.phase) setExperiences((current) => ({ ...current, [id]: { ...current[id], phase: update.phase } }));
           if (update.brain) setBrains((current) => ({ ...current, [id]: update.brain! }));
@@ -249,11 +256,12 @@ export default function AgentLab() {
       return <article key={customer.id} className={'experience-person ' + customer.color + (selectedCustomerId === customer.id ? ' selected' : '')}>
         <div className="experience-portrait">{customer.productId && productVisuals[customer.productId]?.imageUrl && <img src={productVisuals[customer.productId].imageUrl} alt={productVisuals[customer.productId].imageAlt} />}<span className="experience-initials">{customer.initials}</span><div className="experience-style">{customer.style}</div></div>
         <div className="experience-person-content"><div className="experience-person-heading"><h2>{customer.fullName}</h2><span>{customer.budget} budget</span></div><p>{customer.detail}</p>
+          {customer.edit.length > 0 && <div className="experience-personal-edit"><div className="experience-edit-label">Personal edit</div><ol>{customer.edit.map((match) => { const visual = productVisuals[match.product.id]; return <li key={match.product.id}>{visual?.imageUrl && <img src={visual.imageUrl} alt={visual.imageAlt} />}<div><div><strong>{match.product.name}</strong><span>${(match.product.priceCents / 100).toFixed(2)}</span></div><p title={match.reason}>{match.reason}</p></div></li>; })}</ol></div>}
           <button className="button button-primary" type="button" disabled={busy || reasoningBusy || switching || transportBusy || !customer.consented} onClick={() => void startExperience(customer.id)}>
             {!customer.consented ? 'Customer permission needed' : active ? phaseCopy[experience.phase!] + '…' : experience?.receipt ? 'View ' + customer.name + "'s experience" : experience?.error ? 'Resume ' + customer.name + "'s experience" : 'Start ' + customer.name + "'s experience"}<ArrowRight size={14} />
           </button>
           {!customer.consented && <Link className="inline-link" href="/customers">Review customer context →</Link>}
-          {experience?.error && <p className="error-text" role="alert">{experience.error}</p>}
+          {experience?.error && <><p className="error-text" role="alert">{experience.error}</p><button className="button button-secondary experience-new-attempt" type="button" disabled={busy || reasoningBusy || switching || transportBusy} onClick={() => void startExperience(customer.id, true)} title="Create a new task. The previous request stays recorded.">Start a new experience <ArrowRight size={13} /></button></>}
           {experience?.receipt && <p className="experience-ready" role="status">Accepted by Telegram · continue the conversation in your connected chat.</p>}
         </div>
       </article>;

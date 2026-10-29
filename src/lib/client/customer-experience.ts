@@ -15,6 +15,7 @@ type Options = {
   keyFor: (scope: string) => string;
   storage: Pick<Storage, 'getItem' | 'setItem'>;
   existingTaskId?: string;
+  attemptId?: string;
   onUpdate: (update: Update) => void;
 };
 
@@ -22,10 +23,11 @@ export async function startCustomerExperience(customerId: string, options: Optio
   const { onUpdate } = options;
   const scope = options.staffMode ? customerId : undefined;
   function keyFor(scope: string): string {
-    const storageKey = 'ambassadors.experienceKey.' + scope;
+    const qualifiedScope = options.attemptId ? options.attemptId + '-' + scope : scope;
+    const storageKey = 'ambassadors.experienceKey.' + qualifiedScope;
     const saved = options.storage.getItem(storageKey);
     if (saved) return saved;
-    const key = options.keyFor(scope);
+    const key = options.keyFor(qualifiedScope);
     options.storage.setItem(storageKey, key);
     return key;
   }
