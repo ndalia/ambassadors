@@ -534,5 +534,16 @@ checkout/merchant history, positive/negative feedback, overlapping tags and abse
 catalog entries. Long ASCII and emoji-bearing task explanations pass the actual
 reasoning validator with an injected client and no provider request. The installed
 Zod validator counts code points; an initial UTF-16 review concern did not reproduce
-as an input rejection, so no extra production truncation was added. Live read-only
-proof and exact combined review are still pending; no deployment is claimed here.
+as an input rejection, so no extra production truncation was added. Astra cleared
+the exact combined implementation at e8c3027.
+
+On the original local runtime at that commit, Alex's context matched the captured
+baseline exactly for profile, revisions, history and all ten recommendations after
+removing explanation strings. Only prose changed, with purchase sources present.
+The actual Manager Conversations view showed explicit source labels, successful
+client check times and dated snapshots for other customers; the old current label
+was absent. The 1280px page had no horizontal overflow. A screenshot was saved and
+the temporary tab closed, retaining Manager/Alex. No workflow, model or message was
+started. GitHub CI job 123768497144 never started because of the account billing or
+spending restriction; the local checks above are the executed verification. No
+hosted deployment is claimed.
