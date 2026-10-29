@@ -106,6 +106,7 @@ export function CustomerRepliesInbox({ requestedReplyId, contextOperations, upda
   const notesReady = selected && (notes[selected.id] ?? '').trim().length >= 10 && (notes[selected.id] ?? '').trim().length <= 2000;
   return <>
     <PageTitle eyebrow="CUSTOMER REPLIES" title="Hear what happens next." description="Read customer replies in the context of the recommendation or order they answered. Review the response, then decide what should change." />
+    <p><a className="inline-link" href="/customer-replies/queue">View replies across all customers →</a></p>
     {!isStaffPersona(persona) ? <p className="notice" role="status">Choose Operator or Manager under Role to view customer replies.</p> : available === false ? <p className={styles.empty}>Customer replies are not enabled in this workspace.</p> : <>
       <div className={styles.toolbar}><p>Telegram replies for <strong>{customerName}</strong></p><button className="button button-secondary" type="button" disabled={busy} onClick={() => void refresh()}><RefreshCw size={14} />Refresh replies</button></div>
       {error && <div className="error-banner" role="alert">{error}{conflict && <p>Refresh replies before making another review.</p>}</div>}{notice && <p className="success-text" role="status">{notice}</p>}
