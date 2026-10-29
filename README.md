@@ -17,12 +17,13 @@ This repository contains an integrated Next.js demo with persisted commerce work
 ```bash
 # Use Node.js 24
 npm ci
-cp .env.example .env.local
-npm run dev -- --hostname 127.0.0.1 --port 3000
+npm run demo
 # open http://127.0.0.1:3000
 ```
 
-Without database configuration, the UI uses read-only fixtures and mutations return `NOT_CONFIGURED`. For persisted flows, follow [`docs/09_LOCAL_SETUP.md`](docs/09_LOCAL_SETUP.md), then use the [`demo runbook`](docs/06_DEMO_RUNBOOK.md). The landing page is at `http://127.0.0.1:3000/landing.html`.
+The local demo command uses PostgreSQL on loopback port 54329 and PostgREST. On this machine, use `PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run demo`. It creates only the isolated `ambassadors_demo_20261028` database, applies the managed migrations, seeds fictional data on first boot, and starts all app services. Credentials are generated in process memory; no hosted account or API key is needed. State persists between restarts.
+
+To repeat the story, run `npm run demo -- --reset-only` and click **Clear saved demo view** above the workspace. See [`docs/09_LOCAL_SETUP.md`](docs/09_LOCAL_SETUP.md) for prerequisites and [`the three-minute runbook`](docs/06_DEMO_RUNBOOK.md) for the role-by-role walkthrough. Running `npm run dev` without database configuration provides read-only fixtures; mutations return `NOT_CONFIGURED`.
 
 ## Dev commands
 

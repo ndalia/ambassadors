@@ -1,0 +1,50 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const script = fileURLToPath(new URL('../../scripts/start-local-demo.mjs', import.meta.url));
+const directories: string[] = [];
+afterEach(() => { for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true }); });
+
+function run(args: string[], snapshot = { exists: true, initialized: false, tables: 1 }) {
+  const directory = mkdtempSync(join(tmpdir(), 'ambassadors-boot-test-'));
+  directories.push(directory);
+  const trace = join(directory, 'trace.jsonl');
+  const mock = `#!/usr/bin/env node
+import { appendFileSync, readFileSync } from 'node:fs';
+if (process.argv.includes('--version')) process.exit(0);
+const input=readFileSync(0,'utf8');
+appendFileSync(process.env.BOOT_TRACE,JSON.stringify({input,host:process.env.PGHOST,database:process.env.PGDATABASE,hostAddress:process.env.PGHOSTADDR})+'\\n');
+const state=JSON.parse(process.env.BOOT_SNAPSHOT);
+if(input.includes('from pg_database')) console.log(state.exists?'t':'f');
+else if(input.includes('to_regclass')) console.log(state.initialized?'t':'f');
+else if(input.includes('from pg_tables')) console.log(state.tables);
+`;
+  for (const command of ['psql', 'postgrest']) { writeFileSync(join(directory, command), mock); chmodSync(join(directory, command), 0o755); }
+  const result = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env: { ...process.env, PATH: `${directory}${delimiter}${process.env.PATH}`, AMBASSADORS_POSTGREST_BIN: join(directory, 'postgrest'), BOOT_TRACE: trace, BOOT_SNAPSHOT: JSON.stringify(snapshot), PGHOST: 'production.invalid', PGHOSTADDR: '203.0.113.1', PGDATABASE: 'production' } });
+  let calls: Array<{ input: string; host: string; database: string; hostAddress?: string }> = [];
+  try { calls = readFileSync(trace, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)); } catch {}
+  return { result, calls };
+}
+
+describe('local demo boot safety', () => {
+  it('rejects unknown options before connecting', () => {
+    const { result, calls } = run(['--unsafe-reset']);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Usage:');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('pins a loopback isolated target and refuses an unrelated existing schema', () => {
+    const { result, calls } = run(['--reset-only']);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Refusing to initialize an existing database');
+    expect(calls.every(call => call.host === '127.0.0.1')).toBe(true);
+    expect(calls.every(call => call.hostAddress === undefined)).toBe(true);
+    expect(calls.every(call => ['postgres', 'ambassadors_demo_20261028'].includes(call.database))).toBe(true);
+    expect(calls.some(call => /truncate|drop |create database/i.test(call.input))).toBe(false);
+  });
+});

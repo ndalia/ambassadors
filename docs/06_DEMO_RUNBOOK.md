@@ -1,6 +1,8 @@
 # 06 — Three-minute scripted walkthrough
 
-**Prep:** Use Node.js 24 and run the server on an explicit loopback port. Apply all current `supabase/migrations/` files in filename order, export `AMBASSADORS_DEMO_DATABASE_URL`, then reset with `npm run seed -- --confirm-demo-reset` (the script reads the process environment, not `.env.local`). The seed has online stock 0 for `denim-wide-01`, SF store stock 3, Maya Chen, and the `fall-edit` campaign in draft. After a full DB reset, clear localStorage for the demo origin before replaying the walkthrough; browser launch state and run links survive the reset.
+**Prep:** Run `PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run demo` and open `http://127.0.0.1:3000`. The dedicated local database is initialized on first boot. For a fresh rehearsal, run the same command with `-- --reset-only`, then click **Clear saved demo view** above the workspace. The seed has online stock 0 for `denim-wide-01`, SF store stock 3, Maya Chen, and the `fall-edit` campaign in draft. Actions are authorized by the server.
+
+The six walkthrough buttons above the workspace handle role switching and navigation: **Discover → Purchase → Resolve → Approve → Repeat → Outcomes**. Discover requires previewing all three customers before launch. In Resolve, **Use demo resolution notes** fills editable evidence; **Complete resolution and propose playbook** still requires an explicit click. In Purchase and Repeat, tick the scoped one-item approval before confirming.
 
 **0:00 — Hero / brand (20s).** Say: “Every customer gets a persistent relationship, and now personal agents become a new customer channel.” Open Campaigns, preview the consented targets, and launch Fall Edit. Show the saved customer-specific recommendations. This records a simulated campaign event; it sends no email.
 

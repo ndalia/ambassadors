@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { assertLocalDemo, issueSession } from '../../../../../server/auth';
+import { assertLocalDemo, issueLocalCustomerSession } from '../../../../../server/auth';
 import { body, handle } from '../../../../../server/http';
 
 export async function POST(request: Request) {
@@ -7,7 +7,7 @@ export async function POST(request: Request) {
   const response = await handle(request, async () => {
     assertLocalDemo(request);
     const { persona } = await body(request, z.object({ persona: z.string() }));
-    const session = issueSession(persona);
+    const session = await issueLocalCustomerSession(persona);
     cookie = session.cookie;
     return { actorId: session.principal.actorId, role: session.principal.role, customerId: session.principal.customerId, expiresAt: new Date(session.principal.expiresAt).toISOString(), simulated: true as const };
   }, { public: true });

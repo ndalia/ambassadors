@@ -1,7 +1,7 @@
 # 10 — UI spec for Developer B
 
 ## Design tone
-Modern enterprise AI infrastructure, not consumer chatbot. Deep navy / near-black, off-white type, muted emerald accents; fine lines, high information density and crisp spacing. No fabricated client logos or metrics.
+Follow the current tryambassadors.com brand: warm ivory surfaces, ink text, muted bronze accents, the Ambassadors arch mark, rounded buttons, fine lines and crisp spacing. Keep the working demo focused on customer actions and operator review. No fabricated client logos or metrics.
 
 ## Global nav
 Overview / Campaigns / Customers / Operator Inbox / Agent Lab / Intelligence. Primary CTA: “Contact us” for marketing; “Launch campaign” inside demo.

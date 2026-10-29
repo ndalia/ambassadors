@@ -4,6 +4,48 @@ All commerce is simulated. PostgreSQL owns prices, inventory, scoped consent,
 orders, receipts, events, cases, interventions, and playbook review. API DTOs remain
 the frozen types in `src/contracts/index.ts`.
 
+## Prepared local demo (2026-10-28)
+
+Run `PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run demo` from this repository.
+The launcher uses the installed local PostgreSQL service on port 54329 and
+PostgREST binary, initializes only `ambassadors_demo_20261028`, and serves the app
+at `http://127.0.0.1:3000`. Generated credentials stay in the process environment;
+no hosted keys, email service, model API, or Vercel account is required.
+The minimal local `auth` tables satisfy migration foreign keys; persona sessions
+remain the explicitly simulated local identity mode, not hosted Supabase Auth.
+
+Use `npm run demo -- --reset-only` under Node 24 to reset this dedicated database
+while the app runs, then clear browser site storage before another walkthrough.
+Plain startup preserves database state. See `docs/09_LOCAL_SETUP.md` for details.
+
+Two complete HTTP rehearsals passed against real local PostgreSQL on 2026-10-28,
+with a reset between runs. Each verified distinct campaign rankings, persisted
+launch, customer boundaries, one-time consent issuance, server-owned pricing,
+the denim stock exception, operator fulfillment, separate manager approval,
+fresh-consent automatic playbook reuse, and idempotent order replay. Each ended
+with two orders, two action receipts, one case, sixteen events, and metrics of
+two completed outcomes and one automated playbook reuse. A final reset prepared
+the browser demo. Startup/reset safety tests also passed (8 tests in 2 files).
+The local service uses Webpack to avoid the restricted environment's Turbopack
+CSS worker issue. Hosting, real payments, SMS delivery, and model training are
+outside this local verification.
+
+The customer-agent task routes are also executable against this local stack:
+bootstrap an owned agent, create `prepare_recommendations`, and advance versions
+0 and 1 to persist the version-2 `proposals_ready` checkpoint. This is a
+deterministic recommendation workflow using profile, consent, catalog and stock;
+no language model is invoked. `GET /api/v1/customer-agent/tasks/:id/outreach`
+returns a personalized SMS **draft** derived from that persisted proposal, with
+its rationale, task/version provenance and `delivery.state='not_configured'`.
+It rejects stale brain revisions, withdrawn profile consent, changed price or
+unavailable stock. It never calls a messaging provider.
+
+`node scripts/verify-customer-outreach.mjs` verifies all three customer-owned
+workflows and their distinct drafts, plus premature/unauthenticated/foreign-task
+rejections. It creates recommendation tasks but does not reset commerce or send
+SMS. The 2026-10-28 local run passed: Maya received a Wide Leg Denim draft,
+Jordan a Heavyweight Hoodie draft, and Priya a Satin Midi Dress draft.
+
 ## Setup and reset
 
 Use Node 24. In an isolated demo Supabase database, apply migrations in filename

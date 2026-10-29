@@ -48,7 +48,8 @@ export default function Dashboard() {
   useEffect(() => {
     void refresh();
     window.addEventListener('ambassadors:workflow-updated', refresh);
-    return () => window.removeEventListener('ambassadors:workflow-updated', refresh);
+    const interval = window.setInterval(() => { if (!document.hidden) void refresh(); }, 3000);
+    return () => { window.removeEventListener('ambassadors:workflow-updated', refresh); window.clearInterval(interval); };
   }, [refresh]);
 
   return (
@@ -58,8 +59,8 @@ export default function Dashboard() {
         title="Customer relationships, rearchitected."
         description="One intelligence and execution layer for proactive growth, human customers, and personal agents."
       />
-      {!persona && <div className="notice" role="status">Choose a local demo persona in the header to load workspace data.</div>}
-      {persona && !isStaffPersona(persona) && <div className="notice" role="status">Overview metrics are available to the demo operator or manager. Switch personas in the header.</div>}
+      {!persona && <div className="notice" role="status">Choose a view below the logo to load workspace data.</div>}
+      {persona && !isStaffPersona(persona) && <div className="notice" role="status">Choose Operator or Manager under View as to see workspace metrics.</div>}
       {error && <div className="error-banner" role="alert">{error}</div>}
       {isStaffPersona(persona) && (
         <>

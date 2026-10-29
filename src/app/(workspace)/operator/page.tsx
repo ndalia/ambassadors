@@ -124,8 +124,8 @@ export default function Operator() {
         title="When automation stops, the work doesn't."
         description="Review the persisted failure trace, complete the simulated fulfillment, and record evidence for manager review."
       />
-      {!persona && <div className="notice" role="status">Choose the operator persona in the header to load the case queue.</div>}
-      {persona && persona !== 'operator_demo' && <div className="notice" role="status">Only the local demo operator can resolve a case. Select Demo operator in the header.</div>}
+      {!persona && <div className="notice" role="status">Choose Operator under View as to load the case queue.</div>}
+      {persona && persona !== 'operator_demo' && <div className="notice" role="status">Choose Operator under View as to resolve a case.</div>}
       {error && <div className="error-banner" role="alert">{error}</div>}
       {persona === 'operator_demo' && (
         <>
@@ -189,6 +189,10 @@ export default function Operator() {
                   ) : (
                     <form className="resolution-form" onSubmit={submitResolution}>
                       <div className="eyebrow">COMPLETE SIMULATED FULFILLMENT</div>
+                      <button className="button button-secondary" type="button" onClick={() => {
+                        setResolution('Fulfill the consented demo order from SF-STORE under Northline standing policy for orders up to $100.');
+                        setEvidence('Demo policy review: SF-STORE fulfillment only, order value at most $100, and existing product-scoped customer consent required. The server validates current stock and consent before creating the receipt.');
+                      }}>Use demo resolution notes</button>
                       <label>Store location
                         <select value="SF-STORE" disabled aria-label="Store location">
                           <option value="SF-STORE">SF-STORE · only location accepted by this API</option>

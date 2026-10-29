@@ -1,0 +1,81 @@
+'use client';
+
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRouter } from 'next/navigation';
+import { ArrowRight, Plus, Save } from 'lucide-react';
+import { PageTitle } from '@/components/PageTitle';
+import { useDemoSession } from '@/components/DemoSessionProvider';
+import { createCustomerContext, createIdempotencyKey, errorMessage, getCatalog, getCustomerContext, isStaffPersona, updateCustomerContext } from '@/lib/api-client';
+import { productVisuals } from '@/fixtures/product-visuals';
+import type { CustomerContextInput, CustomerContextView, Product } from '@/contracts';
+
+type Form = { name: string; size: string; budget: string; styles: string; colors: string; notes: string; consented: boolean };
+const blank: Form = { name: '', size: '', budget: '', styles: '', colors: '', notes: '', consented: false };
+function values(view: CustomerContextView): Form { return { name: view.customer.name, size: view.customer.size, budget: (view.customer.budgetCents / 100).toFixed(2), styles: view.customer.preferredStyles.join(', '), colors: view.customer.preferredColors.join(', '), notes: view.notes, consented: view.customer.consented }; }
+function tokens(value: string): string[] { return [...new Set(value.split(',').map((item) => item.trim()).filter(Boolean))]; }
+
+export default function CustomersPage() {
+  const { persona, customers, selectedCustomerId, selectCustomer, refreshCustomers } = useDemoSession();
+  const router = useRouter();
+  const [view, setView] = useState<CustomerContextView | null>(null);
+  const [form, setForm] = useState<Form>(blank);
+  const [creating, setCreating] = useState(false);
+  const [catalog, setCatalog] = useState<Product[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const saveKey = useRef<{ signature: string; key: string } | null>(null);
+  const canEdit = isStaffPersona(persona);
+
+  useEffect(() => { if (persona) void getCatalog().then((result) => setCatalog(result.data)).catch(() => {}); }, [persona]);
+  useEffect(() => {
+    if (!persona || !selectedCustomerId || creating) return;
+    let active = true;
+    setLoading(true); setError(null); setSaved(false);
+    getCustomerContext(selectedCustomerId).then((result) => {
+      if (active) { setView(result.data); setForm(values(result.data)); }
+    }).catch((reason) => { if (active) setError(errorMessage(reason)); }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [persona, selectedCustomerId, creating]);
+
+  async function choose(id: string) { setCreating(false); setSaved(false); await selectCustomer(id); }
+  function addCustomer() { setCreating(true); setView(null); setForm(blank); setError(null); setSaved(false); saveKey.current = null; }
+  function field<K extends keyof Form>(name: K, value: Form[K]) { setForm((current) => ({ ...current, [name]: value })); setSaved(false); }
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (!canEdit || saving) return;
+    const input = { name: form.name.trim(), size: form.size.trim(), budgetCents: Math.round(Number(form.budget) * 100), preferredStyles: tokens(form.styles), preferredColors: tokens(form.colors), notes: form.notes.trim(), consented: form.consented };
+    const signature = JSON.stringify({ customerId: creating ? 'new' : view?.customer.id, revision: view?.revision, ...input });
+    if (saveKey.current?.signature !== signature) saveKey.current = { signature, key: createIdempotencyKey('customer-context') };
+    setSaving(true); setError(null);
+    try {
+      const payload: CustomerContextInput = { ...input, idempotencyKey: saveKey.current.key };
+      const result = creating ? await createCustomerContext(payload) : await updateCustomerContext(view!.customer.id, { ...payload, expectedRevision: view!.revision });
+      setView(result.data); setForm(values(result.data)); setCreating(false); setSaved(true); saveKey.current = null;
+      await refreshCustomers(); await selectCustomer(result.data.customer.id);
+    } catch (reason) { setError(errorMessage(reason)); }
+    finally { setSaving(false); }
+  }
+  const styleSuggestions = [...new Set(catalog.flatMap((product) => product.tags))].sort();
+  const colorSuggestions = [...new Set(catalog.map((product) => product.color))].sort();
+
+  return <>
+    <div className="customer-page-heading"><PageTitle eyebrow="CUSTOMERS" title="Every relationship starts with context." description="Keep preferences, needs, and conversation context together so each Ambassador can make a useful next move." />{canEdit && <button className="button button-primary" type="button" onClick={addCustomer}><Plus size={15} />Add customer</button>}</div>
+    <div className="customer-management"><section className="customer-directory" aria-label="Customer list"><div className="directory-heading"><strong>{customers.length} customers</strong></div>{customers.map((customer) => <button key={customer.id} className="directory-person" type="button" aria-pressed={!creating && selectedCustomerId === customer.id} onClick={() => void choose(customer.id)}><span className="avatar">{customer.name.split(' ').map((part) => part[0]).join('').slice(0, 2)}</span><span><strong>{customer.name}</strong><small>{customer.preferredStyles.slice(0, 2).join(' · ')}</small></span></button>)}</section>
+      <section className="panel customer-context-editor"><div className="panel-heading"><div><div className="eyebrow">{creating ? 'NEW CUSTOMER' : 'CUSTOMER PROFILE'}</div><h2>{creating ? 'Add a customer' : view?.customer.name ?? 'Customer context'}</h2></div>{view && <button className="button button-secondary" type="button" onClick={async () => { if (await selectCustomer(view.customer.id)) router.push('/agent-lab'); }}>Open conversation <ArrowRight size={14} /></button>}</div>
+        {error && <div className="error-banner" role="alert">{error}</div>}{loading && <p className="loading-state" role="status">Loading customer context…</p>}
+        {!loading && (creating || view) && <form className="customer-context-form" onSubmit={save}><div className="form-two-up"><label>Name<input value={form.name} onChange={(event) => field('name', event.target.value)} required maxLength={120} disabled={!canEdit} autoComplete="name" /></label><label>Size<input value={form.size} onChange={(event) => field('size', event.target.value)} required maxLength={20} disabled={!canEdit} placeholder="M" /></label></div>
+          <label>Budget ($)<input type="number" min="1" step="0.01" value={form.budget} onChange={(event) => field('budget', event.target.value)} required disabled={!canEdit} placeholder="150.00" /></label>
+          <label>Preferred styles<input value={form.styles} onChange={(event) => field('styles', event.target.value)} required disabled={!canEdit} placeholder="minimal, wide-leg, classic" /><small>Use commas to separate styles. Catalog styles: {styleSuggestions.join(', ')}.</small></label>
+          <label>Preferred colors<input value={form.colors} onChange={(event) => field('colors', event.target.value)} required disabled={!canEdit} placeholder="cream, navy, black" /><small>Catalog colors: {colorSuggestions.join(', ')}.</small></label>
+          <label>Customer context<textarea value={form.notes} onChange={(event) => field('notes', event.target.value)} rows={4} disabled={!canEdit} maxLength={4000} placeholder="What should their Ambassador know? Include goals, an occasion, constraints, or recent conversation context." /></label>
+          <label className="context-consent"><input type="checkbox" checked={form.consented} onChange={(event) => field('consented', event.target.checked)} disabled={!canEdit} /><span>Customer agreed to use this context with OpenAI for recommendations.</span></label>
+          <div className="launch-row">{canEdit && <button className="button button-primary" type="submit" disabled={saving}><Save size={14} />{saving ? 'Saving…' : creating ? 'Create customer' : 'Save context'}</button>}{saved && <span className="success-text" role="status">Context saved. Recommendations updated.</span>}{!canEdit && <span className="muted-small">Switch to Operator or Manager to edit customer context.</span>}</div>
+        </form>}
+        {view && <section className="customer-purchase-history"><div className="section-heading"><h2>Recent orders</h2><a className="inline-link" href={'/shop/' + encodeURIComponent(view.customer.id)} target="_blank" rel="noreferrer">Open customer storefront ↗</a></div><p className="muted-small">Messages: {view.messagePreference === 'proactive' ? 'Recommendations and updates' : view.messagePreference === 'transactional' ? 'Order updates only' : 'No messages'}</p>{view.purchaseHistory.length ? <div>{view.purchaseHistory.map((purchase) => <div className="data-row" key={purchase.orderId}><span>{purchase.productName}<small className="history-date">{new Date(purchase.purchasedAt).toLocaleString()}</small></span><strong>${(purchase.totalCents / 100).toFixed(2)}</strong></div>)}</div> : <p className="muted-small">No completed orders yet.</p>}</section>}
+        {view && view.recommendations.length > 0 && <section className="context-matches"><div className="section-heading"><h2>Current matches</h2><span className="muted-small">Ranked from saved context</span></div><div className="context-match-grid">{view.recommendations.slice(0, 3).map((match) => { const visual = productVisuals[match.product.id]; return <article key={match.product.id}>{visual && <img src={visual.imageUrl} alt={visual.imageAlt} />}<div><strong>{match.product.name}</strong><span>${(match.product.priceCents / 100).toFixed(2)}</span><p>{match.reason}</p><details className="match-factors"><summary>How this was ranked · {match.score}</summary><dl>{Object.entries(match.factors).map(([factor, value]) => <div key={factor}><dt>{factor}</dt><dd>{String(value)}</dd></div>)}</dl></details></div></article>; })}</div></section>}
+      </section>
+    </div>
+  </>;
+}

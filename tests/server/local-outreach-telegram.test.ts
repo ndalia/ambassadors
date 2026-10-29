@@ -1,0 +1,321 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AppError } from '../../src/server/errors';
+import { createLocalOutreachTelegramService, TelegramApiError } from '../../src/server/notifications/local-outreach-telegram';
+
+const now = 1_798_000_000_000;
+const taskId = '11111111-1111-4111-8111-111111111111';
+const principal = { actorId: 'maya', customerId: 'maya', role: 'customer' as const, orgId: 'northline' as const, expiresAt: now + 3_600_000 };
+const task = {
+  id: taskId, agentId: 'agent', customerId: 'maya', kind: 'prepare_recommendations' as const,
+  state: 'input_required' as const, version: 2, brainRevision: 0, memoryConsentId: null,
+  checkpoint: { step: 'proposals_ready' as const, brainRevision: 0, memoryConsentId: null,
+    proposals: { proposals: [{ productId: 'denim', priceCents: 8900, rationale: 'Matches your preferences.' }], requiresCustomerApproval: true as const, simulated: true as const } },
+  stale: false, receipt: { id: 'task-receipt', taskId, kind: 'customer_agent_task' as const, action: 'checkpoint_advanced' as const, status: 'persisted' as const, createdAt: new Date(now).toISOString() },
+  createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString(),
+};
+const draft = { taskId, version: 2, customerId: 'maya', channel: 'sms' as const, state: 'draft' as const,
+  message: 'Hi Maya, we picked Wide Leg Denim ($89.00) for you. Matches your preferences. Review your picks in Ambassadors. Any purchase needs your approval.',
+  analysis: { productId: 'denim', productName: 'Wide Leg Denim', priceCents: 8900, rationale: 'Matches your preferences.', preferredStyles: ['wide-leg'], preferredColors: ['cream'], budgetCents: 15000 },
+  delivery: { state: 'not_configured' as const, reason: 'No SMS sender is configured.' } };
+const env = {
+  NODE_ENV: 'test' as const, AMBASSADORS_LOCAL_TELEGRAM_ENABLED: 'true', AMBASSADORS_AUTH_MODE: 'local', AMBASSADORS_LOCAL_DEMO: 'true',
+  AMBASSADORS_SESSION_SECRET: 's'.repeat(48), TELEGRAM_BOT_TOKEN: '123456789:' + 'A'.repeat(40), TELEGRAM_CHAT_ID: '987654321',
+};
+const request = (method = 'POST') => new Request(`http://127.0.0.1:3000/api/v1/customer-agent/tasks/${taskId}/outreach/telegram/send`, { method });
+type Config = { token: string; chatId: string; recipientMasked: string; callbackKey: Buffer };
+type Keyboard = { text: string; callback_data: string }[][];
+type Callback = { handleHash: string; sourceComponentId: string; actionName: string; expiresAt: string; taskVersion: number; receiptId: string; key: string };
+
+const shoppingCandidates = [
+  { productId: 'denim-wide-01', priceCents: 8900, rationale: 'A wide leg that matches the styles you saved.' },
+  { productId: 'cardigan-cream-01', priceCents: 6800, rationale: 'A soft layer in your preferred neutral color.' },
+  { productId: 'denim-black-01', priceCents: 8800, rationale: 'A classic option that stays within your budget.' },
+  { productId: 'hoodie-charcoal-01', priceCents: 7400, rationale: 'A relaxed everyday layer.' },
+  { productId: 'jacket-navy-01', priceCents: 14900, rationale: 'A versatile outer layer near your budget.' },
+];
+const catalogNames: Record<string, string> = {
+  'denim-wide-01': 'Wide Leg Denim', 'cardigan-cream-01': 'Soft Knit Cardigan', 'denim-black-01': 'Straight Black Jeans',
+  'hoodie-charcoal-01': 'Heavyweight Hoodie', 'jacket-navy-01': 'Modern Bomber',
+};
+
+function fixture(startTask: any = task, withShopping = false) {
+  let activeTask: any = startTask;
+  const rows = new Map<string, Record<string, unknown>>();
+  const childRows = new Map<string, Record<string, unknown>>();
+  const callbacks: Callback[] = [];
+  const productCallbacks = new Map<string, { binding: Record<string, unknown>; childId: string }>();
+  let receiptCount = 0;
+  let messageCount = 9000;
+  const store = {
+    reserve: vi.fn(async (input: { taskId: string; taskVersion: number; idempotencyKey: string; callbacks: Array<{ handleHash: string; sourceComponentId: string; actionName: string; expiresAt: string }> }) => {
+      const previous = rows.get(input.idempotencyKey);
+      if (previous) return { ...previous, newlyReserved: false };
+      receiptCount++;
+      const id = `22222222-2222-4222-8222-${String(receiptCount).padStart(12, '0')}`;
+      const row = { id, taskId: input.taskId, customerId: 'maya', taskVersion: input.taskVersion, status: 'sending',
+        messageId: null, providerStatus: null, errorCode: null, createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString(), newlyReserved: true };
+      rows.set(input.idempotencyKey, row);
+      for (const callback of input.callbacks) callbacks.push({ ...callback, taskVersion: input.taskVersion, receiptId: id, key: input.idempotencyKey });
+      return row;
+    }),
+    settle: vi.fn(async (input: { idempotencyKey: string; status: string; messageId: string | null; errorCode: string | null }) => {
+      const old = rows.get(input.idempotencyKey)!;
+      const row = { ...old, status: input.status, messageId: input.messageId, providerStatus: input.status, errorCode: input.errorCode, newlyReserved: false };
+      rows.set(input.idempotencyKey, row);
+      return row;
+    }),
+    get: vi.fn(async (input: { id: string }) => [...rows.values()].find(row => row.id === input.id)),
+    resolveCallback: vi.fn(async (input: { handleHash: string }) => {
+      const callback = callbacks.find(item => item.handleHash === input.handleHash);
+      const row = callback && rows.get(callback.key);
+      if (!callback || !row || row.status !== 'accepted' || !row.messageId) throw new AppError('NOT_FOUND', 'Missing callback.');
+      return { taskId, customerId: 'maya', taskVersion: callback.taskVersion, sourceComponentId: callback.sourceComponentId,
+        actionName: callback.actionName, receiptId: callback.receiptId, expiresAt: callback.expiresAt, messageId: row.messageId };
+    }),
+    childReserve: vi.fn(async (input: any) => {
+      if (!withShopping) throw new Error('product reservation was not expected in this test');
+      const previous = [...childRows.values()].find(row => row.idempotencyKey === input.idempotencyKey);
+      if (previous) { const { idempotencyKey: _, ...receipt } = previous; return { ...receipt, newlyReserved: false }; }
+      receiptCount++;
+      const id = `33333333-3333-4333-8333-${String(receiptCount).padStart(12, '0')}`;
+      const row = { id, idempotencyKey: input.idempotencyKey, parentReceiptId: input.parentId, taskId: input.taskId,
+        customerId: 'maya', taskVersion: input.taskVersion, productId: input.productId, status: 'sending', messageId: null,
+        providerStatus: null, errorCode: null, createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString(), newlyReserved: true };
+      childRows.set(id, row);
+      for (const callback of input.callbacks) {
+        const { handleHash: _, ...bindingCallback } = callback;
+        productCallbacks.set(callback.handleHash, { childId: id,
+        binding: { ...bindingCallback, taskId: input.taskId, customerId: 'maya', taskVersion: input.taskVersion,
+          productId: input.productId, childReceiptId: id, receiptId: input.parentId } });
+      }
+      const { idempotencyKey: _, ...receipt } = row as any;
+      return receipt;
+    }),
+    childSettle: vi.fn(async (input: any) => {
+      const old = childRows.get(input.id)!;
+      const row = { ...old, status: input.status, messageId: input.messageId, providerStatus: input.status,
+        errorCode: input.errorCode, newlyReserved: false };
+      childRows.set(input.id, row);
+      const { idempotencyKey: _, ...receipt } = row as any;
+      return receipt;
+    }),
+    resolveProductCallback: vi.fn(async (input: { handleHash: string }) => {
+      const item = productCallbacks.get(input.handleHash);
+      const row = item && childRows.get(item.childId);
+      if (!item || !row || row.status !== 'accepted' || !row.messageId) throw new AppError('NOT_FOUND', 'Missing product callback.');
+      return { ...item.binding, expiresAt: item.binding.expiresAt, messageId: row.messageId };
+    }),
+    getOffset: vi.fn(async () => 0),
+    setOffset: vi.fn(async (_digest: string, offset: number) => offset),
+  };
+  const api = {
+    sendMessage: vi.fn(async (_config: Config, _text: string, _keyboard: Keyboard) => ({ messageId: String(++messageCount) })),
+    sendPhoto: vi.fn(async (_config: Config, _photoUrl: string, _caption: string, _keyboard: Keyboard) => ({ messageId: String(++messageCount) })),
+    editMessageCaption: vi.fn(async (_config: Config, _messageId: string, _caption: string) => undefined),
+    getUpdates: vi.fn(async (_config: Config, _offset: number) => [] as Array<{ update_id: number; callback_query?: { id: string; data?: string; from: { id: number }; message?: { message_id: number; chat: { id: number } } } }>),
+    answerCallbackQuery: vi.fn(async (_config: Config, _id: string, _text: string) => undefined),
+  };
+  const advanceTask = vi.fn(async (_principal: unknown, _id: string, _input: unknown) => {
+    activeTask = activeTask.state === 'queued'
+      ? { ...task, state: 'running', version: activeTask.version + 1, checkpoint: { ...task.checkpoint, step: 'profile_loaded' as const } }
+      : { ...task, state: 'input_required', version: activeTask.version + 1 };
+    return activeTask;
+  });
+  const cancelTask = vi.fn(async (_principal: unknown, _id: string, _input: unknown) => {
+    activeTask = { ...activeTask, state: 'canceled' };
+    return activeTask;
+  });
+  const catalog = shoppingCandidates.map(candidate => ({ product: { id: candidate.productId, name: catalogNames[candidate.productId],
+    priceCents: candidate.priceCents }, onlineQty: 5, storeQty: 0 }));
+  const reasoning = { status: 'ready', taskVersion: startTask.version,
+    result: { summary: 'These match the customer profile.', topProductId: shoppingCandidates[0]!.productId,
+      message: 'Maya, these five picks match the styles and colors you saved.', candidateRationales: shoppingCandidates,
+      metadata: { model: 'gpt-5.4-mini', responseId: 'resp_mock', inputTokens: 100, outputTokens: 80 } } };
+  const service = createLocalOutreachTelegramService({
+    env: () => ({ ...env, ...(withShopping ? { OPENAI_API_KEY: 'test-key-present' } : {}) }), now: () => now, assertLocalRequest: vi.fn(), assertSameOrigin: vi.fn(),
+    resolvePrincipal: async () => principal, getTask: async () => activeTask, getDraft: async () => draft,
+    getOptionalReasoning: (async () => withShopping ? reasoning : null) as never,
+    getReasoning: (async () => reasoning) as never,
+    getCustomer: (async () => ({ id: 'maya', name: 'Maya', consented: true, budgetCents: 15000 })) as never,
+    getInventory: (async () => catalog) as never,
+    recordSelection: (async (_principal: unknown, id: string, input: { expectedVersion: number; productId: string }) => ({ id: 'selection-1',
+      taskId: id, taskVersion: input.expectedVersion, customerId: 'maya', productId: input.productId,
+      priceCents: shoppingCandidates.find(item => item.productId === input.productId)!.priceCents,
+      state: 'selected' as const, purchaseApprovalRequired: true as const, createdAt: new Date(now).toISOString() })) as never,
+    advanceTask: advanceTask as never, cancelTask: cancelTask as never, store, api,
+  });
+  return { service, store, api, advanceTask, cancelTask, callbacks, productCallbacks, childRows,
+    get rows() { return rows; }, setTask(value: any) { activeTask = value; } };
+}
+
+describe('local Telegram outreach', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('renders canonical A2UI and sends only the exact server draft to the configured chat', async () => {
+    const f = fixture();
+    const preview = await f.service.getPreview(request('GET'), taskId);
+    expect(preview.message).toBe(draft.message);
+    expect(preview.buttons).toEqual([{ label: 'Cancel task', actionName: 'cancel_task', sourceComponentId: 'cancel-task' }]);
+    expect(preview.a2uiMessages[0].createSurface.surfaceId).toBe(`task-${taskId}-v2`);
+
+    const receipt = await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-send-001' });
+    expect(f.api.sendMessage).toHaveBeenCalledOnce();
+    expect(f.api.sendMessage.mock.calls[0]?.[1]).toBe(draft.message);
+    const keyboard = f.api.sendMessage.mock.calls[0]?.[2];
+    expect(keyboard).toEqual([[{ text: 'Cancel task', callback_data: expect.any(String) }]]);
+    expect(Buffer.byteLength(keyboard![0]![0]!.callback_data)).toBeLessThanOrEqual(64);
+    expect(keyboard![0]![0]!.callback_data).not.toContain(taskId);
+    expect(receipt).toMatchObject({ status: 'accepted', recipientMasked: '…4321', provider: 'telegram' });
+    expect(receipt).not.toHaveProperty('messageId');
+    expect(f.store.reserve).toHaveBeenCalledWith(expect.objectContaining({ chatHash: expect.stringMatching(/^[a-f0-9]{64}$/), callbacks: expect.any(Array) }));
+    expect(f.rows.get('telegram-send-001')).not.toHaveProperty('recipientMasked');
+  });
+
+  it('shows a useful A2UI preview for a running task without generating an outreach draft', async () => {
+    const running = { ...task, state: 'running' as const, checkpoint: { ...task.checkpoint, step: 'profile_loaded' as const } };
+    const f = fixture(running);
+    const service = createLocalOutreachTelegramService({ env: () => ({ ...env }), now: () => now, assertLocalRequest: vi.fn(),
+      resolvePrincipal: async () => principal, getTask: async () => running,
+      getDraft: vi.fn(async () => { throw new Error('draft should not be requested'); }), store: f.store, api: f.api });
+    const preview = await service.getPreview(request('GET'), taskId);
+    expect(preview.message).toContain('Continue preparing your personalized recommendations.');
+    expect(preview.buttons.map(button => button.actionName)).toEqual(['resume_task', 'cancel_task']);
+  });
+
+  it('replays an existing idempotency reservation without another Bot API send', async () => {
+    const f = fixture();
+    await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-send-002' });
+    await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-send-002' });
+    expect(f.api.sendMessage).toHaveBeenCalledOnce();
+  });
+
+  it('processes signed callbacks through two canonical checkpoints and sends each next-version card', async () => {
+    const queued = { ...task, state: 'queued' as const, version: 0, checkpoint: { ...task.checkpoint, step: 'profile_loaded' as const } };
+    const f = fixture(queued);
+    await f.service.send(request(), taskId, { expectedVersion: 0, idempotencyKey: 'telegram-flow-start' });
+    const firstKeyboard = f.api.sendMessage.mock.calls[0]?.[2];
+    const firstCallback = firstKeyboard?.[0]?.[0]?.callback_data;
+    f.api.getUpdates.mockResolvedValueOnce([{ update_id: 10, callback_query: { id: 'continue-0', data: firstCallback,
+      from: { id: 987654321 }, message: { message_id: 9001, chat: { id: 987654321 } } } }]);
+    await expect(f.service.pollCallbacks()).resolves.toEqual({ actionsProcessed: 1, offset: 11 });
+    expect(f.api.sendMessage).toHaveBeenCalledTimes(2);
+    expect(f.api.sendMessage.mock.calls[1]?.[1]).toContain('Continue preparing your personalized recommendations.');
+    expect(f.advanceTask).toHaveBeenCalledTimes(1);
+
+    const secondKeyboard = f.api.sendMessage.mock.calls[1]?.[2];
+    const secondCallback = secondKeyboard?.[0]?.[0]?.callback_data;
+    f.api.getUpdates.mockResolvedValueOnce([{ update_id: 11, callback_query: { id: 'continue-1', data: secondCallback,
+      from: { id: 987654321 }, message: { message_id: 9002, chat: { id: 987654321 } } } }]);
+    await expect(f.service.pollCallbacks()).resolves.toEqual({ actionsProcessed: 1, offset: 12 });
+    expect(f.advanceTask).toHaveBeenCalledTimes(2);
+    expect(f.api.sendMessage).toHaveBeenCalledTimes(3);
+    expect(f.api.sendMessage.mock.calls[2]?.[1]).toBe(draft.message);
+    expect(f.store.reserve).toHaveBeenCalledTimes(3);
+    expect(f.store.reserve.mock.calls[1]?.[0].idempotencyKey).toMatch(/^telegram-a2ui-next-[a-f0-9]{64}$/);
+    expect(f.store.reserve.mock.calls[2]?.[0].idempotencyKey).toMatch(/^telegram-a2ui-next-[a-f0-9]{64}$/);
+  });
+
+  it('consumes unknown callbacks without wedging the durable update cursor', async () => {
+    const f = fixture();
+    f.api.getUpdates.mockResolvedValueOnce([{ update_id: 22, callback_query: { id: 'forged', data: 'a2.invalid',
+      from: { id: 987654321 }, message: { message_id: 9001, chat: { id: 987654321 } } } }]);
+    await expect(f.service.pollCallbacks()).resolves.toEqual({ actionsProcessed: 0, offset: 23 });
+    expect(f.api.answerCallbackQuery).toHaveBeenCalledWith(expect.anything(), 'forged', 'This action is not available.');
+  });
+
+  it('applies a signed callback only through the current version-checked A2UI action', async () => {
+    const f = fixture();
+    await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-send-003' });
+    const callbackData = f.api.sendMessage.mock.calls[0]?.[2]?.[0]?.[0]?.callback_data;
+    f.api.getUpdates.mockResolvedValueOnce([{ update_id: 10, callback_query: {
+      id: 'callback-1', data: callbackData, from: { id: 987654321 }, message: { message_id: 9001, chat: { id: 987654321 } },
+    } }]);
+    await expect(f.service.pollCallbacks()).resolves.toEqual({ actionsProcessed: 1, offset: 11 });
+    expect(f.cancelTask).toHaveBeenCalledWith(expect.objectContaining({ customerId: 'maya', actorId: 'maya' }), taskId,
+      expect.objectContaining({ expectedVersion: 2, idempotencyKey: expect.stringMatching(/^telegram-a2ui-[a-f0-9]{64}$/) }));
+    expect(f.api.answerCallbackQuery).toHaveBeenCalledWith(expect.anything(), 'callback-1', 'Task action completed.');
+  });
+
+  it('reports names-only configuration and a masked chat', () => {
+    const f = fixture();
+    const status = f.service.getStatus(request('GET'));
+    expect(status).toMatchObject({ configured: true, enabled: true, recipientMasked: '…4321', provider: 'telegram', mode: 'local_only' });
+    expect(JSON.stringify(status)).not.toContain(env.TELEGRAM_BOT_TOKEN);
+    const missing = createLocalOutreachTelegramService({ env: () => ({ ...env, TELEGRAM_BOT_TOKEN: '' }), assertLocalRequest: vi.fn() });
+    expect(missing.getStatus(request('GET')).missing).toContain('TELEGRAM_BOT_TOKEN');
+  });
+
+  it('previews and sends three personalized photo cards with signed per-item actions', async () => {
+    const f = fixture(task, true);
+    const preview = await f.service.getPreview(request('GET'), taskId);
+    expect(preview.message).toBe('Maya, these five picks match the styles and colors you saved.');
+    expect(preview.productCards).toHaveLength(3);
+    expect(preview.productCards?.map(card => card.productId)).toEqual(shoppingCandidates.slice(0, 3).map(item => item.productId));
+    expect(preview.productCards?.[0]?.buttons.map(button => button.label)).toEqual(['Why this', 'Choose this']);
+    expect(preview.productCards?.[2]?.buttons.map(button => button.label)).toEqual(['Why this', 'Choose this', 'More options']);
+    const shopping = (preview as any).shoppingA2uiMessages;
+    expect(shopping[0].createSurface.surfaceId).toBe(`shopping-${taskId}-v2`);
+    expect(shopping[1].updateComponents.components).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'choose-2', component: 'Button', action: expect.objectContaining({ event: expect.objectContaining({ name: 'choose_product', context: { taskId, expectedVersion: 2, productId: 'denim-black-01' } }) }) }),
+      expect.objectContaining({ id: 'more-options', component: 'Button', action: expect.objectContaining({ event: expect.objectContaining({ name: 'more_options' }) }) }),
+    ]));
+
+    const receipt = await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-cards-001' });
+    expect(receipt.status).toBe('accepted');
+    expect(f.api.sendPhoto).toHaveBeenCalledTimes(3);
+    expect(f.api.sendPhoto.mock.calls.map(call => call[2])).toEqual([
+      'Wide Leg Denim — $89.00\nA wide leg that matches the styles you saved.',
+      'Soft Knit Cardigan — $68.00\nA soft layer in your preferred neutral color.',
+      'Straight Black Jeans — $88.00\nA classic option that stays within your budget.',
+    ]);
+    expect(f.store.childReserve).toHaveBeenCalledTimes(3);
+    expect([...f.childRows.values()].every(row => row.status === 'accepted')).toBe(true);
+    expect(f.api.sendPhoto.mock.calls[0]?.[3]?.[0]?.[0]?.callback_data).not.toContain('denim-wide-01');
+  });
+
+  it('explains, records a non-purchase selection, and loads more cards through validated signed callbacks', async () => {
+    const f = fixture(task, true);
+    await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-cards-002' });
+    const firstCardKeyboard = f.api.sendPhoto.mock.calls[0]?.[3];
+    const chooseKeyboard = f.api.sendPhoto.mock.calls[1]?.[3];
+    const moreKeyboard = f.api.sendPhoto.mock.calls[2]?.[3];
+    const runCallback = async (callbackData: string | undefined, messageId: number, updateId: number, callbackId: string) => {
+      f.api.getUpdates.mockResolvedValueOnce([{ update_id: updateId, callback_query: { id: callbackId, data: callbackData,
+        from: { id: 987654321 }, message: { message_id: messageId, chat: { id: 987654321 } } } }]);
+      return f.service.pollCallbacks();
+    };
+
+    await expect(runCallback(firstCardKeyboard?.[0]?.[0]?.callback_data, 9002, 20, 'why-1')).resolves.toEqual({ actionsProcessed: 1, offset: 21 });
+    expect(f.api.answerCallbackQuery).toHaveBeenLastCalledWith(expect.anything(), 'why-1', expect.stringContaining('Why this: A wide leg'));
+
+    await expect(runCallback(chooseKeyboard?.[1]?.[0]?.callback_data, 9003, 21, 'choose-1')).resolves.toEqual({ actionsProcessed: 1, offset: 22 });
+    expect(f.api.editMessageCaption).toHaveBeenCalledWith(expect.anything(), '9003', expect.stringContaining('Nothing has been purchased'));
+
+    await expect(runCallback(moreKeyboard?.[2]?.[0]?.callback_data, 9004, 22, 'more-1')).resolves.toEqual({ actionsProcessed: 1, offset: 23 });
+    expect(f.api.sendPhoto).toHaveBeenCalledTimes(5);
+    expect(f.store.childReserve).toHaveBeenCalledTimes(5);
+    expect(f.store.childReserve.mock.calls[3]?.[0].parentId).toBe(f.store.childReserve.mock.calls[0]?.[0].parentId);
+    expect(f.store.childReserve.mock.calls[4]?.[0].parentId).toBe(f.store.childReserve.mock.calls[0]?.[0].parentId);
+    expect(f.store.childReserve.mock.calls.map(call => call[0].productId)).toEqual(shoppingCandidates.map(item => item.productId));
+  });
+
+  it('does not report the card bundle accepted when a product image is rejected', async () => {
+    const f = fixture(task, true);
+    f.api.sendPhoto.mockRejectedValueOnce(new TelegramApiError(400, true));
+    const receipt = await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-cards-fail' });
+    expect(receipt.status).toBe('failed');
+    expect(f.rows.get('telegram-cards-fail')).toMatchObject({ status: 'failed', errorCode: 'TELEGRAM_CARD_FAILED' });
+    expect([...f.childRows.values()][0]).toMatchObject({ status: 'failed', errorCode: 'TELEGRAM_400' });
+  });
+
+  it('accepts a database-backed customer UUID instead of only the three demo personas', async () => {
+    const dynamicId = 'customer-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const dynamicPrincipal = { ...principal, actorId: dynamicId, customerId: dynamicId };
+    const dynamicTask = { ...task, customerId: dynamicId };
+    const service = createLocalOutreachTelegramService({ env: () => ({ ...env }), now: () => now,
+      assertLocalRequest: vi.fn(), resolvePrincipal: async () => dynamicPrincipal, getTask: async () => dynamicTask,
+      getDraft: async () => ({ ...draft, customerId: dynamicId }) });
+    const preview = await service.getPreview(request('GET'), taskId);
+    expect(preview.customerId).toBe(dynamicId);
+  });
+});

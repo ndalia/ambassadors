@@ -64,7 +64,8 @@ export default function Intelligence() {
   useEffect(() => {
     void refresh();
     window.addEventListener('ambassadors:workflow-updated', refresh);
-    return () => window.removeEventListener('ambassadors:workflow-updated', refresh);
+    const interval = window.setInterval(() => { if (!document.hidden) void refresh(); }, 3000);
+    return () => { window.removeEventListener('ambassadors:workflow-updated', refresh); window.clearInterval(interval); };
   }, [refresh]);
 
   useEffect(() => {
@@ -124,8 +125,9 @@ export default function Intelligence() {
         title="Every exception is future capability."
         description="Review event-derived outcomes and approve only the narrow workflow that an operator proposed from a persisted resolution."
       />
-      {!persona && <div className="notice" role="status">Choose an operator or manager persona in the header to load workflow learning.</div>}
-      {persona && !canRead && <div className="notice" role="status">Metrics and playbooks are available to staff. Switch to Demo operator or Demo manager.</div>}
+      <section className="intelligence-agent-link"><div><strong>Customer agents</strong><p>Inspect each customer's brain, task checkpoints, recommendations, and prepared outreach.</p></div><Link className="button button-secondary" href="/agent-lab">Open Agent Lab <span aria-hidden="true">→</span></Link></section>
+      {!persona && <div className="notice" role="status">Choose Operator or Manager under View as to load workflow learning.</div>}
+      {persona && !canRead && <div className="notice" role="status">Choose Operator or Manager under View as to inspect metrics and playbooks.</div>}
       {error && <div className="error-banner" role="alert">{error}</div>}
       {canRead && (
         <>
@@ -183,7 +185,7 @@ export default function Intelligence() {
                             <button className="button button-primary" type="submit" disabled={!canApprove || busyId === playbook.id || reviewNotes.trim().length < 10}>
                               {busyId === playbook.id ? 'Recording manager approval…' : 'Approve as manager'}
                             </button>
-                            {!canApprove && <small className="muted-small">{dataMode !== 'live_demo' ? 'Approval requires the isolated persisted demo database.' : 'Switch to Demo manager. The server independently checks this role.'}</small>}
+                            {!canApprove && <small className="muted-small">{dataMode !== 'live_demo' ? 'Approval requires the isolated persisted demo database.' : 'Choose Manager under View as to review and approve this playbook.'}</small>}
                           </form>
                         )}
                       </article>
@@ -194,7 +196,7 @@ export default function Intelligence() {
               <section className="panel retry-guidance">
                 <div className="eyebrow">NEXT REQUEST</div>
                 <h2>Test reuse with fresh customer consent</h2>
-                <p>After a manager approves the playbook, select Maya Chen in the header and request the same product again. The customer flow will issue a new scoped consent before calling the automatic retry endpoint.</p>
+                <p>After a manager approves the playbook, choose Maya Chen under View as and request the same product again. The customer flow will issue a new scoped consent before calling the automatic retry endpoint.</p>
                 <Link className="inline-link" href="/customers/maya">Open Maya's customer experience <span aria-hidden="true">→</span></Link>
               </section>
             </>

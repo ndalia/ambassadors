@@ -79,7 +79,12 @@ export default function CustomerPage() {
   const [lastRun, setLastRun] = useState<AgentRun | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
   const confirmationDialog = useRef<HTMLDialogElement | null>(null);
+  const resultPanel = useRef<HTMLElement | null>(null);
   const pendingPurchases = useRef(new Map<string, PendingPurchase>());
+
+  useEffect(() => {
+    if (purchaseResult) resultPanel.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [purchaseResult]);
 
   const canReadProfile = persona === customerId || isStaffPersona(persona);
   const canPurchase = persona === customerId && dataMode === 'live_demo';
@@ -312,9 +317,9 @@ export default function CustomerPage() {
         title={customer ? 'An experience built for ' + customer.name.split(' ')[0] + '.' : 'A personal customer experience.'}
         description="Recommendations are ranked from the selected customer profile and current catalog; purchase authority is granted separately."
       />
-      {!persona && <div className="notice" role="status">Choose a local customer persona in the header to view a customer profile and confirm an order.</div>}
-      {persona && !canReadProfile && <div className="notice" role="status">This local session can only view its own customer profile. Switch the header persona to {customerId} to continue.</div>}
-      {persona && isStaffPersona(persona) && <div className="notice" role="status">Staff can inspect this profile. Purchase approval requires the matching customer persona: {customerId}.</div>}
+      {!persona && <div className="notice" role="status">Choose a customer under View as to open their profile and confirm an order.</div>}
+      {persona && !canReadProfile && <div className="notice" role="status">This local session can only view its own customer profile. Choose {customerId} under View as to continue.</div>}
+      {persona && isStaffPersona(persona) && <div className="notice" role="status">Staff can inspect this profile. Purchase approval requires the customer view: {customerId}.</div>}
       {pageError && <div className="error-banner" role="alert">{pageError}</div>}
       {loading && <div className="panel loading-state" role="status">Loading customer profile and catalog…</div>}
       {customer && canReadProfile && (
@@ -358,7 +363,7 @@ export default function CustomerPage() {
           ))}</div> : <p className="empty-state">No in-budget recommendations are available.</p>}
 
           {storedAttempt && (
-            <section className="panel workflow-followup">
+            <section className="panel workflow-followup" id="request-followup">
               <div className="eyebrow">PREVIOUS SIMULATED REQUEST</div>
               <h2>{storedAttempt.caseId ? lastRun?.state === 'completed' ? 'Operator receipt recorded' : 'Order request status' : 'Latest simulated request'}</h2>
               {purchaseResult?.humanCase && <p>This request needs an operator; no completed receipt was returned.</p>}
@@ -410,7 +415,7 @@ export default function CustomerPage() {
           </dialog>
       )}
       {purchaseResult && (
-        <section className="panel result-panel" aria-live="polite">
+        <section ref={resultPanel} className="panel result-panel" aria-live="polite">
           {purchaseResult.receipt ? (
             <>
               <div className="eyebrow">SIMULATED ORDER RECEIPT</div>

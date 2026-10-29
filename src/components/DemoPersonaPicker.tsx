@@ -1,37 +1,23 @@
 'use client';
 
-import { demoPersonas, type DemoPersona } from '@/lib/api-client';
-import { useDemoSession } from '@/components/DemoSessionProvider';
+import { usePathname, useRouter } from 'next/navigation';
+import { useDemoSession, type WorkspaceRole } from '@/components/DemoSessionProvider';
 
 export function DemoPersonaPicker() {
-  const { persona, busy, restoring, error, selectPersona } = useDemoSession();
-
-  function handleChange(value: string) {
-    const selected = demoPersonas.find((item) => item.id === value);
-    if (selected) void selectPersona(selected.id as DemoPersona);
+  const { workspaceRole, selectedCustomerId, customers, busy, restoring, error, selectWorkspaceRole, selectCustomer } = useDemoSession();
+  const pathname = usePathname();
+  const router = useRouter();
+  async function changeCustomer(id: string) {
+    if (!await selectCustomer(id)) return;
+    if (pathname.startsWith('/customers/')) router.push('/customers/' + encodeURIComponent(id));
   }
-
-  return (
-    <div className="persona-control">
-      <label htmlFor="demo-persona">Local demo persona</label>
-      <select
-        id="demo-persona"
-        value={persona ?? ''}
-        disabled={busy || restoring}
-        onChange={(event) => handleChange(event.target.value)}
-        aria-describedby="demo-persona-status"
-      >
-        <option value="">{restoring ? 'Restoring persona…' : 'Choose a persona'}</option>
-        {demoPersonas.map((item) => (
-          <option key={item.id} value={item.id}>
-            {item.label} · {item.role}
-          </option>
-        ))}
-      </select>
-      <span id="demo-persona-status" className="persona-status" aria-live="polite">
-        {busy ? 'Setting local session…' : persona ? 'Local mock identity · not production authentication' : ''}
-      </span>
-      {error && <span className="error-text" role="alert">{error}</span>}
-    </div>
-  );
+  return <div className="workspace-selectors">
+    <div className="persona-control"><label htmlFor="workspace-role">Role</label><select id="workspace-role" value={workspaceRole} disabled={busy || restoring} onChange={(event) => void selectWorkspaceRole(event.target.value as WorkspaceRole)}>
+      <option value="operator">Operator</option><option value="manager">Manager</option><option value="customer">Customer</option>
+    </select></div>
+    <div className="persona-control"><label htmlFor="selected-customer">Customer</label><select id="selected-customer" value={selectedCustomerId} disabled={busy || restoring || !customers.length} onChange={(event) => void changeCustomer(event.target.value)}>
+      {!customers.length && <option value={selectedCustomerId}>Loading customers…</option>}{customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
+    </select></div>
+    {busy && <span className="persona-status" role="status">Updating workspace…</span>}{error && <span className="error-text" role="alert">{error}</span>}
+  </div>;
 }

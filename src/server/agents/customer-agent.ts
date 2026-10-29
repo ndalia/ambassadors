@@ -4,6 +4,7 @@ import { getCustomer, getCatalogWithStock } from '../repositories/reads';
 import { rankRecommendations } from '../domain/recommendation-ranking';
 import { AppError } from '../errors';
 import { isDbConfigured, ORG_ID, rpc } from '../db';
+import { applyPurchaseSignals, getCustomerContext } from './customer-context';
 
 export type CustomerAgent = {
   id: string;
@@ -284,10 +285,10 @@ export async function advanceTask(
     checkpoint = { step: 'profile_loaded', ...checkpointBase };
   } else if (task.state === 'running' && snapshotIsCurrent && task.checkpoint?.step === 'profile_loaded') {
     state = 'input_required';
-    checkpoint = await proposalsCheckpoint(customer, brain, checkpointBase);
+    checkpoint = await proposalsCheckpoint(principal, customer, brain, checkpointBase);
   } else if (task.state === 'running' || task.state === 'input_required') {
     state = 'input_required';
-    checkpoint = await proposalsCheckpoint(customer, brain, checkpointBase);
+    checkpoint = await proposalsCheckpoint(principal, customer, brain, checkpointBase);
   } else {
     throw new AppError('CONFLICT', 'The recommendation task cannot advance from its current state.');
   }
@@ -328,6 +329,7 @@ export async function cancelTask(
 }
 
 async function proposalsCheckpoint(
+  principal: Principal,
   customer: NonNullable<Awaited<ReturnType<typeof getCustomer>>>,
   brain: CustomerAgentBrain,
   base: Pick<CustomerAgentTaskCheckpoint, 'brainRevision' | 'memoryConsentId'>,
@@ -339,9 +341,11 @@ async function proposalsCheckpoint(
     ...(styles ? { preferredStyles: styles } : {}),
     ...(colors ? { preferredColors: colors } : {}),
   };
-  const inventory = (await getCatalogWithStock()).filter(({ product, onlineQty, storeQty }) =>
+  const context = await getCustomerContext(principal, customer.id);
+  const signals = applyPurchaseSignals(scopedCustomer, context.purchaseHistory, await getCatalogWithStock());
+  const inventory = signals.inventory.filter(({ product, onlineQty, storeQty }) =>
     product.priceCents <= customer.budgetCents && (onlineQty > 0 || storeQty > 0));
-  const { recommendations } = rankRecommendations(scopedCustomer, inventory);
+  const { recommendations } = rankRecommendations(signals.customer, inventory);
   const prices = new Map(inventory.map(({ product }) => [product.id, product.priceCents]));
   return {
     step: 'proposals_ready',

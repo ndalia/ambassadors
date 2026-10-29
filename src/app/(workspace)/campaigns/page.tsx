@@ -147,8 +147,8 @@ export default function Campaigns() {
         title="Campaigns that feel one-to-one."
         description="Preview distinct recommendations for each customer, then record a simulated campaign launch."
       />
-      {!persona && <div className="notice" role="status">Choose the demo operator or manager persona in the header to load campaign data.</div>}
-      {persona && !isStaffPersona(persona) && <div className="notice" role="status">Campaign preview and launch require a staff persona. Switch to the demo operator or manager.</div>}
+      {!persona && <div className="notice" role="status">Choose Operator or Manager under View as to load campaign data.</div>}
+      {persona && !isStaffPersona(persona) && <div className="notice" role="status">Choose Operator or Manager under View as to prepare a campaign.</div>}
       {error && <div className="error-banner" role="alert">{error}</div>}
       {isStaffPersona(persona) && (
         <>

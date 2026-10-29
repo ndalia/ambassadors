@@ -1,0 +1,12 @@
+// Reference imagery for the fictional Northline catalog; source pages are retained for attribution.
+export const productVisuals: Record<string, { imageUrl: string; imageAlt: string; sourceUrl: string }> = {
+  'denim-wide-01': { imageUrl: 'https://static.bershka.net/assets/public/dea3/67f5/2d6840dc9592/1ccd40f67384/05009335400-a4o/05009335400-a4o.jpg?ts=1716460887813&w=1080', imageAlt: 'Blue wide-leg denim jeans', sourceUrl: 'https://www.bershka.com/gr/women/clothes/jeans-n3821.html' },
+  'cardigan-cream-01': { imageUrl: 'https://cdn.aboutstatic.com/file/images/a7c14b92da38dd58c0d282ab18f6716d.png?bg=F4F4F5&expand=1&height=630&quality=75&trim=1&width=1200', imageAlt: 'Cream button-front knit cardigan', sourceUrl: 'https://www.aboutyou.de/p/mango/strickjacke-simone-29759043' },
+  'denim-black-01': { imageUrl: 'https://d29c1z66frfv6c.cloudfront.net/pub/media/catalog/product/zoom/1e36810c47ca56b23f264af276943ab5a0afcfc4_xxl-1.jpg', imageAlt: 'Black straight-leg jeans', sourceUrl: 'https://th.hm.com/th_en/straight-regular-jeans-0811993090.html' },
+  'hoodie-charcoal-01': { imageUrl: 'https://canadasportswear.com/cdn/shop/files/L00880-Charcoal-front_1500x.jpg?v=1719370036', imageAlt: 'Charcoal pullover hoodie', sourceUrl: 'https://canadasportswear.com/fr' },
+  'jacket-navy-01': { imageUrl: 'https://image.hm.com/assets/hm/d2/df/d2df000ff69c275c82761f7aa2480570225c7d84.jpg?imwidth=1080', imageAlt: 'Navy zip-front bomber jacket', sourceUrl: 'https://www2.hm.com/en_us/productpage.1225195003.html' },
+  'overshirt-olive-01': { imageUrl: 'https://www.jcrew.com/s7-img-facade/CM230_GR6749?crop=0%2C0%2C512%2C0&hei=640', imageAlt: 'Olive utility overshirt', sourceUrl: 'https://www.jcrew.com/buy/mens-utility-overshirts-0anz00a' },
+  'dress-burgundy-01': { imageUrl: 'https://aritzia.scene7.com/is/image/Aritzia/large/f23_04_a08_75717_27311_off_b.jpg', imageAlt: 'Burgundy satin midi dress', sourceUrl: 'https://www.aritzia.com/en/product/only-slip-satin-midi-dress/75717.html' },
+  'dress-forest-01': { imageUrl: 'https://img01.ztat.net/article/spp-media-p1/334cba2bf9ed483581998dfdee07cb59/54f0ae390c5c44ffa93fd9a906d0635e.jpg?filter=packshot&imwidth=762', imageAlt: 'Forest green wrap dress', sourceUrl: 'https://www.zalando.fr/grace-and-mila-robe-de-jour-vert-foret-g1a21c04p-m11.html' },
+  'skirt-burgundy-01': { imageUrl: 'https://static.produktdb.com/fit/600x648/smart/87/a8/04/81/66c87a8048098.jpg', imageAlt: 'Burgundy pleated midi skirt', sourceUrl: 'https://www.elle.de/fashion/fuer-winter-herbst-2024-cos-hat-schoensten-trend-mantel' },
+};

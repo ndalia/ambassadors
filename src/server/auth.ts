@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { AppError } from './errors';
 import { getHostedAppOrigin, resolveHostedPrincipal } from './hosted-auth';
+import { getDb, isDbConfigured, ORG_ID } from './db';
 
 export type Role = 'customer' | 'operator' | 'manager';
 export type Principal = { actorId: string; role: Role; customerId?: string; orgId: 'northline'; expiresAt: number };
@@ -13,6 +14,13 @@ const personas: Record<string, { role: Role; customerId?: string }> = {
   operator_demo: { role: 'operator' },
   manager_demo: { role: 'manager' },
 };
+const dynamicCustomerId = /^customer-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function assertDynamicCustomer(customerId: string): Promise<void> {
+  if (!isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Customer sessions require the local demo database.');
+  const { data, error } = await getDb().from('customers').select('id,consented').eq('org_id', ORG_ID).eq('id', customerId).maybeSingle();
+  if (error || !data?.consented) throw new AppError('UNAUTHORIZED', 'This local customer profile is unavailable.');
+}
 
 export function isSupabaseAuthMode(): boolean {
   const mode = process.env.AMBASSADORS_AUTH_MODE?.trim().toLowerCase();
@@ -60,12 +68,17 @@ export function assertSameOrigin(request: Request): void {
 }
 
 export function issueSession(persona: string): { principal: Principal; cookie: string } {
-  const fixed = personas[persona];
+  const fixed = personas[persona] ?? (dynamicCustomerId.test(persona) ? { role: 'customer' as const, customerId: persona } : undefined);
   if (!fixed) throw new AppError('UNAUTHORIZED', 'Unknown demo persona.');
   const principal: Principal = { actorId: persona, ...fixed, orgId: 'northline', expiresAt: Date.now() + 60 * 60 * 1000 };
   const payload = Buffer.from(JSON.stringify(principal)).toString('base64url');
   const signature = createHmac('sha256', secret()).update(payload).digest('base64url');
   return { principal, cookie: `${SESSION_COOKIE}=${payload}.${signature}; Path=/; HttpOnly; SameSite=Strict; Max-Age=3600` };
+}
+
+export async function issueLocalCustomerSession(persona: string): Promise<{ principal: Principal; cookie: string }> {
+  if (dynamicCustomerId.test(persona)) await assertDynamicCustomer(persona);
+  return issueSession(persona);
 }
 
 export function getPrincipal(request: Request): Principal {
@@ -79,7 +92,7 @@ export function getPrincipal(request: Request): Principal {
   let principal: Principal;
   try { principal = JSON.parse(Buffer.from(payload, 'base64url').toString()); }
   catch { throw new AppError('UNAUTHORIZED', 'Invalid demo session.'); }
-  const fixed = personas[principal.actorId];
+  const fixed = personas[principal.actorId] ?? (dynamicCustomerId.test(principal.actorId) ? { role: 'customer' as const, customerId: principal.actorId } : undefined);
   if (!fixed || principal.orgId !== 'northline' || principal.role !== fixed.role || principal.customerId !== fixed.customerId || principal.expiresAt <= Date.now()) {
     throw new AppError('UNAUTHORIZED', 'Invalid or expired demo session.');
   }
@@ -87,7 +100,10 @@ export function getPrincipal(request: Request): Principal {
 }
 
 export async function resolvePrincipal(request: Request): Promise<Principal> {
-  return isSupabaseAuthMode() ? resolveHostedPrincipal(request) : getPrincipal(request);
+  if (isSupabaseAuthMode()) return resolveHostedPrincipal(request);
+  const principal = getPrincipal(request);
+  if (dynamicCustomerId.test(principal.actorId)) await assertDynamicCustomer(principal.actorId);
+  return principal;
 }
 
 export function requireRole(principal: Principal, role: Role | 'staff'): void {

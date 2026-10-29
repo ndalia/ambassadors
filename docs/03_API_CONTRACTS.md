@@ -287,7 +287,60 @@ The local harness uses the existing local demo authentication and agent token;
 this contract adds no external credential and does not authorize hosted
 execution, grants, or billing.
 
-### Read endpoints
+### Customer-agent outreach draft (additive ADR, 2026-10-28)
+
+`GET /api/v1/customer-agent/tasks/:id/outreach` returns
+`Result<CustomerOutreachDraft>` as defined in `src/contracts/index.ts`.
+It requires the owning customer session, active profile consent, and a current
+`input_required` / `proposals_ready` task. Stale, canceled, or incomplete tasks
+cannot produce outreach. The server derives the message and analysis from the
+persisted recommendation proposal and authoritative customer/catalog data;
+the caller supplies no recipient, price, identity, or message body.
+
+This is a read of a prepared SMS draft. It performs no provider call, queues no
+send, and reports `state: 'draft'` with `delivery.state: 'not_configured'`.
+Provider acceptance or delivery must never be inferred from this draft.
+
+### Local Telegram delivery and A2UI (additive ADR, 2026-10-28)
+
+The local-only Telegram sender sends a server-generated message and interactive
+controls to one configured private chat. The same chat may represent Maya,
+Jordan and Priya. Callers cannot override the bot, chat, or message body.
+
+| Endpoint | Input | Returns |
+|---|---|---|
+| `GET /api/v1/notifications/telegram/status` | — | `Result<LocalTelegramConnectionStatus>`; configuration metadata only |
+| `GET /api/v1/customer-agent/tasks/:id/outreach/telegram/preview` | — | `Result<LocalTelegramPreview>`; exact text, buttons and canonical A2UI messages |
+| `POST /api/v1/customer-agent/tasks/:id/outreach/telegram/send` | `{ expectedVersion, idempotencyKey }` | `Result<LocalTelegramReceipt>` |
+| `GET /api/v1/customer-agent/tasks/:id/outreach/telegram/delivery?receiptId=:receiptId` | — | `Result<LocalTelegramReceipt>` |
+
+Require local authentication mode, the exact configured loopback origin, an
+owning authenticated customer, and `AMBASSADORS_LOCAL_TELEGRAM_ENABLED=true`.
+Mutations require matching Origin. Validate current consent, task version and
+brain revision. Reserve a durable send before provider I/O; one reservation per
+customer/task/version prevents duplicate sends. Replays return the same receipt;
+changed requests conflict. Ambiguous outcomes never resend automatically.
+
+The Bot API's successful response maps to `accepted`, never delivered or read.
+Provider message IDs and chat IDs stay server-side; the browser sees a masked
+chat and a local receipt. Receipt storage survives commerce resets.
+
+The existing canonical A2UI v0.9.1 Text/Column/Button surface is rendered in the
+web workspace and adapted to Telegram text and inline keyboard buttons. Button
+handles are opaque, signed, expiring and bound to the exact chat, outbound
+message, customer, task, version, component and action. Only the existing
+`resume_task` and `cancel_task` transitions are permitted. Purchase approval
+remains separate. The next task checkpoint produces a fresh card and new handles.
+
+A local polling worker calls `POST /api/internal/telegram/poll` with an
+environment-only worker credential. This route accepts only the exact loopback
+origin in local mode and rejects browser sessions without that worker credential.
+It derives task/customer ownership from persisted outbound bindings, validates
+the existing A2UI action, and uses canonical task transitions. Durable provider
+update offsets and task idempotency receipts protect replay across restarts.
+No public webhook or hosted service is required.
+
+### Commerce read endpoints
 
 | Endpoint | Returns | Owner |
 |---|---|---|
