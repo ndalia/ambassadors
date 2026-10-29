@@ -16,6 +16,8 @@ create table if not exists ambassadors_local_telegram.children (
 alter table ambassadors_local_telegram.children add column if not exists contact_id uuid;
 alter table ambassadors_local_telegram.children add column if not exists contact_revision integer;
 alter table ambassadors_local_telegram.children add column if not exists contact_purpose text;
+alter table ambassadors_local_telegram.children add column if not exists feedback_revision integer;
+alter table ambassadors_local_telegram.children add column if not exists brain_revision bigint;
 create table if not exists ambassadors_local_telegram.product_callbacks (
   handle_hash text primary key,child_id uuid not null references ambassadors_local_telegram.children(id),
   source_component_id text not null,action_name text not null check(action_name in ('explain_product','choose_product','more_options')),
@@ -24,6 +26,9 @@ create table if not exists ambassadors_local_telegram.product_callbacks (
 alter table ambassadors_local_telegram.product_callbacks add column if not exists contact_id uuid;
 alter table ambassadors_local_telegram.product_callbacks add column if not exists contact_revision integer;
 alter table ambassadors_local_telegram.product_callbacks add column if not exists contact_purpose text;
+alter table ambassadors_local_telegram.product_callbacks add column if not exists expected_feedback_revision integer;
+alter table ambassadors_local_telegram.product_callbacks drop constraint if exists product_callbacks_action_name_check;
+alter table ambassadors_local_telegram.product_callbacks add constraint product_callbacks_action_name_check check(action_name in ('explain_product','choose_product','more_options','feedback_more_like_this','feedback_not_for_me','feedback_clear','show_updated_picks'));
 create table if not exists ambassadors_local_telegram.selections (
   id uuid primary key default gen_random_uuid(),org_id text not null,customer_id text not null,task_id uuid not null,task_version integer not null,
   product_id text not null,price_cents integer not null,idempotency_key text not null,created_at timestamptz not null default clock_timestamp(),
@@ -55,7 +60,7 @@ create or replace function public.ambassadors_local_telegram_child_reserve(
   p_org text,p_actor text,p_task uuid,p_parent_id uuid,p_task_version integer,p_product_id text,p_key text,p_fingerprint text,p_chat_hash text,p_callbacks jsonb,
   p_bot_digest text default null,p_contact_id uuid default null,p_contact_revision integer default null,p_contact_purpose text default null
 ) returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
-declare parent ambassadors_local_telegram.receipts%rowtype;r ambassadors_local_telegram.children%rowtype;cb jsonb;t record;message_preference text;contact jsonb;
+declare parent ambassadors_local_telegram.receipts%rowtype;r ambassadors_local_telegram.children%rowtype;cb jsonb;t record;message_preference text;contact jsonb;feedback_revision integer;
 begin
   if p_org is distinct from 'northline' or not exists(select 1 from public.customers c where c.org_id=p_org and c.id=p_actor) then raise exception 'UNAUTHORIZED'; end if;
   perform 1 from public.customers where org_id=p_org and id=p_actor for update;
@@ -65,7 +70,7 @@ begin
   if length(p_key) not between 8 and 160 or p_fingerprint !~ '^[a-f0-9]{64}$' or p_chat_hash !~ '^[a-f0-9]{64}$'
     or p_bot_digest !~ '^[a-f0-9]{64}$' or p_contact_id is null or p_contact_revision is null or p_contact_revision<1
     or p_contact_purpose is distinct from 'transactional_and_proactive'
-    or jsonb_typeof(p_callbacks)<>'array' or jsonb_array_length(p_callbacks)>3 then raise exception 'INVALID_INPUT'; end if;
+    or jsonb_typeof(p_callbacks)<>'array' or jsonb_array_length(p_callbacks)>7 then raise exception 'INVALID_INPUT'; end if;
   contact:=public.ambassadors_local_telegram_contact_resolve(p_org,p_actor,p_bot_digest,'proactive',p_contact_id,p_contact_revision);
   if contact is null or contact->>'purpose' is distinct from p_contact_purpose
     or encode(public.digest(contact->>'chatId','sha256'),'hex') is distinct from p_chat_hash then raise exception 'CONSENT_REQUIRED'; end if;
@@ -90,14 +95,17 @@ begin
       and item->>'productId'=p_product_id and (item->>'priceCents')::integer=p.price_cents and p.price_cents<=t.budget_cents
       and exists(select 1 from public.inventory i where i.org_id=p_org and i.product_id=p.id and i.qty>0)) then raise exception 'CONFLICT'; end if;
   if exists(select 1 from ambassadors_local_telegram.children where parent_id=p_parent_id and product_id=p_product_id) then raise exception 'CONFLICT'; end if;
-  insert into ambassadors_local_telegram.children(parent_id,org_id,customer_id,task_id,task_version,product_id,chat_hash,idempotency_key,fingerprint,contact_id,contact_revision,contact_purpose)
-    values(p_parent_id,p_org,p_actor,p_task,p_task_version,p_product_id,p_chat_hash,p_key,p_fingerprint,p_contact_id,p_contact_revision,p_contact_purpose) returning * into r;
+  select coalesce((select revision from ambassadors_local_feedback.revisions where customer_id=p_actor and org_id=p_org),0) into feedback_revision;
+  insert into ambassadors_local_telegram.children(parent_id,org_id,customer_id,task_id,task_version,product_id,chat_hash,idempotency_key,fingerprint,contact_id,contact_revision,contact_purpose,feedback_revision,brain_revision)
+    values(p_parent_id,p_org,p_actor,p_task,p_task_version,p_product_id,p_chat_hash,p_key,p_fingerprint,p_contact_id,p_contact_revision,p_contact_purpose,feedback_revision,t.brain_revision) returning * into r;
   for cb in select value from jsonb_array_elements(p_callbacks) loop
-    if cb->>'handleHash' !~ '^[a-f0-9]{64}$' or cb->>'actionName' not in ('explain_product','choose_product','more_options')
+    if cb->>'handleHash' !~ '^[a-f0-9]{64}$' or cb->>'actionName' not in ('explain_product','choose_product','more_options','feedback_more_like_this','feedback_not_for_me','feedback_clear','show_updated_picks')
       or length(cb->>'sourceComponentId') not between 1 and 160 or (cb->>'expiresAt')::timestamptz<=clock_timestamp()
       or (cb->>'expiresAt')::timestamptz>clock_timestamp()+interval '1 hour' then raise exception 'INVALID_INPUT'; end if;
-    insert into ambassadors_local_telegram.product_callbacks(handle_hash,child_id,source_component_id,action_name,expires_at,contact_id,contact_revision,contact_purpose)
-      values(cb->>'handleHash',r.id,cb->>'sourceComponentId',cb->>'actionName',(cb->>'expiresAt')::timestamptz,p_contact_id,p_contact_revision,p_contact_purpose);
+    if cb->>'actionName' in ('feedback_more_like_this','feedback_not_for_me','feedback_clear','show_updated_picks') and
+      (jsonb_typeof(cb->'expectedFeedbackRevision') is distinct from 'number' or cb->>'expectedFeedbackRevision' is distinct from feedback_revision::text) then raise exception 'CONFLICT';end if;
+    insert into ambassadors_local_telegram.product_callbacks(handle_hash,child_id,source_component_id,action_name,expires_at,contact_id,contact_revision,contact_purpose,expected_feedback_revision)
+      values(cb->>'handleHash',r.id,cb->>'sourceComponentId',cb->>'actionName',(cb->>'expiresAt')::timestamptz,p_contact_id,p_contact_revision,p_contact_purpose,case when cb->>'actionName' in ('feedback_more_like_this','feedback_not_for_me','feedback_clear','show_updated_picks') then feedback_revision else null end);
   end loop;
   return ambassadors_local_telegram.child_json(r,true);
 end $$;
@@ -127,7 +135,7 @@ begin
   select jsonb_build_object('taskId',r.task_id,'customerId',r.customer_id,'taskVersion',r.task_version,
     'contactId',r.contact_id,'contactRevision',r.contact_revision,'contactPurpose',r.contact_purpose,'productId',r.product_id,
     'sourceComponentId',c.source_component_id,'actionName',c.action_name,'childReceiptId',r.id,'receiptId',r.parent_id,
-    'expiresAt',c.expires_at,'messageId',r.message_id) into result
+    'expiresAt',c.expires_at,'messageId',r.message_id)||case when c.expected_feedback_revision is not null then jsonb_build_object('expectedFeedbackRevision',c.expected_feedback_revision) else '{}'::jsonb end into result
     from ambassadors_local_telegram.product_callbacks c join ambassadors_local_telegram.children r on r.id=c.child_id
     where r.org_id=p_org and r.chat_hash=p_chat_hash and c.handle_hash=p_handle_hash and c.expires_at>clock_timestamp() and r.status='accepted' and r.message_id is not null
       and exists(select 1 from ambassadors_local_contacts.contacts contact join public.customers customer on customer.id=contact.customer_id and customer.org_id=contact.org_id
@@ -192,7 +200,7 @@ begin
   if p_child and (v_task.state<>'input_required' or v_task.checkpoint_json->>'step' is distinct from 'proposals_ready') then return false;end if;
   select id into v_consent from public.agent_memory_consents where org_id=p_org and customer_id=p_actor and customer_agent_id=v_agent.id
     and purpose='recommendations' and revoked_at is null and expires_at>clock_timestamp() order by created_at desc,id desc limit 1;
-  if v_task.memory_consent_id is distinct from v_consent or (p_child and v_consent is null) then return false;end if;
+  if v_task.memory_consent_id is distinct from v_consent then return false;end if;
   if coalesce((select message_preference from ambassadors_local_context.profiles where org_id=p_org and customer_id=p_actor),'proactive')<>'proactive' then return false;end if;
   if p_child then
     select * into v_child from ambassadors_local_telegram.children where id=p_receipt and org_id=p_org and customer_id=p_actor and task_id=p_task for update;

@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ process: vi.fn(), response: vi.fn() }));
+const mocks = vi.hoisted(() => ({ process: vi.fn(), response: vi.fn(), refresh: vi.fn() }));
 vi.mock('../../src/server/notifications/operator-reply-telegram', () => ({ processNextOperatorReply: mocks.response }));
 vi.mock('../../src/server/workflow-jobs', () => ({ processNextWorkflowJob: mocks.process }));
+vi.mock('../../src/server/agents/telegram-feedback-refresh', () => ({ processNextTelegramFeedbackRefresh: mocks.refresh }));
 import { POST } from '../../src/app/api/internal/workflows/run/route';
 
 const origin = 'http://127.0.0.1:3000';
@@ -18,6 +19,7 @@ beforeEach(() => {
   vi.stubEnv('AMBASSADORS_WORKFLOW_WORKER_TOKEN', token);
   mocks.process.mockResolvedValue({ processed: false });
   mocks.response.mockResolvedValue({ processed: false });
+  mocks.refresh.mockResolvedValue({ processed: false });
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -60,6 +62,8 @@ describe('durable workflow worker route boundary', () => {
   it('dispatches exactly one fixed support queue and rejects every other selector shape', async () => {
     const response = await POST(new Request(`${origin}/api/internal/workflows/run?queue=customer_reply`, { method: 'POST', headers: { authorization } }));
     expect(response.status).toBe(200); expect(mocks.response).toHaveBeenCalledOnce(); expect(mocks.process).not.toHaveBeenCalled();
+    expect((await POST(new Request(`${origin}/api/internal/workflows/run?queue=recommendation_refresh`, { method: 'POST', headers: { authorization } }))).status).toBe(200);
+    expect(mocks.refresh).toHaveBeenCalledOnce();
     mocks.response.mockClear();
     for (const query of ['queue=purchase','queue=unknown','queue=','queue=customer_reply&queue=customer_reply','queue=customer_reply&extra=1','extra=1']) {
       expect((await POST(new Request(`${origin}/api/internal/workflows/run?${query}`, { method: 'POST', headers: { authorization } }))).status).toBe(400);

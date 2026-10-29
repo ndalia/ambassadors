@@ -60,4 +60,17 @@ describe('shopping A2UI surface', () => {
     expect(() => buildShoppingSurface({ ...input, products: [{ ...products[0], productId: '' }] })).toThrowError(AppError);
     expect(() => buildShoppingSurface({ ...input, products: [products[0], products[0]] })).toThrowError(AppError);
   });
+  it('binds feedback buttons to the displayed revision within the surface bounds', () => {
+    const current = { ...input, feedbackRevision: 7 };
+    const components = buildShoppingSurface(current)[1].updateComponents.components;
+    expect(components.length).toBeLessThanOrEqual(48);
+    const root = components.find(item => item.id === 'root');
+    expect(root?.component === 'Column' && root.children.length).toBeLessThanOrEqual(28);
+    const vote = { idempotencyKey: 'shopping-feedback-001', message: { version: A2UI_VERSION, action: {
+      name: 'feedback_clear', surfaceId: `shopping-${taskId}-v4`, sourceComponentId: 'feedback-clear-0', timestamp: '2026-10-28T12:00:00.000Z',
+      context: { taskId, expectedVersion: 4, productId: 'denim-01', expectedFeedbackRevision: 7 },
+    } } };
+    expect(validateShoppingAction(vote, current).message.action.name).toBe('feedback_clear');
+    expect(() => validateShoppingAction({ ...vote, message: { ...vote.message, action: { ...vote.message.action, context: { ...vote.message.action.context, expectedFeedbackRevision: 8 } } } }, current)).toThrowError(AppError);
+  });
 });

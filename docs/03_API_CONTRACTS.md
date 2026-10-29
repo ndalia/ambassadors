@@ -784,6 +784,73 @@ when its feature flag and dedicated token are configured. Verify it through loca
 HTTP first. Cloud Zapier delivery requires a separately deployed authenticated
 endpoint; this ADR does not authorize exposing the local persona dashboard.
 
+### Telegram feedback and explicit refreshed picks (additive local ADR, 2026-10-29)
+
+Extend the existing local Telegram shopping adapter with four explicit actions:
+`feedback_more_like_this`, `feedback_not_for_me`, `feedback_clear`, and
+`show_updated_picks`. Choose this remains interest only. Saving or clearing a
+vote performs no model or recommendation-message call; the callback receives a
+short confirmation. Show updated picks is a separate customer request for a new
+current task, real model reasoning and ordinary product cards. Never fabricate a
+ready model receipt or relax purchase consent.
+
+Each new action is bound to an accepted child message, exact customer/product,
+task/version, current verified private contact, and displayed feedback revision.
+The existing opaque signed callback handle remains within 64 bytes. New actions
+require `expectedFeedbackRevision` in their canonical A2UI context and persisted
+callback binding; old actions keep their existing compatibility. Card metadata
+adds optional `feedbackRevision`, `feedbackValue`, and `keyboardRows` for old-card
+compatibility; the new server-generated controls always have those values.
+
+Use compact rows: Why this/Choose this; More like this/Not for me;
+Clear feedback/Show updated picks; optional More options. At most three products,
+seven buttons per product, four rows, two buttons per row, 48 A2UI components and
+28 Column children. Validate exact row membership, unique button/source IDs and
+all action bindings. The staff preview renders the actual canonical card content
+and rows read-only; customer actions happen through their signed Telegram card.
+
+Private callback command receipts deduplicate bot update and callback-query
+identity and preserve original results. SQL derives owner, product and vote from
+the stored callback. A new vote requires the original current scope, or a narrow
+continuation from this exact card's last successful vote whose saved feedback and
+brain revisions still match current state. Replay is checked before rejecting
+the task made stale by its own vote. Clear can follow that card's own vote;
+intervening portal/other-card/context changes conflict. No general stale-task
+bypass is permitted. Global permission/contact/expiry checks still apply.
+
+Show updated picks validates an accepted historical source as a new request,
+checks current profile consent, matching optional memory-grant identity and
+proactive contact permission, then
+captures current feedback/brain revisions. A private refresh command stores its
+source/contact snapshot, stable task/model/message keys, phase, lease owner/fence
+and outcome. Its deadline is the earlier of the source callback expiry and fifteen
+minutes after the request. Repeated clicks for the same interaction/revision return that saved
+command. It is drained independently of the Telegram cursor through the existing
+workflow worker's strict `queue=recommendation_refresh` selector; no model work
+is added to the 15-second polling endpoint and no fake order ID is introduced.
+
+The worker creates a canonical fresh task and uses `generateTaskReasoning` plus
+the normal Telegram sender. Matching ready reasoning and accepted parent/child
+evidence are reused after interruption. A reserved model/send outcome with no
+proof becomes needs_attention and cannot be replayed with a new key. Changes to
+captured revisions, consent, contact or permission before final authorization
+stop the command. Current Telegram enablement, configured token identity and
+contact binding are verified before model execution as well as delivery. Expired
+requests start no new effect. Already authorized/in-flight effects retain their actual
+outcomes. Acceptance requires the complete required-card evidence, not merely an
+intro or wrapper event.
+
+Private RPCs are `ambassadors_local_telegram_feedback_apply`,
+`ambassadors_local_telegram_feedback_refresh_request`, and narrowly scoped refresh
+claim/guard/checkpoint/finish/list functions. SQL/server owners agree exact
+arguments before implementation. Public staff-only
+`GET /api/v1/customers/:id/telegram-feedback-refreshes` returns
+`Result<TelegramFeedbackRefreshList>` (latest 20 metadata-only records), never
+recipient details, keys, callback handles, model prompts or provider credentials.
+The shared command DTO is in `src/contracts/index.ts`. The worker uses existing
+authorization and supervised round-robin execution. No hosted channel rollout,
+MCP/A2A expansion or autonomous preference extraction is implied.
+
 ### Explicit recommendation feedback (additive local ADR, 2026-10-29)
 
 This local first-party slice makes explicit customer votes influence storefront,

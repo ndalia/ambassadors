@@ -33,7 +33,7 @@ declare t jsonb;k text:='feedback-task-'||gen_random_uuid();v_result jsonb;begin
   if p_settle then perform public.ambassadors_local_reasoning_settle('northline',p_customer,(t->>'id')::uuid,k||'-model',repeat('f',64),'ready',v_result,null);end if;
   return t||jsonb_build_object('reasoningKey',k||'-model','reasoningResult',v_result);
 end $$;
--- A canonical queued task may ask for memory consent; product cards cannot use null/null consent as authority.
+-- Canonical tasks may use base consent without an optional memory-storage grant.
 do $$ declare f record;t jsonb;v_parent jsonb;v_child jsonb;v_contact uuid;v_hash text:=encode(public.digest('929901','sha256'),'hex');begin
   select * into f from fixture;select id into v_contact from ambassadors_local_contacts.contacts where customer_id=f.customer;
   t:=public.ambassadors_create_agent_task('northline',f.customer,jsonb_build_object('kind','prepare_recommendations','idempotencyKey','feedback-queued-no-consent'));
@@ -43,7 +43,7 @@ do $$ declare f record;t jsonb;v_parent jsonb;v_child jsonb;v_contact uuid;v_has
   t:=pg_temp.ready_task(f.customer,f.product,true,false);
   v_parent:=public.ambassadors_local_telegram_reserve('northline',f.customer,(t->>'id')::uuid,2,'feedback-no-memory-parent',repeat('b',64),v_hash,'[]',repeat('a',64),v_contact,1,'transactional_and_proactive');
   v_child:=public.ambassadors_local_telegram_child_reserve('northline',f.customer,(t->>'id')::uuid,(v_parent->>'id')::uuid,2,f.product,'feedback-no-memory-child',repeat('c',64),v_hash,'[]',repeat('a',64),v_contact,1,'transactional_and_proactive');
-  perform pg_temp.assert(not public.ambassadors_local_recommendation_dispatch_guard('northline',f.customer,(t->>'id')::uuid,2,(v_child->>'id')::uuid,repeat('c',64),true),'null task/current memory consent never authorizes a product card');
+  perform pg_temp.assert(public.ambassadors_local_recommendation_dispatch_guard('northline',f.customer,(t->>'id')::uuid,2,(v_child->>'id')::uuid,repeat('c',64),true),'canonical proposals with matching absent memory consent authorize a product card');
 end $$;
 -- Exact snapshot replay and latest vote CAS; customer/profile/commerce authority stays unchanged.
 do $$ declare f record;v_first jsonb;v_result jsonb;v_customer jsonb;v_profile jsonb;v_task jsonb;v_task_before jsonb;v_brain bigint;v_events bigint;begin
@@ -93,6 +93,9 @@ do $$ declare f record;t jsonb;pending jsonb;v_task uuid;v_parent jsonb;v_child 
   v_child:=public.ambassadors_local_telegram_child_reserve('northline',f.customer,v_task,(v_parent->>'id')::uuid,2,f.product,'feedback-child',repeat('c',64),v_hash,'[]',repeat('a',64),v_contact,1,'transactional_and_proactive');
   perform pg_temp.assert(public.ambassadors_local_recommendation_dispatch_guard('northline',f.customer,v_task,2,(v_parent->>'id')::uuid,repeat('b',64),false),'fresh parent authorized');
   perform pg_temp.assert(public.ambassadors_local_recommendation_dispatch_guard('northline',f.customer,v_task,2,(v_child->>'id')::uuid,repeat('c',64),true),'fresh child authorized');
+  update public.agent_memory_consents set revoked_at=clock_timestamp() where id=(t->>'memoryConsentId')::uuid;
+  perform pg_temp.assert(not public.ambassadors_local_recommendation_dispatch_guard('northline',f.customer,v_task,2,(v_child->>'id')::uuid,repeat('c',64),true),'revoked nonnull memory grant no longer matches the task');
+  update public.agent_memory_consents set revoked_at=null where id=(t->>'memoryConsentId')::uuid;
   perform pg_temp.assert(not public.ambassadors_local_recommendation_dispatch_guard('northline',f.other_customer,v_task,2,(v_parent->>'id')::uuid,repeat('b',64),false),'other owner denied');
   perform pg_temp.assert(not public.ambassadors_local_recommendation_dispatch_guard('northline',f.customer,v_task,1,(v_parent->>'id')::uuid,repeat('b',64),false),'wrong task version denied');
   perform pg_temp.assert(not public.ambassadors_local_recommendation_dispatch_guard('northline',f.customer,v_task,2,(v_parent->>'id')::uuid,repeat('d',64),false),'wrong reservation fingerprint denied');
