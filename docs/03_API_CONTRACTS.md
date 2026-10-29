@@ -2047,3 +2047,20 @@ key on definitive errors: rejecting this attempt does not settle the original
 outcome. Only a verified successful replay clears that unresolved recovery key.
 This also applies when a stale tab adopts a key already stored by another tab,
 even if its visible button still describes a fresh request.
+
+## C33: reply context to a separate customer experience
+
+The Operator reply-context panel may compose the existing customer-experience
+control after a saved context receipt has been verified against the exact reply
+and customer. This is a separate explicit workflow, not a side effect of saving,
+reading or recovering context. Managers inspect the context evidence without
+this new entry point. Current-context loading or read failure blocks the action.
+
+Use the existing actor-bound enqueue body, durable request-key recovery, command
+history and outcome guards unchanged. The manual command does not acquire a new
+reply-source field or claim that its receipt is bound to the context application.
+It uses current authorized context when processed, which can differ from the
+historical application: separately customer-confirmed agent preferences retain
+their existing precedence. Contact, consent, promotion policy, stock, budget and
+freshness checks remain server-owned. Saving context neither changes reply review
+status nor grants permission to send. No wire contract or SQL change is added.

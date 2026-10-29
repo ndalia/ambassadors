@@ -27,6 +27,7 @@ function workspace(id = reply.id): CustomerReplyContextWorkspace {
   return { replyId: id, replyVersion: source.version, customerId: source.customerId, current: structuredClone(current[source.customerId]), receipt, canApply: session.persona === 'operator_demo' && !receipt, blockedReason: receipt ? 'ALREADY_APPLIED' : session.persona === 'manager_demo' ? 'OPERATOR_REQUIRED' : null };
 }
 async function defaultFetch(path: string, input: RequestInit): Promise<Response> {
+  if (path.startsWith('/api/v1/customer-experiences?')) { const customerId = new URL(path, 'http://localhost').searchParams.get('customerId'); return ok({ customerId, commands: [], total: 0, limit: 50 }); }
   if (path.includes('/context')) {
     const id = decodeURIComponent(path.split('/')[4]);
     if (input.method !== 'POST') return ok(workspace(id));

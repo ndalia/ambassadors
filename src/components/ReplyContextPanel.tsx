@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Save } from 'lucide-react';
 import { useDemoSession } from './DemoSessionProvider';
+import { CustomerExperienceControl } from './CustomerExperienceControl';
 import { ApiError, applyCustomerReplyContext, createIdempotencyKey, errorMessage, getCustomerReplyContext, isStaffPersona, isUncertainMutationError } from '../lib/api-client';
 import type { CustomerReply, CustomerReplyContextPatch, CustomerReplyContextReceipt, CustomerReplyContextWorkspace } from '../contracts';
 import styles from './ReplyContextPanel.module.css';
@@ -69,10 +70,11 @@ export function ReplyContextPanel({ reply, customerId, operation, updateOperatio
     try {
       const result = await getCustomerReplyContext(reply.id);
       if (!active.current || currentScope.current !== scope || sequence.current !== request) return;
-      if (result.data.customerId !== customerId) throw new ApiError('INVALID_RESPONSE', 'The context evidence does not match this customer.');
+      if (result.data.customerId !== customerId || result.data.replyId !== reply.id || result.data.receipt && (result.data.receipt.customerId !== customerId || result.data.receipt.replyId !== reply.id)) throw new ApiError('INVALID_RESPONSE', 'The context evidence does not match this customer and reply.');
       const held = operationRef.current;
       setWorkspace(result.data);
       setDraft(draftFrom(result.data.current, held && held.state !== 'applied' ? held.command.patch : {}));
+      if (result.data.receipt) setWriteError(null);
       if (result.data.receipt && held) updateRef.current((current) => current ? { ...current, state: 'applied', receipt: result.data.receipt! } : current);
       else if (explicit && held?.state === 'conflict') { updateRef.current(() => undefined); setWriteError(null); }
     } catch (reason) { if (active.current && currentScope.current === scope && sequence.current === request) setReadError(errorMessage(reason)); }
@@ -84,6 +86,7 @@ export function ReplyContextPanel({ reply, customerId, operation, updateOperatio
   const receipt = workspace?.receipt ?? operation?.receipt;
   const pending = operation?.state === 'unknown' || operation?.state === 'sending';
   const conflict = operation?.state === 'conflict';
+  const canStartExperience = persona === 'operator_demo' && receipt?.customerId === customerId && receipt.replyId === reply.id && !pending && !conflict;
   const patch = current && draft ? changes(current, draft) : {};
   const changedFields = fields.filter((field) => field in patch);
   const validation = draft ? invalidDraft(draft, patch) : null;
@@ -101,7 +104,7 @@ export function ReplyContextPanel({ reply, customerId, operation, updateOperatio
     busyRef.current = true; sequence.current++; setBusy(true); setReviewed(false); setWriteError(null);
     try {
       const result = await applyCustomerReplyContext(reply.id, command);
-      if (result.data.customerId !== customerId) throw new ApiError('INVALID_RESPONSE', 'The context receipt does not match this customer.');
+      if (result.data.customerId !== customerId || result.data.replyId !== reply.id) throw new ApiError('INVALID_RESPONSE', 'The context receipt does not match this customer and reply.');
       update((held) => held?.command.idempotencyKey === command.idempotencyKey ? { command, state: 'applied', receipt: result.data } : held);
       if (!active.current || currentScope.current !== scope) return;
       setWorkspace((previous) => previous ? { ...previous, receipt: result.data, canApply: false, blockedReason: 'ALREADY_APPLIED' } : previous);
@@ -122,7 +125,7 @@ export function ReplyContextPanel({ reply, customerId, operation, updateOperatio
     {loading && <p className={styles.message} role="status">Reading current customer context…</p>}
     {current ? <>
       <div className={styles.comparison}><article className={styles.evidence} aria-label="Incoming reply evidence"><h4>Verified incoming reply</h4><blockquote>{reply.text}</blockquote><small>{reply.customerName} · {new Date(reply.receivedAt).toLocaleString()}</small><code>Reply {reply.id} · version {workspace!.replyVersion}</code></article><article className={styles.current} aria-label="Current saved context"><h4>Current saved context</h4><small>Revision {current.revision} · as of this read</small><dl>{fields.map((field) => <div key={field}><dt>{labels[field]}</dt><dd>{valueLabel(field, current[field])}</dd></div>)}</dl></article></div>
-      {receipt ? <article className={styles.receipt} aria-label="Saved reply context receipt"><h4>Context application recorded</h4><p>This immutable record shows the changes applied from this reply. Current saved context is shown separately above.</p><Diff before={receipt.previousValues} after={receipt.patch} names={receipt.appliedFields} /><small>By {receipt.appliedBy === 'operator_demo' ? 'Operator' : receipt.appliedBy} · {new Date(receipt.appliedAt).toLocaleString()}</small><code>Receipt {receipt.id} · context {receipt.previousContextRevision} → {receipt.contextRevision} · reply version {receipt.replyVersion}</code></article> : <>
+      {receipt ? <><article className={styles.receipt} aria-label="Saved reply context receipt"><h4>Context application recorded</h4><p>This immutable record shows the changes applied from this reply. Current saved context is shown separately above.</p><Diff before={receipt.previousValues} after={receipt.patch} names={receipt.appliedFields} /><small>By {receipt.appliedBy === 'operator_demo' ? 'Operator' : receipt.appliedBy} · {new Date(receipt.appliedAt).toLocaleString()}</small><code>Receipt {receipt.id} · context {receipt.previousContextRevision} → {receipt.contextRevision} · reply version {receipt.replyVersion}</code></article>{canStartExperience && <section className={styles.section} aria-label="Follow-up customer experience"><h4>Queue a fresh customer experience</h4><p className={styles.message}>This is a separate Telegram workflow using the customer’s current authorized preferences, purchase history, and feedback. Customer-confirmed styles and colors may take precedence over profile edits. The customer’s messaging choices determine whether a message can be sent.</p><CustomerExperienceControl customerId={reply.customerId} customerName={reply.customerName} persona={persona} disabled={loading || busy || Boolean(readError) || Boolean(writeError)} /></section>}</> : <>
         {pending && <div className={styles.notice}><h4>Held request · context revision {operation!.command.expectedContextRevision} · reply version {operation!.command.expectedReplyVersion}</h4><p>Recovery keeps these original versions. The comparison uses the current saved values displayed above.</p><p>{operation?.state === 'sending' ? 'The original context application is still in progress.' : 'The original patch, revisions and key are held until the outcome is confirmed.'}</p><Diff before={current} after={operation!.command.patch} names={fields.filter((field) => field in operation!.command.patch)} />{persona === 'operator_demo' ? <button className="button button-secondary" type="button" disabled={busy || loading || operation?.state !== 'unknown'} onClick={() => void apply(operation!.command)}>Recover same context request</button> : <p>Read-only. An Operator can recover the original request.</p>}</div>}
         {conflict && <p className={styles.notice} role="alert">The saved versions changed. Refresh context before another application, then review the before/after changes again. Proposed fields remain available for comparison.</p>}
         {workspace!.blockedReason && <p className={styles.message}>{blockedReasons[workspace!.blockedReason]}</p>}
