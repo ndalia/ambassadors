@@ -120,6 +120,7 @@ try {
   sql(readFileSync(`${root}/scripts/local-zapier-customer-updates.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-zapier-catalog-updates.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-zapier-stock-adjustments.sql`, 'utf8'));
+  sql(readFileSync(`${root}/scripts/local-stock-ingress-diagnostics.sql`, 'utf8'));
   const zapierCustomerUpdatesEnabled = localEnv.AMBASSADORS_ZAPIER_CUSTOMER_UPDATES_ENABLED === 'true'
     && typeof localEnv.AMBASSADORS_ZAPIER_TOKEN === 'string' && localEnv.AMBASSADORS_ZAPIER_TOKEN.length >= 32
     && localEnv.AMBASSADORS_ZAPIER_TOKEN.trim() === localEnv.AMBASSADORS_ZAPIER_TOKEN;
@@ -156,6 +157,7 @@ try {
   sql(readFileSync(`${root}/scripts/local-fulfillment-approvals.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-relationship-outcomes.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-portal-order-outcomes.sql`, 'utf8'));
+  sql(readFileSync(`${root}/scripts/local-worker-health.sql`, 'utf8'));
   const customerRepliesEnabled = localEnv.AMBASSADORS_CUSTOMER_REPLIES_ENABLED?.trim().toLowerCase() !== 'false';
   const operatorRepliesEnabled = customerRepliesEnabled && durableWorkflowsEnabled && localEnv.AMBASSADORS_LOCAL_TELEGRAM_ENABLED === 'true'
     && localEnv.AMBASSADORS_OPERATOR_REPLIES_ENABLED?.trim().toLowerCase() !== 'false';

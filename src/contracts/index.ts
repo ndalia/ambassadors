@@ -557,3 +557,25 @@ export type RelationshipOutcomes = {
   backlog: { unresolvedReplies: number; pendingResponses: number; responseAttention: number; acknowledgedResponseUncertainty: number; pendingRecoveryApprovals: number; fulfillmentCases: number };
   attention: RelationshipAttentionItem[];
 };
+
+export type WorkerQueueId = 'purchase_workflow' | 'customer_reply' | 'recommendation_refresh' | 'merchant_order' | 'manual_experience';
+export type WorkerHealth = {
+  asOf: string;
+  enabled: boolean;
+  status: 'disabled' | 'unknown' | 'reporting' | 'stale';
+  lastSeenAt: string | null;
+  activeProcesses: number;
+  heartbeatTtlSeconds: 45;
+  lastDispatch: { queue: WorkerQueueId; outcome: 'idle' | 'processed' | 'error'; errorCode: 'HTTP_ERROR' | 'TIMEOUT' | 'INVALID_RESPONSE' | 'TRANSPORT_ERROR' | null; observedAt: string } | null;
+  queues: Array<{ id: WorkerQueueId; enabled: boolean; queued: number; running: number; expiredLeases: number; needsAttention: number; oldestQueuedAt: string | null }>;
+};
+
+export type StockIngressDiagnostic = {
+  id: ID;
+  receivedAt: string;
+  capability: 'stock_adjustments';
+  stage: 'validation';
+  reason: 'INVALID_INPUT';
+  httpStatus: 400;
+};
+export type StockIngressDiagnostics = { asOf: string; limit: 20; entries: StockIngressDiagnostic[] };

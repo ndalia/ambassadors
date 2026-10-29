@@ -202,3 +202,49 @@ The product should close one useful loop for a real merchant before expanding th
 6. Operate through failures: queue-age/error alerts, safe retry controls, dead-letter review, provider timeouts, backup/restore drills and a reproducible rollback. Test the supported hosted topology independently of the local launcher.
 
 The distinguishing behavior is observable in the loop: a support event changes what the customer should receive, sales uses their actual current context, and a human's successful resolution can become a narrowly reviewed reusable procedure. More dashboard pages or model calls do not prove that behavior.
+
+## Cycle 19 — worker liveness and queue visibility
+
+Workflows now shows persisted local worker heartbeats, the latest finite client
+observed dispatch result, and five canonical queue summaries. Reporting indicates
+process liveness; dispatch handling does not establish successful fulfillment.
+Staff can inspect queued/running/expired-lease/needs-attention counts and the
+oldest waiting timestamp. Failed reads preserve an explicitly historical view.
+
+A boot UUID and increasing heartbeat sequence protect one current observation per
+process. Current exact replay preserves timestamps; changed or older sequences
+conflict, and stopped processes cannot revive. Independent fifteen-second
+heartbeats continue during a blocked dispatch. Dispatch snapshots use a separate
+sequence, safe codes, and server observation timestamps. No queue control is added.
+
+Verified locally on 2026-10-29 with Node 24: 1,231 tests passed, 108 environment
+skips; typecheck and production build passed. The guarded SQL installer ran twice
+and rollback regressions passed. Live HTTP verified staff/customer/anonymous and
+strict-query boundaries. The actual supervised worker reported, was briefly
+paused to show Heartbeat overdue and zero active processes in the browser, then
+resumed. Operator and Manager views and the contained 375px queue table were
+checked. Orders (11), model receipts (24), and workflow jobs (8) stayed unchanged.
+No provider call was initiated by verification. Per-queue polling progress remains
+deferred; only the latest client dispatch observation is shown. GitHub CI remains
+unable to start because of the account billing limit.
+
+## Cycle 21 — bounded stock validation diagnostics
+
+Catalog now shows the latest 20 authenticated stock-ingress validation problems.
+Each observation contains only a server UUID/time and fixed validation metadata.
+A confirmed append adds X-Ambassadors-Diagnostic-Id to the original HTTP 400;
+failed or ambiguous recording preserves that error without a correlation promise.
+The private append serializes insertion and pruning. Unauthenticated requests and
+domain errors are excluded; no stock operation is wrapped by diagnostic logging.
+This is bounded, best-effort troubleshooting evidence, not complete traffic history.
+
+Verified locally on 2026-10-29 with Node 24: 1,244 tests passed and 108 environment
+skips, typecheck and production build passed. Guarded SQL installed twice and
+rollback retention/order/ACL regressions passed. Twenty-seven malformed requests,
+including 24 concurrent submissions, produced correlated 400 responses and at most
+20 retained records. Invalid authentication created none. Staff/customer/anonymous
+and strict-query access checks passed, and injected private canary text stayed out
+of diagnostic storage and responses. Inventory/source revision hashes and stock
+receipt, order, and model counts stayed unchanged. Operator and Manager browser views showed the retained records; at 375px the
+page and diagnostic identifiers fit the viewport. All temporary diagnostic UUIDs
+were removed after verification. No provider calls were initiated.

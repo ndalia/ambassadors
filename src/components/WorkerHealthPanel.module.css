@@ -1,0 +1,15 @@
+.panel { min-width: 0; margin-bottom: 24px; scroll-margin-top: 24px; }
+.panel p { color: var(--text-secondary, #62676a); font-size: 13px; line-height: 1.6; }
+.facts { display: flex; flex-wrap: wrap; gap: 16px 28px; margin: 18px 0; }
+.facts dt { font-size: 11px; color: var(--text-secondary, #62676a); }
+.facts dd { margin: 5px 0 0; font-size: 13px; }
+.dispatch { padding: 12px 0; border-top: 1px solid var(--border, #e5e5e2); }
+.dispatch strong { font-size: 13px; }
+.dispatch p { margin: 6px 0; }
+.dispatch small { font-size: 12px; }
+.tableScroll { overflow-x: auto; max-width: 100%; }
+.tableScroll:focus-visible { outline: 2px solid #315c45; outline-offset: 3px; }
+.tableScroll table { width: 100%; min-width: 760px; border-collapse: collapse; font-size: 12px; text-align: left; }
+.tableScroll caption { text-align: left; padding: 12px 0; color: var(--text-secondary, #62676a); }
+.tableScroll th, .tableScroll td { padding: 10px 12px; border-top: 1px solid var(--border, #e5e5e2); }
+.tableScroll thead th { font-weight: 500; }

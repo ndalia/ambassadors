@@ -1,4 +1,6 @@
 import { setTimeout as wait } from 'node:timers/promises';
+import { randomUUID } from 'node:crypto';
+import { observeDispatch } from './workflow-worker-dispatch.mjs';
 
 const origin = process.env.AMBASSADORS_APP_ORIGIN;
 const token = process.env.AMBASSADORS_WORKFLOW_WORKER_TOKEN;
@@ -21,11 +23,26 @@ merchantUrl.searchParams.set('queue', 'merchant_order');
 const experienceUrl = new URL(url);
 experienceUrl.searchParams.set('queue', 'manual_experience');
 const queues = responseQueueEnabled ? [url, responseUrl, refreshUrl, merchantUrl, experienceUrl] : [url, refreshUrl, merchantUrl, experienceUrl];
+const processId = randomUUID();
+const heartbeatUrl = new URL('/api/internal/workflows/heartbeat', origin);
+let sequence = 0;
+let dispatchSequence = 0;
+let lastDispatch = null;
+async function heartbeat(isStopped = false) {
+  const payload = { processId, sequence: ++sequence, stopped: isStopped, dispatchSequence, lastDispatch };
+  try {
+    await fetch(heartbeatUrl, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(payload), signal: AbortSignal.timeout(5_000) });
+  } catch { /* Missing observations become stale; they never establish business success. */ }
+}
+await heartbeat();
+const heartbeatTimer = setInterval(() => { void heartbeat(); }, 15_000);
 let nextQueue = 0;
 let stopped = false;
 let activeController;
 const stop = () => {
   stopped = true;
+  clearInterval(heartbeatTimer);
   activeController?.abort();
 };
 process.on('SIGINT', stop);
@@ -35,21 +52,18 @@ while (!stopped) {
   const controller = new AbortController();
   activeController = controller;
   let processed = false;
-  try {
-    const selectedUrl = queues[nextQueue];
-    nextQueue = (nextQueue + 1) % queues.length;
-    const response = await fetch(selectedUrl, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${token}` },
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(110_000)]),
-    });
-    if (!response.ok) throw new Error(`Workflow worker request failed with HTTP ${response.status}.`);
-    const result = await response.json();
-    processed = result?.ok === true && result?.data?.processed === true;
-  } catch {
-    // The queue lease and provider checkpoints determine whether the next invocation can continue.
-  } finally {
-    if (activeController === controller) activeController = undefined;
+  const selectedUrl = queues[nextQueue];
+  nextQueue = (nextQueue + 1) % queues.length;
+  const queue = selectedUrl.searchParams.get('queue') || 'purchase_workflow';
+  const observation = await observeDispatch(selectedUrl, token, controller);
+  if (activeController === controller) activeController = undefined;
+  if (!stopped) {
+    processed = observation.outcome === 'processed';
+    lastDispatch = { queue, ...observation };
+    dispatchSequence++;
   }
   if (!stopped && !processed) await wait(2_000);
 }
+
+clearInterval(heartbeatTimer);
+await heartbeat(true);

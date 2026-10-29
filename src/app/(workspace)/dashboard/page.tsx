@@ -80,6 +80,7 @@ export default function Dashboard() {
               <RefreshCw size={15} aria-hidden="true" /> {loading ? 'Refreshing…' : 'Refresh metrics'}
             </button>
           </div>
+          <a className="button button-secondary" href="/workflows#worker-health">View worker health</a>
           <RelationshipOperations key={persona ?? 'loading'} />
           {loading && !metrics && <div className="panel loading-state" role="status">Loading persisted workflow metrics…</div>}{metrics && (
             <>
