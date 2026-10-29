@@ -869,7 +869,8 @@ This local first-party slice makes explicit customer votes influence storefront,
 staff-profile and customer-agent task recommendations. It does not reinterpret
 Telegram selections as votes and does not change saved style/color preferences,
 profile revision, notes, memories, consent, message choice or purchase authority.
-Legacy campaign/A2A ranking is outside this slice.
+Fresh local campaign previews also apply these saved votes using the real
+authenticated staff principal. External A2A ranking remains separate work.
 
 Actual shipment-delay recovery matching also uses the canonical recommendation
 snapshot and its saved feedback. Exact rejected products are excluded from fresh
@@ -995,6 +996,25 @@ Require an authenticated Northline session. Customers may read only their own `c
 Return only the persisted recommendation snapshot for the campaign/customer pair, preserving its stored ranking order and `generatedAt`. A read must not create a preview or re-rank against current catalog or customer data. Return `NOT_CONFIGURED` when the demo database is unavailable; do not fall back to seeded fixtures. Return `UNAUTHORIZED` for requests outside the customer/staff scopes above, including cross-tenant reads, customer requests for another customer's ID, and requests for a campaign that exists but is not yet sent. Return `NOT_FOUND` (HTTP 404) when an otherwise in-scope lookup has no saved campaign/customer snapshot.
 
 `Recommendation.reason` remains part of the existing DTO. Persist the generated reason with internal ranking provenance for new previews; do not change the public DTO. For older snapshots, derive an explanation only from stored ranking factors. If the stored row lacks enough data, use a reason that explicitly says the original explanation was not captured. Never reconstruct a historical reason from current catalog or customer data.
+
+#### C28 ADR: saved feedback in fresh local campaign previews
+
+New local previews read the target customer's validated feedback through the
+existing staff-authorized first-party helper. Exact `not_for_me` products are
+excluded; positive feedback uses the existing bounded deterministic scoring.
+Campaign candidate eligibility otherwise stays unchanged. Feedback read or
+configuration failures prevent saving a preview; they never fall back to ignoring
+votes. Supabase authentication mode retains its existing ranking behavior until
+feedback storage supports that runtime.
+
+An empty ranking is a valid saved result, including when every candidate has been
+rejected. It returns the same `RecommendationSet` shape with `recommendations: []`
+and does not mean the campaign has launched. The workspace displays a no-matches
+state. Malformed saved rows remain errors.
+
+Feedback changes affect the next explicit preview. Previously saved draft and
+sent snapshots, historical reads, launch behavior and purchase authorization are
+unchanged. This adds no wire fields, feedback-write authority, model call or send.
 
 ### Mutations (all return persisted IDs and receipts)
 

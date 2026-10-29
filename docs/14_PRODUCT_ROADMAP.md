@@ -392,3 +392,30 @@ two receipts, preserved the same IDs/states after reload, and switched to Jordan
 distinct history. The page and identifiers fit at 375px. Pending-to-completed state
 changes were verified in rollback SQL and mounted UI tests, not fabricated as a
 live browser transaction. The retained C22 validation closure/event stayed intact.
+
+## Cycle 28 — campaign previews respect explicit feedback
+
+Fresh local campaign previews now use the authenticated staff principal to read
+the customer's saved product feedback. Exact rejected items stay out; likes use
+the shared maximum twelve-point transform and saved explanation. Existing
+campaign candidate eligibility stays unchanged. Local feedback failures block
+persistence rather than silently returning baseline recommendations. Supabase
+authentication keeps its existing behavior because this feedback store is local.
+
+Rejecting every candidate yields a valid empty saved preview with a visible
+no-matches state. Historical reads retain the original ranking, including an
+empty snapshot. A later feedback change takes effect on the next explicit
+preview; draft snapshots, sent campaigns, launch and purchase authorization are
+not silently rewritten.
+
+Nine failing regressions reproduced the omissions before repair. Thirty focused
+Node 24 tests and typecheck passed afterward, covering the actual campaign
+service, real ranker and feedback validation, staff/customer boundaries,
+malformed or foreign snapshots, unavailable local storage, hosted compatibility
+and empty historical readback. No SQL, database mutation or provider call was
+needed for this slice.
+
+External A2A feedback remains a separate lifecycle change. Independent Astra
+review identified the required delegated-feedback privacy boundary, bounded
+explanations and a current negative-vote check at checkpoint settlement; historical
+terminal replay must retain its original result.

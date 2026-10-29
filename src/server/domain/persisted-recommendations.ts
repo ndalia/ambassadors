@@ -98,7 +98,7 @@ export async function getPersistedRecommendationSet(
   if (recommendationError) throw new AppError('INTERNAL_ERROR', 'Could not load campaign recommendations.');
   if (!saved) notFound();
 
-  if (!Array.isArray(saved.ranked_products) || saved.ranked_products.length === 0) internalError();
+  if (!Array.isArray(saved.ranked_products)) internalError();
   const generatedAt = canonicalTimestamp(saved.generated_at);
   return {
     campaignId: String(saved.campaign_id),

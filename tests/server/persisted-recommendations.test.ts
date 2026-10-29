@@ -190,8 +190,15 @@ describe('getPersistedRecommendationSet', () => {
       .rejects.toMatchObject({ code: 'NOT_FOUND', message: 'Recommendation set not found.' });
   });
 
-  it('rejects malformed or empty persisted rankings as an internal data error', async () => {
-    for (const rankedProducts of [null, {}, [], [{ productId: '', score: 20 }], [{ productId: 'tee-black-01', score: Number.NaN }]]) {
+  it('returns an intentionally empty saved snapshot without fresh ranking or catalog reads', async () => {
+    mocks.recommendationSet = recommendationRow([]);
+    const db = configureDb();
+    await expect(getPersistedRecommendationSet('fall-edit', 'maya', maya)).resolves.toMatchObject({ recommendations: [] });
+    expect(db.from.mock.calls.map(([table]) => table)).toEqual(['campaigns', 'recommendation_sets']);
+  });
+
+  it('rejects malformed persisted rankings as an internal data error', async () => {
+    for (const rankedProducts of [null, {}, [{ productId: '', score: 20 }], [{ productId: 'tee-black-01', score: Number.NaN }]]) {
       mocks.recommendationSet = recommendationRow(rankedProducts as unknown[]);
       await expect(getPersistedRecommendationSet('fall-edit', 'maya', maya))
         .rejects.toMatchObject({ code: 'INTERNAL_ERROR' });
