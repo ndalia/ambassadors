@@ -1,4 +1,4 @@
-import type { CustomerContextView, DemoPurchaseConsent, PortalOrderResult, Product, Result } from '../../contracts';
+import type { CustomerContextView, DemoPurchaseConsent, PortalOrderResult, Product, Result, WorkflowJobList } from '../../contracts';
 import { ApiError, createIdempotencyKey } from '../api-client';
 
 async function portalRequest<T>(path: string, input?: unknown): Promise<T> {
@@ -34,6 +34,7 @@ export async function purchasePortalProduct(customerId: string, product: Product
   try {
     const result = await createPortalOrder({ customerId, productId: product.id, qty: 1, authorizationToken: pending.consent.authorizationToken, idempotencyKey: pending.orderKey });
     if (result.order.run.customerId !== customerId) throw new ApiError('UNAUTHORIZED', 'The order response does not match this customer.');
+    if (result.workflowJobs?.some((job) => job.customerId !== customerId || job.orderId !== result.order.orderId)) throw new ApiError('UNAUTHORIZED', 'The workflow response does not match this customer and order.');
     return result;
   }
   catch (reason) {
@@ -49,4 +50,10 @@ export async function updatePortalPreferences(input: { customerId: string; messa
   const view = await portalRequest<CustomerContextView>('/preferences', input);
   if (view.customer.id !== input.customerId) throw new ApiError('UNAUTHORIZED', 'The preference response does not match this customer.');
   return view;
+}
+
+export async function getPortalWorkflowJobs(customerId: string, orderId: string): Promise<WorkflowJobList> {
+  const result = await portalRequest<WorkflowJobList>('/workflow-jobs?customerId=' + encodeURIComponent(customerId) + '&orderId=' + encodeURIComponent(orderId));
+  if (result.jobs.some((job) => job.customerId !== customerId || job.orderId !== orderId)) throw new ApiError('UNAUTHORIZED', 'The workflow response does not match this customer and order.');
+  return result;
 }

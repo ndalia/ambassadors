@@ -33,6 +33,12 @@ describe('persisted event workflows', () => {
     expect(sent.text).toContain('your Northline order is recorded');
     expect(mocks.rpc).toHaveBeenLastCalledWith('ambassadors_local_workflow_settle', expect.objectContaining({ p_status: 'accepted', p_message_id: '99' }));
   });
+  it('persists accepted confirmation before a cancelled worker is stopped', async () => {
+    const afterEffect = vi.fn(async () => { throw new Error('Workflow cancelled'); });
+    await expect(sendPurchaseConfirmation(principal, 'purchase-receipt', mocks.fetch, { afterEffect })).rejects.toThrow('Workflow cancelled');
+    expect(mocks.rpc).toHaveBeenLastCalledWith('ambassadors_local_workflow_settle', expect.objectContaining({ p_status: 'accepted', p_message_id: '99' }));
+    expect(mocks.rpc.mock.invocationCallOrder.at(-1)).toBeLessThan(afterEffect.mock.invocationCallOrder[0]!);
+  });
   it('honors disabled/contact-policy skips and replays without another send', async () => {
     for (const existing of [{ ...run, status: 'skipped', reason: 'The customer has disabled messages.' },
       { ...run, status: 'accepted', newlyReserved: false }, { ...run, status: 'sending', newlyReserved: false }]) {

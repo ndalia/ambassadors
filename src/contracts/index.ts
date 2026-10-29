@@ -156,9 +156,43 @@ export type CustomerContextView = {
 
 export type PortalOrderResult = {
   order: OrderAttempt;
+  workflowJobs?: WorkflowJob[];
   confirmation?: { status: 'accepted' | 'skipped' | 'failed'; reason?: string; receiptId?: ID };
   outreach?: { status: 'accepted' | 'skipped' | 'failed'; reason?: string; receipt?: LocalTelegramReceipt };
 };
+
+export type WorkflowJobState = 'queued' | 'running' | 'accepted' | 'skipped' | 'failed' | 'needs_attention' | 'cancelled';
+export type WorkflowJobStep = 'queued' | 'preparing' | 'reasoning' | 'delivery' | 'done';
+export type WorkflowJob = {
+  id: ID;
+  workflowId: WorkflowId;
+  customerId: ID;
+  orderId: ID;
+  sourceReceiptId: ID;
+  sourceRunId: ID;
+  ruleRevision: number;
+  state: WorkflowJobState;
+  step: WorkflowJobStep;
+  version: number;
+  attempt: number;
+  taskId?: ID;
+  deliveryReceiptId?: ID;
+  reasonCode?: string;
+  reason?: string;
+  canRetry: boolean;
+  canCancel: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+export type WorkflowJobEvent = {
+  id: ID;
+  type: 'queued' | 'claimed' | 'checkpoint' | 'accepted' | 'skipped' | 'failed' | 'needs_attention' | 'retried' | 'cancelled' | 'lease_expired';
+  step: WorkflowJobStep;
+  timestamp: string;
+  summary: string;
+};
+export type WorkflowJobList = { jobs: WorkflowJob[] };
+export type WorkflowJobDetail = { job: WorkflowJob; events: WorkflowJobEvent[] };
 
 export type WorkflowId = 'purchase_confirmation' | 'personalized_followup';
 export type WorkflowDefinition = {

@@ -38,7 +38,7 @@ const catalogNames: Record<string, string> = {
   'hoodie-charcoal-01': 'Heavyweight Hoodie', 'jacket-navy-01': 'Modern Bomber',
 };
 
-function fixture(startTask: any = task, withShopping = false, initialMessagePreference: 'proactive' | 'transactional' | 'none' = 'proactive') {
+function fixture(startTask: any = task, withShopping = false, initialMessagePreference: 'proactive' | 'transactional' | 'none' = 'proactive', modelKey = true) {
   let activeTask: any = startTask;
   let messagePreference = initialMessagePreference;
   const rows = new Map<string, Record<string, unknown>>();
@@ -134,7 +134,7 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
       metadata: { model: 'gpt-5.4-mini', responseId: 'resp_mock', inputTokens: 100, outputTokens: 80 } } };
   const getCustomerContext = vi.fn(async () => ({ messagePreference }));
   const service = createLocalOutreachTelegramService({
-    env: () => ({ ...env, ...(withShopping ? { OPENAI_API_KEY: 'test-key-present' } : {}) }), now: () => now, assertLocalRequest: vi.fn(), assertSameOrigin: vi.fn(),
+    env: () => ({ ...env, ...(withShopping && modelKey ? { OPENAI_API_KEY: 'test-key-present' } : {}) }), now: () => now, assertLocalRequest: vi.fn(), assertSameOrigin: vi.fn(),
     resolvePrincipal: async () => principal, getTask: async () => activeTask, getDraft: async () => draft,
     getOptionalReasoning: (async () => withShopping ? reasoning : null) as never,
     getReasoning: (async () => reasoning) as never,
@@ -249,6 +249,14 @@ describe('local Telegram outreach', () => {
     expect(missing.getStatus(request('GET')).missing).toContain('TELEGRAM_BOT_TOKEN');
   });
 
+  it('uses persisted ready reasoning and original product cards after the model key is removed', async () => {
+    const f = fixture(task, true, 'proactive', false);
+    const preview = await f.service.getPreview(request('GET'), taskId);
+    expect(preview.message).toBe('Maya, these five picks match the styles and colors you saved.');
+    expect(preview.productCards).toHaveLength(3);
+    expect((await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-ready-no-key' })).status).toBe('accepted');
+    expect(f.api.sendPhoto).toHaveBeenCalledTimes(3);
+  });
   it('previews and sends three personalized photo cards with signed per-item actions', async () => {
     const f = fixture(task, true);
     const preview = await f.service.getPreview(request('GET'), taskId);
@@ -372,7 +380,7 @@ describe('local Telegram outreach', () => {
     const dynamicPrincipal = { ...principal, actorId: dynamicId, customerId: dynamicId };
     const dynamicTask = { ...task, customerId: dynamicId };
     const service = createLocalOutreachTelegramService({ env: () => ({ ...env }), now: () => now,
-      assertLocalRequest: vi.fn(), resolvePrincipal: async () => dynamicPrincipal, getTask: async () => dynamicTask,
+      assertLocalRequest: vi.fn(), resolvePrincipal: async () => dynamicPrincipal, getTask: async () => dynamicTask, getOptionalReasoning: async () => null,
       getCustomerContext: (async () => ({ messagePreference: 'proactive' })) as never,
       getDraft: async () => ({ ...draft, customerId: dynamicId }) });
     const preview = await service.getPreview(request('GET'), taskId);

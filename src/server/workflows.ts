@@ -65,7 +65,8 @@ export function authorizePurchaseWorkflow(principal: Principal, run: WorkflowRun
   return rpc<boolean>('ambassadors_local_workflow_authorize', { p_org: ORG_ID, p_customer: principal.customerId, p_id: run.id });
 }
 
-export async function sendPurchaseConfirmation(principal: Principal, receiptId: string, fetchImpl: typeof fetch = fetch): Promise<WorkflowOutcome> {
+export async function sendPurchaseConfirmation(principal: Principal, receiptId: string, fetchImpl: typeof fetch = fetch,
+  effects: { beforeEffect?: () => Promise<void>; afterEffect?: () => Promise<void> } = {}): Promise<WorkflowOutcome> {
   const run = await reservePurchaseWorkflow(principal, receiptId, 'purchase_confirmation');
   if (run.status === 'skipped') return { status: 'skipped', reason: run.reason, receiptId: run.id };
   if (!run.newlyReserved) return { status: run.status === 'accepted' ? 'accepted' : 'failed', receiptId: run.id,
@@ -80,6 +81,7 @@ export async function sendPurchaseConfirmation(principal: Principal, receiptId: 
   const total = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(run.totalCents / 100);
   const message = `Hi ${run.customerName.split(' ')[0]}, your Northline order is recorded: ${run.quantity} × ${run.productName}, ${total} total. Order ${run.orderId}. Your Ambassador will keep you updated.`;
   if (!(await authorizePurchaseWorkflow(principal, run))) return { status: 'skipped', reason: 'The current workflow or contact preference prevents this message.', receiptId: run.id };
+  await effects.beforeEffect?.();
   let state: 'accepted' | 'failed' | 'unknown' = 'unknown';
   let messageId: string | undefined;
   try {
@@ -91,6 +93,7 @@ export async function sendPurchaseConfirmation(principal: Principal, receiptId: 
     } else if (response.status >= 400 && response.status < 500 && response.status !== 408) state = 'failed';
   } catch { /* An uncertain provider result is persisted and never retried automatically. */ }
   await settlePurchaseWorkflow(principal, run, state, { messageId, ...(state === 'accepted' ? {} : { reason: 'The confirmation was not accepted or its provider outcome is unresolved.' }) });
+  await effects.afterEffect?.();
   return { status: state === 'accepted' ? 'accepted' : 'failed', receiptId: run.id,
     ...(state === 'accepted' ? {} : { reason: 'The confirmation was not accepted or its provider outcome is unresolved.' }) };
 }

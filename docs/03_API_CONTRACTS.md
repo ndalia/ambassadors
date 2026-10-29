@@ -414,6 +414,50 @@ prices. A missing purchase returns `state: 'needs_purchase'`.
 
 ### Commerce read endpoint table
 
+### Durable purchase workflow jobs (additive ADR, 2026-10-28)
+
+The integrator approves `WorkflowJob`, `WorkflowJobEvent`, `WorkflowJobList` and
+`WorkflowJobDetail` in `src/contracts/index.ts`. Existing commerce DTO fields stay
+unchanged. `PortalOrderResult.workflowJobs` is optional and contains the durable
+job decisions associated with the completed purchase receipt; queued work does
+not populate `confirmation` or `outreach` as accepted or failed.
+
+| Endpoint | Input / result |
+|---|---|
+| `GET /api/v1/workflow-jobs` | Optional `customerId` and `state`; latest bounded jobs as `Result<WorkflowJobList>`; staff only |
+| `GET /api/v1/workflow-jobs/:id` | `Result<WorkflowJobDetail>`; staff only |
+| `POST /api/v1/workflow-jobs/:id/retry` | `{ expectedVersion, idempotencyKey }` → `Result<WorkflowJobDetail>`; manager only, safe recovery classes only |
+| `POST /api/v1/workflow-jobs/:id/cancel` | Same versioned input/result; manager only, cancelable jobs only |
+| `GET /api/portal/workflow-jobs?customerId=:id&orderId=:id` | Owner-bound `Result<WorkflowJobList>`; expected customer must match portal cookie |
+
+In the local enabled slice, an action-receipt trigger enqueues workflow decisions
+in the same transaction as commerce. Installation performs no historical
+backfill. Every workflow/receipt pair is unique, including replayed purchases and
+orders completed by an operator or another commerce adapter.
+Rules disabled at purchase time, withdrawn profile consent and ineligible
+contact preferences create permanent `skipped` decisions. Enabling a rule later
+does not retroactively contact customers for those receipts.
+
+A private local worker claims bounded jobs with leases and fencing. Every
+checkpoint and completion verifies ownership and expiry; source customer and
+receipt are resolved server-side. Current consent, contact policy and workflow
+configuration are checked before external effects. Stable job-derived keys
+reuse committed database work. Interrupted provider work becomes
+`needs_attention` unless an authoritative saved outcome proves completion; it is
+never blindly replayed. `accepted` means provider acceptance, not delivery or
+engagement. Cancellation prevents subsequent effects and cannot retract a send
+already accepted by a provider.
+
+Staff reads expose sanitized correlation IDs, state, steps, versions and events;
+lease credentials, raw provider payloads, secrets and message content stay
+server-side. Retry eligibility comes from the server, not the browser. The
+legacy synchronous flow remains available only when both database and web feature
+flags are disabled and the receipt has no durable job decisions. Existing jobs
+retain dispatch ownership across flag changes; mismatched flags fail explicitly
+instead of silently falling back to an inline send.
+
+### Commerce read endpoints (continued)
+
 | Endpoint | Returns | Owner |
 |---|---|---|
 | `GET /api/v1/customers` | `Result<Customer[]>` | A |

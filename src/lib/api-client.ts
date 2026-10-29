@@ -215,3 +215,8 @@ export const getWorkflowWorkspace = () => request<import('../contracts').Workflo
 export const updateWorkflowDefinition = (id: import('../contracts').WorkflowId, input: { expectedRevision: number; enabled: boolean; idempotencyKey: string }) => request<import('../contracts').WorkflowDefinition>('/workflows/' + encodeURIComponent(id), input, 'PUT');
 export const runPromotionWorkflow = (input: { customerId: string; idempotencyKey: string }) => request<import('../contracts').WorkflowRunResult>('/workflows/promotion_recommendations/run', input);
 export const getShipmentRecoveryPreview = (customerId: string) => request<import('../contracts').ShipmentRecoveryPreview>('/workflows/shipment_recovery/preview?customerId=' + encodeURIComponent(customerId));
+
+export const getWorkflowJobs = () => request<import('../contracts').WorkflowJobList>('/workflow-jobs');
+export const getWorkflowJob = (id: string) => request<import('../contracts').WorkflowJobDetail>('/workflow-jobs/' + encodeURIComponent(id));
+export const retryWorkflowJob = (id: string, input: { expectedVersion: number; idempotencyKey: string }) => request<import('../contracts').WorkflowJobDetail>('/workflow-jobs/' + encodeURIComponent(id) + '/retry', input);
+export const cancelWorkflowJob = (id: string, input: { expectedVersion: number; idempotencyKey: string }) => request<import('../contracts').WorkflowJobDetail>('/workflow-jobs/' + encodeURIComponent(id) + '/cancel', input);
