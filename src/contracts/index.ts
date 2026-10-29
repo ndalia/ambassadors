@@ -427,6 +427,21 @@ export type AutomationReviewList = {
   total: number; limit: number; items: AutomationReviewItem[];
 };
 
+export type CustomerReplyContextPatch = Partial<Pick<Customer, 'preferredStyles' | 'preferredColors' | 'size' | 'budgetCents'> & { notes: string }>;
+export type CustomerReplyContextReceipt = {
+  id: ID; replyId: ID; replyVersion: number; customerId: ID;
+  previousContextRevision: number; contextRevision: number;
+  appliedFields: (keyof CustomerReplyContextPatch)[];
+  previousValues: CustomerReplyContextPatch; patch: CustomerReplyContextPatch;
+  appliedBy: ID; appliedAt: string;
+};
+export type CustomerReplyContextWorkspace = {
+  replyId: ID; replyVersion: number; customerId: ID;
+  current: Pick<Customer, 'preferredStyles' | 'preferredColors' | 'size' | 'budgetCents'> & { notes: string; revision: number };
+  receipt: CustomerReplyContextReceipt | null; canApply: boolean;
+  blockedReason: null | 'OPERATOR_REQUIRED' | 'ALREADY_APPLIED' | 'CONSENT_WITHDRAWN' | 'CONTACT_CHANGED' | 'FEATURE_DISABLED';
+};
+
 export type CustomerReplyResponseWorkspace = {
   replyId: ID;
   replyVersion: number;

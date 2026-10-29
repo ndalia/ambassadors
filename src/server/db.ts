@@ -17,7 +17,7 @@ export function getDb(): SupabaseClient {
   return client;
 }
 
-const codes = new Set(['NOT_FOUND', 'INVALID_INPUT', 'UNAUTHORIZED', 'CONSENT_REQUIRED', 'INSUFFICIENT_STOCK', 'STORE_FULFILLMENT_RULE_MISSING', 'APPROVAL_REQUIRED', 'CONFLICT', 'IDEMPOTENCY_REPLAY']);
+const codes = new Set(['NOT_CONFIGURED', 'NOT_FOUND', 'INVALID_INPUT', 'UNAUTHORIZED', 'CONSENT_REQUIRED', 'INSUFFICIENT_STOCK', 'STORE_FULFILLMENT_RULE_MISSING', 'APPROVAL_REQUIRED', 'CONFLICT', 'IDEMPOTENCY_REPLAY']);
 
 function credentialReplayDetails(value: unknown): { reason: 'CREDENTIAL_ALREADY_ISSUED'; receipt: Record<string, unknown> } | undefined {
   if (typeof value !== 'string') return undefined;
