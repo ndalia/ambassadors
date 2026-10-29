@@ -96,5 +96,76 @@ revoke all on all functions in schema ambassadors_local_feedback from public,ano
 grant execute on function ambassadors_local_feedback.workspace(text,text) to service_role;
 revoke all on function public.ambassadors_local_recommendation_feedback_get(text,text,text),public.ambassadors_local_recommendation_feedback_set(text,text,text,text,integer,text) from public,anon,authenticated;
 grant execute on function public.ambassadors_local_recommendation_feedback_get(text,text,text),public.ambassadors_local_recommendation_feedback_set(text,text,text,text,integer,text) to service_role;
+-- Trusted-server customer scoping only; canonical A2A guards own execution authority.
+create or replace function public.ambassadors_local_a2a_feedback_get(p_org text,p_customer text)
+returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
+begin
+  if p_org is distinct from 'northline' or p_customer is null then raise exception 'UNAUTHORIZED';end if;
+  perform 1 from public.customers where org_id=p_org and id=p_customer and consented for share;
+  if not found then raise exception 'UNAUTHORIZED';end if;
+  return ambassadors_local_feedback.workspace(p_org,p_customer);
+end $$;
+
+-- Local-only finalization extension; keep canonical response validation intact.
+create or replace function public.ambassadors_a2a_proposals_valid(
+  p_org text, p_customer text, p_input jsonb, p_response jsonb
+) returns boolean
+language plpgsql stable security invoker
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_budget integer;
+  v_proposals jsonb;
+begin
+  -- Customer SHARE lock is acquired by canonical advance before this call.
+  if current_setting('transaction_isolation') <> 'read committed' then return false; end if;
+  if jsonb_typeof(p_response) is distinct from 'object'
+     or (p_response - array['proposals','requiresCustomerApproval','simulated']) <> '{}'::jsonb
+     or p_response->'requiresCustomerApproval' is distinct from 'true'::jsonb
+     or p_response->'simulated' is distinct from 'true'::jsonb
+     or jsonb_typeof(p_response->'proposals') is distinct from 'array' then
+    return false;
+  end if;
+  v_proposals := p_response->'proposals';
+  if jsonb_array_length(v_proposals) > 3 then return false; end if;
+  select c.budget_cents into v_budget from public.customers c
+   where c.org_id = p_org and c.id = p_customer and c.consented;
+  if not found then return false; end if;
+  if (p_input->>'budgetCents')::integer > v_budget then return false; end if;
+  if exists (
+    select 1 from jsonb_array_elements(v_proposals) e(item)
+     where jsonb_typeof(e.item) is distinct from 'object'
+        or (e.item - array['productId','priceCents','rationale']) <> '{}'::jsonb
+        or jsonb_typeof(e.item->'productId') is distinct from 'string'
+        or coalesce(length(e.item->>'productId'), 0) not between 1 and 100
+        or jsonb_typeof(e.item->'priceCents') is distinct from 'number'
+        or coalesce(e.item->>'priceCents','') !~ '^[1-9][0-9]{0,7}$'
+        or jsonb_typeof(e.item->'rationale') is distinct from 'string'
+        or length(coalesce(e.item->>'rationale','')) not between 1 and 300
+        or not exists (
+          select 1 from public.products p
+           where p.org_id = p_org and p.id = e.item->>'productId'
+             and p.price_cents = case when coalesce(e.item->>'priceCents','') ~ '^[1-9][0-9]{0,7}$'
+               then (e.item->>'priceCents')::integer else -1 end
+             and p.price_cents <= (p_input->>'budgetCents')::integer
+             and p.price_cents <= v_budget
+             and exists (select 1 from public.inventory i
+               where i.org_id = p_org and i.product_id = p.id and i.qty > 0)
+        )
+  ) then return false; end if;
+  if (select count(distinct e.item->>'productId') from jsonb_array_elements(v_proposals) e(item))
+       <> jsonb_array_length(v_proposals) then
+    return false;
+  end if;
+  if exists (
+    select 1 from jsonb_array_elements(v_proposals) e(item)
+      join ambassadors_local_feedback.votes v on v.product_id = e.item->>'productId'
+     where v.org_id = p_org and v.customer_id = p_customer and v.value = 'not_for_me'
+  ) then return false; end if;
+  return true;
+end;
+$$;
+revoke all on function public.ambassadors_local_a2a_feedback_get(text,text),public.ambassadors_a2a_proposals_valid(text,text,jsonb,jsonb) from public,anon,authenticated;
+grant execute on function public.ambassadors_local_a2a_feedback_get(text,text),public.ambassadors_a2a_proposals_valid(text,text,jsonb,jsonb) to service_role;
 notify pgrst,'reload schema';
 commit;
