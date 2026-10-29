@@ -1,4 +1,5 @@
-import type { CustomerContextView, DemoPurchaseConsent, PortalOrderResult, Product, Result, WorkflowJobList } from '../../contracts';
+import type { ActionReceipt, CustomerContextView, DemoPurchaseConsent, PortalOrderResult, Product, Result, WorkflowJobList } from '../../contracts';
+import type { PortalOrderRequestEntry, PortalPurchaseJournal } from './portal-order-journal';
 import { ApiError, createIdempotencyKey } from '../api-client';
 
 async function portalRequest<T>(path: string, input?: unknown): Promise<T> {
@@ -20,7 +21,7 @@ export const getPortalCatalog = () => portalRequest<Product[]>('/catalog');
 export async function getPortalCatalogAvailability(customerId: string) {
   const result = await portalRequest<import('../../contracts').PortalCatalogAvailability>('/catalog-availability?customerId=' + encodeURIComponent(customerId));
   if (result.customerId !== customerId) throw new ApiError('UNAUTHORIZED', 'The availability snapshot does not match this customer.');
-  if (!Array.isArray(result.products) || !Number.isFinite(Date.parse(result.checkedAt)) || result.products.some((product) => typeof product.productId !== 'string' || typeof product.onlineAvailable !== 'boolean' || typeof product.storeAvailable !== 'boolean') || new Set(result.products.map((product) => product.productId)).size !== result.products.length) throw new ApiError('INVALID_RESPONSE', 'The store returned an unreadable availability snapshot.');
+  if (!Array.isArray(result.products) || (typeof result.checkedAt !== 'string' || !Number.isFinite(Date.parse(result.checkedAt))) || result.products.some((product) => typeof product.productId !== 'string' || typeof product.onlineAvailable !== 'boolean' || typeof product.storeAvailable !== 'boolean') || new Set(result.products.map((product) => product.productId)).size !== result.products.length) throw new ApiError('INVALID_RESPONSE', 'The store returned an unreadable availability snapshot.');
   return result;
 }
 export async function getPortalCustomer(customerId: string) {
@@ -37,6 +38,29 @@ export async function setPortalRecommendationFeedback(input: { customerId: strin
   await openPortalSession(input.customerId);
   const result = await portalRequest<import('../../contracts').RecommendationFeedbackWorkspace>('/recommendation-feedback', input);
   if (result.customerId !== input.customerId) throw new ApiError('INVALID_RESPONSE', 'The saved recommendation feedback did not match this customer.');
+  return result;
+}
+function validReceipt(receipt: ActionReceipt, productId: string, runId: string, totalCents: number): boolean {
+  return typeof receipt.id === 'string' && receipt.id.trim().length > 0 && receipt.id.length <= 200 && receipt.productId === productId && typeof receipt.runId === 'string' && receipt.runId.trim().length > 0 && receipt.runId === runId
+    && receipt.totalCents === totalCents && receipt.status === 'completed' && receipt.simulated === true && typeof receipt.completedAt === 'string' && Number.isFinite(Date.parse(receipt.completedAt))
+    && ['simulated_order', 'simulated_store_fulfillment'].includes(receipt.kind);
+}
+function validatePurchaseResult(result: PortalOrderResult, customerId: string, productId: string, maxPriceCents: number) {
+  const order = result.order, receipt = order.receipt, humanCase = order.humanCase;
+  if (typeof order.orderId !== 'string' || !order.orderId.trim() || typeof order.run.id !== 'string' || !order.run.id.trim() || order.run.customerId !== customerId || (order.run.state === 'completed'
+    ? !receipt || !Number.isSafeInteger(receipt.totalCents) || receipt.totalCents <= 0 || receipt.totalCents > maxPriceCents || !validReceipt(receipt, productId, order.run.id, receipt.totalCents)
+    : order.run.state !== 'needs_human' || Boolean(receipt) || !humanCase || humanCase.customerId !== customerId || humanCase.productId !== productId || humanCase.runId !== order.run.id)) throw new ApiError('INVALID_RESPONSE', 'The order result could not be verified for the approved customer, item and amount.');
+}
+export async function getPortalOrderRequestOutcome(entry: PortalOrderRequestEntry) {
+  const query = new URLSearchParams({ customerId: entry.customerId, productId: entry.productId, orderKey: entry.orderKey });
+  const result = await portalRequest<import('../../contracts').PortalOrderRequestOutcome>('/order-requests?' + query.toString());
+  const states = ['requested', 'running', 'needs_human', 'completed', 'failed'];
+  const current = result.current;
+  if (result.customerId !== entry.customerId || result.productId !== entry.productId || result.orderKey !== entry.orderKey || (typeof result.checkedAt !== 'string' || !Number.isFinite(Date.parse(result.checkedAt)))
+    || result.recordedState !== null && !states.includes(result.recordedState) || (result.recordedState === null) !== (current === null)
+    || current && (typeof current.orderId !== 'string' || !current.orderId.trim() || typeof current.runId !== 'string' || !current.runId.trim() || !states.includes(current.state) || !Number.isSafeInteger(current.totalCents) || current.totalCents <= 0
+      || (current.state === 'completed') !== Boolean(current.receipt) || result.recordedState === 'completed' && current.state !== 'completed'
+      || current.receipt && !validReceipt(current.receipt, entry.productId, current.runId, current.totalCents))) throw new ApiError('INVALID_RESPONSE', 'The saved order outcome does not match this customer, product and request.');
   return result;
 }
 export const createPortalConsent = (input: { customerId: string; productId: string; maxPriceCents: number; idempotencyKey: string }) => portalRequest<DemoPurchaseConsent>('/consents', input);
@@ -56,11 +80,14 @@ async function obtainPortalPurchaseConsent(pending: PortalPendingPurchase, issue
     throw reason;
   }
 }
-async function submitPortalPurchaseOrder(pending: PortalPendingPurchase, input: Parameters<typeof createPortalOrder>[0]): Promise<PortalOrderResult> {
+async function submitPortalPurchaseOrder(pending: PortalPendingPurchase, input: Parameters<typeof createPortalOrder>[0], journal?: PortalPurchaseJournal): Promise<PortalOrderResult> {
+  const entry = { customerId: input.customerId, productId: input.productId, orderKey: input.idempotencyKey };
+  journal?.beforeSubmit(entry);
   pending.orderSubmitted = true;
   try { return await createPortalOrder(input); }
   catch (reason) {
     if (reason instanceof ApiError && reason.code === 'CONSENT_REQUIRED') {
+      journal?.resolved(entry);
       pending.consent = undefined;
       pending.consentKey = createIdempotencyKey('shop-consent');
       pending.orderKey = createIdempotencyKey('shop-order');
@@ -69,14 +96,16 @@ async function submitPortalPurchaseOrder(pending: PortalPendingPurchase, input: 
     throw reason;
   }
 }
-export async function purchasePortalProduct(customerId: string, product: Product, confirmed: boolean, pending: PortalPendingPurchase): Promise<PortalOrderResult> {
+export async function purchasePortalProduct(customerId: string, product: Product, confirmed: boolean, pending: PortalPendingPurchase, journal?: PortalPurchaseJournal): Promise<PortalOrderResult> {
   if (!confirmed) throw new ApiError('CONSENT_REQUIRED', 'Confirm this purchase before placing the order.');
   await openPortalSession(customerId);
   await obtainPortalPurchaseConsent(pending, () => createPortalConsent({ customerId, productId: product.id, maxPriceCents: product.priceCents, idempotencyKey: pending.consentKey }));
   if (pending.consent!.customerId !== customerId || pending.consent!.productId !== product.id) throw new ApiError('UNAUTHORIZED', 'This approval belongs to another customer or item.');
-  const result = await submitPortalPurchaseOrder(pending, { customerId, productId: product.id, qty: 1, authorizationToken: pending.consent!.authorizationToken, idempotencyKey: pending.orderKey });
+  const result = await submitPortalPurchaseOrder(pending, { customerId, productId: product.id, qty: 1, authorizationToken: pending.consent!.authorizationToken, idempotencyKey: pending.orderKey }, journal);
   if (result.order.run.customerId !== customerId) throw new ApiError('UNAUTHORIZED', 'The order response does not match this customer.');
   if (result.workflowJobs?.some((job) => job.customerId !== customerId || job.orderId !== result.order.orderId)) throw new ApiError('UNAUTHORIZED', 'The workflow response does not match this customer and order.');
+  validatePurchaseResult(result, customerId, product.id, pending.consent!.maxPriceCents);
+  journal?.resolved({ customerId, productId: product.id, orderKey: pending.orderKey });
   return result;
 }
 
@@ -139,14 +168,16 @@ export async function approvePortalFulfillment(caseId: string, input: { customer
   return result;
 }
 export const createPortalRecoveryConsent = (id: string, input: { customerId: string; expectedVersion: number; idempotencyKey: string }) => portalRequest<DemoPurchaseConsent>('/recovery-offers/' + encodeURIComponent(id) + '/consents', input);
-export async function purchasePortalRecoveryOffer(customerId: string, offer: import('../../contracts').CustomerRecoveryOffer, confirmed: boolean, pending: PortalPendingPurchase): Promise<PortalOrderResult> {
+export async function purchasePortalRecoveryOffer(customerId: string, offer: import('../../contracts').CustomerRecoveryOffer, confirmed: boolean, pending: PortalPendingPurchase, journal?: PortalPurchaseJournal): Promise<PortalOrderResult> {
   if (!confirmed) throw new ApiError('CONSENT_REQUIRED', 'Approve this new one-item order before purchasing.');
   if (offer.customerId !== customerId) throw new ApiError('UNAUTHORIZED', 'This offer belongs to another customer.');
   if (!offer.canPurchase || offer.status !== 'approved' || Date.parse(offer.expiresAt) <= Date.now()) throw new ApiError('CONFLICT', offer.blockedReason ?? 'This offer is no longer available. Refresh the offers.');
   await openPortalSession(customerId);
   await obtainPortalPurchaseConsent(pending, () => createPortalRecoveryConsent(offer.id, { customerId, expectedVersion: offer.version, idempotencyKey: pending.consentKey }));
   if (pending.consent!.customerId !== customerId || pending.consent!.productId !== offer.product.id || pending.consent!.maxPriceCents !== offer.priceCents) throw new ApiError('CONFLICT', 'The approved item or total changed. Refresh the offers before approving again.');
-  const result = await submitPortalPurchaseOrder(pending, { customerId, productId: offer.product.id, qty: 1, authorizationToken: pending.consent!.authorizationToken, idempotencyKey: pending.orderKey });
+  const result = await submitPortalPurchaseOrder(pending, { customerId, productId: offer.product.id, qty: 1, authorizationToken: pending.consent!.authorizationToken, idempotencyKey: pending.orderKey }, journal);
   if (result.order.run.customerId !== customerId || result.order.receipt && (result.order.receipt.productId !== offer.product.id || result.order.receipt.totalCents !== offer.priceCents) || result.workflowJobs?.some((job) => job.customerId !== customerId || job.orderId !== result.order.orderId)) throw new ApiError('UNAUTHORIZED', 'The order response does not match the approved customer, item, and total.');
+  validatePurchaseResult(result, customerId, offer.product.id, offer.priceCents);
+  journal?.resolved({ customerId, productId: offer.product.id, orderKey: pending.orderKey });
   return result;
 }

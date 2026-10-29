@@ -1678,3 +1678,39 @@ in localStorage. On full reload, GET recovers an existing committed application;
 the database's unique reply application prevents fresh-key duplicate application.
 Do not silently adopt newer revisions after a conflict: show refreshed current
 values and require explicit review before another apply.
+
+### Storefront saved order outcomes (integrator-approved additive ADR, 2026-10-29)
+
+`GET /api/portal/order-requests` accepts exactly one each of `customerId`,
+`productId`, and `orderKey`, and returns `PortalOrderRequestOutcome` in the existing
+result envelope. The current portal customer must match; local-only and consent
+guards remain in force. The key is a correlation identifier, never purchase
+authority. No consent, order submission, workflow dispatch, provider call, lease,
+or business event is performed by this read.
+
+A private service-role RPC `ambassadors_local_portal_order_outcome` with
+`p_org,p_customer,p_product,p_key` reads one database snapshot. Resolve the exact
+organization/order_attempt mutation receipt and canonical order key, verify both
+customer and product and their run/order binding, then expose only recorded run
+state plus current order/run state, canonical total and optional action receipt.
+The original `needs_human` response remains historical if an operator later
+completes the order. Missing both records returns null recordedState/current;
+partial or inconsistent proof fails closed. Never infer that an absent result
+means the original request cannot still commit. No raw mutation payload, consent
+token, notes, or provider data is returned.
+
+Before either storefront purchase path submits its original order POST, retain
+only `{customerId,productId,orderKey}` in tab-scoped sessionStorage. Save no consent
+object, authorization token, name, profile data, price snapshot or response body.
+Bound the journal and validate its exact shape; storage failure prevents a new
+submission rather than silently dropping recovery. Existing callers may omit the
+optional journal callbacks; both storefront purchase paths supply them.
+
+After reload, saved requests offer a read-only check even if the product was
+removed or its price/stock changed. An unconfirmed request blocks a fresh
+storefront purchase of that product across regular and goodwill-offer paths;
+there is no discard/new-key bypass. A recorded result can clear its matching
+journal entry and display the current saved outcome. Refresh current history,
+availability and approvals separately. Cookie/customer changes and late responses
+cannot install another customer's result. This slice recovers recorded outcomes;
+it does not resume genuinely unrecorded commands or retain approval authority.

@@ -93,4 +93,12 @@ describe('local demo boot safety', () => {
     expect(repliesIndex).toBeGreaterThan(contextIndex);
     expect(applyIndex).toBeGreaterThan(repliesIndex);
   });
+
+  it('installs saved order outcome reads after the commerce and relationship helpers', () => {
+    const { calls } = run(['--reset-only'], { exists: true, initialized: true, tables: 1 });
+    const commerceIndex = calls.findIndex(call => call.input.includes('create or replace function public.ambassadors_order('));
+    const outcomeIndex = calls.findIndex(call => call.input.includes('function public.ambassadors_local_portal_order_outcome('));
+    expect(commerceIndex).toBeGreaterThanOrEqual(0);
+    expect(outcomeIndex).toBeGreaterThan(commerceIndex);
+  });
 });
