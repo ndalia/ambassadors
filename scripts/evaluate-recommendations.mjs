@@ -40,12 +40,12 @@ function prepareCase(evaluationCase, { customers, products }) {
   const signals = applyPurchaseSignals(customer, history, inventory);
   const eligibleInventory = signals.inventory.filter(item =>
     item.product.priceCents <= signals.customer.budgetCents && (item.onlineQty > 0 || item.storeQty > 0));
-  return { customer: signals.customer, inventory, eligibleInventory, purchased: new Set(history.map(item => item.productId)) };
+  return { customer: signals.customer, inventory, eligibleInventory, purchased: new Set(history.map(item => item.productId)), styleSources: signals.styleSources };
 }
 
 export function evaluateRecommendationCase(evaluationCase, data, recommendationsOverride) {
   const prepared = prepareCase(evaluationCase, data);
-  const ranked = rankRecommendations(prepared.customer, prepared.eligibleInventory);
+  const ranked = rankRecommendations(prepared.customer, prepared.eligibleInventory, [], prepared.styleSources);
   const recommendations = recommendationsOverride ?? ranked.recommendations;
   const rawById = new Map(prepared.inventory.map(item => [item.product.id, item]));
   const violations = [];
@@ -123,7 +123,7 @@ export function evaluateRecommendationFeedbackCase(evaluationCase, data) {
     if (!product) throw new Error(`Unknown feedback product ${vote.productId}`);
     return { product, value: vote.value };
   });
-  const ranked = rankRecommendations(prepared.customer, prepared.eligibleInventory, feedback);
+  const ranked = rankRecommendations(prepared.customer, prepared.eligibleInventory, feedback, prepared.styleSources);
   const rankedProductIds = ranked.recommendations.map(item => item.productId);
   const feedbackPoints = Object.fromEntries(ranked.provenance.map(item => [item.productId, item.scoreComponents.feedback]));
   const violations = [];

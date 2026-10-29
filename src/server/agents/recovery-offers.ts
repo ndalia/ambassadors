@@ -46,7 +46,7 @@ async function detail(principal: Principal, recoveryCase: RecoveryCase): Promise
     && item.product.color.toLowerCase() === original.color.toLowerCase()
     && Math.round(item.product.priceCents * 0.9) <= context.customer.budgetCents);
   // Rank at the quoted price, then return the untouched catalog product and explicit discounted quote.
-  const ranked = rankRecommendations(signals.customer, eligible.map(item => ({ ...item, product: { ...item.product, priceCents: Math.round(item.product.priceCents * 0.9) } })), feedback);
+  const ranked = rankRecommendations(signals.customer, eligible.map(item => ({ ...item, product: { ...item.product, priceCents: Math.round(item.product.priceCents * 0.9) } })), feedback, signals.styleSources);
   const matches: ShipmentRecoveryPreview['matches'] = ranked.provenance.slice(0, 3).map(item => {
     const product = eligible.find(row => row.product.id === item.productId)!.product;
     return { product, reason: `Same ${original.color} color as your ${original.name}. ${item.reason}`, score: item.score,

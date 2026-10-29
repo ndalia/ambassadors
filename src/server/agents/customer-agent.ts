@@ -354,17 +354,18 @@ async function proposalsCheckpoint(
   const signals = applyPurchaseSignals(scopedCustomer, history, allInventory);
   const inventory = signals.inventory.filter(({ product, onlineQty, storeQty }) =>
     product.priceCents <= customer.budgetCents && (onlineQty > 0 || storeQty > 0));
-  const { recommendations } = rankRecommendations(signals.customer, inventory, feedback);
+  const { recommendations } = rankRecommendations(signals.customer, inventory, feedback, signals.styleSources);
   const prices = new Map(inventory.map(({ product }) => [product.id, product.priceCents]));
   return {
     step: 'proposals_ready',
     ...base,
     proposals: {
-      proposals: recommendations.map(({ productId, reason }) => ({
-        productId,
-        priceCents: prices.get(productId)!,
-        rationale: reason,
-      })),
+      proposals: recommendations.map(({ productId, reason }) => {
+        const characters = Array.from(reason);
+        return { productId, priceCents: prices.get(productId)!,
+          // Canonical task checkpoints allow at most 500 characters per rationale.
+          rationale: characters.length > 500 ? characters.slice(0, 499).join('') + '…' : reason };
+      }),
       requiresCustomerApproval: true,
       simulated: true,
     },

@@ -517,3 +517,33 @@ captured for this browser proof, so no catalog hash comparison is claimed.
 Positive queued-worker behavior uses canonical SQL and controlled worker tests;
 this cycle did not initiate a new live phone delivery. Desktop/mobile screenshots
 were saved, temporary viewports/tabs removed and the original Manager role restored.
+
+## Cycle 31 — explain recommendation sources and ranking freshness
+
+Fresh first-party explanations distinguish saved or confirmed-memory preferences
+from affinities inferred from recorded purchase history. Internal source metadata
+does not alter ranking scores, feedback factors, product order, eligibility or the
+customer profile. Conversations shows successful client check times and explicit
+pending/error states while retaining the last good snapshot. Historical task and
+receipt explanations and external A2A public prose remain unchanged.
+
+Combined Node 24 verification passed 1,461 tests with 109 environment skips,
+production build, sequential typecheck and diff checks. Provenance coverage uses
+real context, task and recovery paths with repository transports mocked, including
+checkout/merchant history, positive/negative feedback, overlapping tags and absent
+catalog entries. Long ASCII and emoji-bearing task explanations pass the actual
+reasoning validator with an injected client and no provider request. The installed
+Zod validator counts code points; an initial UTF-16 review concern did not reproduce
+as an input rejection, so no extra production truncation was added. Astra cleared
+the exact combined implementation at e8c3027.
+
+On the original local runtime at that commit, Alex's context matched the captured
+baseline exactly for profile, revisions, history and all ten recommendations after
+removing explanation strings. Only prose changed, with purchase sources present.
+The actual Manager Conversations view showed explicit source labels, successful
+client check times and dated snapshots for other customers; the old current label
+was absent. The 1280px page had no horizontal overflow. A screenshot was saved and
+the temporary tab closed, retaining Manager/Alex. No workflow, model or message was
+started. GitHub CI job 123768497144 never started because of the account billing or
+spending restriction; the local checks above are the executed verification. No
+hosted deployment is claimed.

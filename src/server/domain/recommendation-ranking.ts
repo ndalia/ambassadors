@@ -15,6 +15,7 @@ export type RecommendationProvenance = {
 };
 
 export type RecommendationFeedbackSignal = { product: Product; value: RecommendationFeedbackValue };
+export type RecommendationStyleSources = { preferences: readonly string[]; purchases: readonly string[] };
 
 export function applyRecommendationFeedback(inventory: ProductStock[], feedback: RecommendationFeedbackSignal[]) {
   const excluded = new Set(feedback.filter(item => item.value === 'not_for_me').map(item => item.product.id));
@@ -39,7 +40,7 @@ export function applyRecommendationFeedback(inventory: ProductStock[], feedback:
   });
 }
 
-export function rankRecommendations(customer: Customer, inventory: ProductStock[], feedback: RecommendationFeedbackSignal[] = []): {
+export function rankRecommendations(customer: Customer, inventory: ProductStock[], feedback: RecommendationFeedbackSignal[] = [], styleSources?: RecommendationStyleSources): {
   recommendations: Recommendation[];
   provenance: RecommendationProvenance[];
 } {
@@ -57,7 +58,7 @@ export function rankRecommendations(customer: Customer, inventory: ProductStock[
       feedback: feedbackScore,
     };
     const score = Object.values(components).reduce((total, component) => total + component, 0);
-    const reason = [describeFit(styleMatches, colorMatch, withinBudget, product, onlineQty, storeQty), feedbackReason].filter(Boolean).join(' ');
+    const reason = [describeFit(styleMatches, colorMatch, withinBudget, product, onlineQty, storeQty, styleSources), feedbackReason].filter(Boolean).join(' ');
     return {
       product,
       score,
@@ -90,9 +91,13 @@ function describeFit(
   product: Product,
   onlineQty: number,
   storeQty: number,
+  styleSources?: RecommendationStyleSources,
 ): string {
   const fit: string[] = [];
-  if (styleMatches.length) fit.push(`matches your ${styleMatches.join(' and ')} style${styleMatches.length > 1 ? 's' : ''}`);
+  const preferenceMatches = styleSources ? styleMatches.filter(style => styleSources.preferences.includes(style)) : styleMatches;
+  const purchaseMatches = styleSources ? styleMatches.filter(style => !styleSources.preferences.includes(style) && styleSources.purchases.includes(style)) : [];
+  if (preferenceMatches.length) fit.push(`matches your ${preferenceMatches.join(' and ')} style${preferenceMatches.length > 1 ? 's' : ''}`);
+  if (purchaseMatches.length) fit.push(`shares ${purchaseMatches.length === 1 ? 'a style' : 'styles'} with items in your recorded purchase history (${purchaseMatches.join(', ')})`);
   if (colorMatch) fit.push(`comes in a preferred ${product.color} color`);
   if (withinBudget) fit.push('fits your budget');
   else fit.push('is above your budget');
