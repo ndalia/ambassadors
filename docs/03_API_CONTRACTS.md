@@ -1907,3 +1907,54 @@ remain historical proof. Existing checkout/journal/closure behavior is unchanged
 The storefront refreshes visible current-customer status without writes and ignores
 late responses after customer changes or unmount. Missing storage has no fixtures.
 All actions are read-only; no providers, events or arbitrary metrics are generated.
+
+## C30 ADR: named campaigns through the durable experience queue
+
+This additive local staff capability creates and queues a named, explicit
+audience through the existing customer-experience worker. The internal name is
+organizational text only; it is not a message template or model instruction.
+Legacy Fall Edit previews, simulated launch receipts and their routes remain
+unchanged and are not reinterpreted as messaging evidence.
+
+- `POST /api/v1/queued-campaigns` accepts exactly
+  `{name, customerIds, idempotencyKey}`. Trimmed name length is 1–120, without
+  control characters. Require 1–10 unique valid customer IDs; normalize their
+  order. Return `Result<QueuedCampaignReceipt>`.
+- `GET /api/v1/queued-campaigns` accepts no query and returns
+  `Result<QueuedCampaignList>`, with newest 20 campaigns and the exact total.
+- `GET /api/v1/queued-campaigns/:id` accepts no query and returns
+  `Result<QueuedCampaignDetail>` for the exact campaign.
+
+Derive staff actor, organization, transport readiness and bot digest on the
+server. Creation is one transaction: parent request lock, normalized replay
+comparison, full audience validation, then canonical customer-ID-order calls to
+the existing enqueue function with distinct server-derived child keys. Any
+invalid or active/unresolved member aborts every parent/child/event write.
+Ordinary policy skips remain recorded members. Do not lock existing command
+rows while holding customer locks. Queueing authorizes the existing worker to
+personalize and send eligible messages after commit; the HTTP action performs
+no model or provider call.
+
+The immutable creation receipt stores the original customer-to-command mapping.
+Exact replay returns that receipt before current eligibility checks; changed
+payloads conflict. Current outcomes are separate read snapshots, never rewritten
+creation receipts. Private parent/member tables use service-only RLS and grants,
+immutable records, restrictive command/customer references and a real organization
+FK so canonical reset truncation clears the entire graph. Reinstall preserves
+identity. Names and audience text do not enter model/provider inputs or public
+event metadata.
+
+Reads verify every original member against command organization, actor, customer,
+UUID and derived key; missing or contradictory proof fails the complete bounded
+read. Use the existing safe customer-experience DTO and effective provider proof
+in one coherent snapshot. UI counts prioritize `effectiveOutcome`, partition the
+exact audience, and never equate queued work or Telegram acceptance with reading,
+delivery or purchase. Reads neither enqueue nor reconcile state.
+
+The client saves initiating organization/actor plus the exact normalized body and
+key before submission. An unknown response freezes new submission and retains
+that request across reloads. Recovery requires the same actor, body and key;
+role switching, malformed responses and unavailable storage cannot clear the
+journal or create a fresh request. Member rows have inspection links, not resend
+or unrelated manual-experience controls. A new campaign is a separate explicit
+action. No dispatcher, draft CRUD or new hosted rollout is introduced.
