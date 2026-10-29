@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
 const m=vi.hoisted(()=>({rpc:vi.fn()}));
 vi.mock('../../src/server/db',()=>({ORG_ID:'northline',isDbConfigured:()=>true,rpc:m.rpc}));
+import { POST as reviewResponse } from '../../src/app/api/v1/customer-replies/[id]/response/review/route';
 import { GET,POST } from '../../src/app/api/v1/customer-replies/[id]/response/route';
 import { createOperatorReplyProcessor } from '../../src/server/notifications/operator-reply-telegram';
 import { issueSession } from '../../src/server/auth';
@@ -13,11 +14,12 @@ const token='123456789:'+'A'.repeat(40),botDigest=createHash('sha256').update(to
 const body={text:'  We can help with this.\n ',expectedReplyVersion:2,idempotencyKey:'operator-response-001'};
 const response={id:responseId,replyId:id,customerId:'maya',text:body.text,status:'running',createdBy:'operator_demo',createdAt:'2026-10-28T00:00:00Z',updatedAt:'2026-10-28T00:00:00Z',acceptedAt:null,reasonCode:null};
 const context={params:Promise.resolve({id})};
+const reviewState={version:0,status:'unreviewed',notes:null,reviewedBy:null,reviewedAt:null,canAcknowledge:false,blockedReason:'NOT_UNCERTAIN'};
 function request(payload?:unknown,role:'operator_demo'|'manager_demo'|'maya'='operator_demo'){
   return new Request(`${origin}/api/v1/customer-replies/${id}/response`,{method:payload?'POST':'GET',headers:{origin,cookie:issueSession(role).cookie.split(';')[0]!,...(payload?{'content-type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{})});
 }
 beforeEach(()=>{vi.resetAllMocks();for(const [key,value] of Object.entries({AMBASSADORS_AUTH_MODE:'local',AMBASSADORS_LOCAL_DEMO:'true',AMBASSADORS_LOCAL_TELEGRAM_ENABLED:'true',AMBASSADORS_OPERATOR_REPLIES_ENABLED:'true',AMBASSADORS_CUSTOMER_REPLIES_ENABLED:'true',AMBASSADORS_DURABLE_WORKFLOWS_ENABLED:'true',AMBASSADORS_APP_ORIGIN:origin,AMBASSADORS_SESSION_SECRET:'operator-response-test-secret-at-least-32-chars',TELEGRAM_BOT_TOKEN:token}))vi.stubEnv(key,value);
- m.rpc.mockImplementation(async(name:string)=>name.endsWith('_get')?{replyId:id,replyVersion:2,customerId:'maya',canRespond:true,blockedReason:null,response:{...response,chatId:'private',messageId:'501'}}:{...response,status:'queued',chatId:'private',messageId:'501'});
+ m.rpc.mockImplementation(async(name:string)=>name.endsWith('_get')?{replyId:id,replyVersion:2,customerId:'maya',canRespond:true,blockedReason:null,review:reviewState,response:{...response,chatId:'private',messageId:'501'}}:{...response,status:'queued',chatId:'private',messageId:'501'});
 });
 afterEach(()=>vi.unstubAllEnvs());
 describe('operator response HTTP boundary',()=>{
@@ -44,6 +46,39 @@ describe('operator response HTTP boundary',()=>{
  });
  it('surfaces source version/replay conflicts without another effect',async()=>{
   m.rpc.mockRejectedValueOnce(new AppError('CONFLICT','A response already exists.'));expect((await POST(request({...body,idempotencyKey:'another-response-key'}),context)).status).toBe(409);expect(m.rpc).toHaveBeenCalledOnce();
+ });
+});
+describe('manager investigation acknowledgment',()=>{
+ const reviewBody={expectedReviewVersion:0,notes:'  Investigated the uncertain provider outcome.  ',idempotencyKey:'response-review-001'};
+ const uncertainWorkspace={replyId:id,replyVersion:2,customerId:'maya',canRespond:false,blockedReason:'RESPONSE_EXISTS',response:{...response,status:'needs_attention',reasonCode:'PROVIDER_OUTCOME_UNKNOWN'},
+  review:{...reviewState,canAcknowledge:true,blockedReason:null}};
+ function saved(){return{...uncertainWorkspace,review:{version:1,status:'acknowledged',notes:reviewBody.notes.trim(),reviewedBy:'manager_demo',reviewedAt:'2026-10-28T00:01:00Z',canAcknowledge:false,blockedReason:'ALREADY_ACKNOWLEDGED'},chatId:'private destination',providerEvidence:'private proof'};}
+ it('records only trimmed manager review with separate version and no provider configuration',async()=>{
+  for(const flag of ['AMBASSADORS_OPERATOR_REPLIES_ENABLED','AMBASSADORS_LOCAL_TELEGRAM_ENABLED','AMBASSADORS_CUSTOMER_REPLIES_ENABLED','AMBASSADORS_DURABLE_WORKFLOWS_ENABLED'])vi.stubEnv(flag,'false');
+  vi.stubEnv('TELEGRAM_BOT_TOKEN','');m.rpc.mockResolvedValue(saved());
+  const result=await reviewResponse(request(reviewBody,'manager_demo'),context);expect(result.status).toBe(200);const data=(await result.json()).data;
+  expect(data.response.status).toBe('needs_attention');expect(data.review).toMatchObject({version:1,status:'acknowledged',notes:reviewBody.notes.trim()});expect(data.canRespond).toBe(false);
+  expect(JSON.stringify(data)).not.toMatch(/private destination|private proof|chatId|providerEvidence/);
+  expect(m.rpc).toHaveBeenCalledExactlyOnceWith('ambassadors_local_customer_reply_response_review',{p_org:'northline',p_actor:'manager_demo',p_reply:id,p_expected_review_version:0,p_notes:reviewBody.notes.trim(),p_key:reviewBody.idempotencyKey});
+ });
+ it('rejects operator/customer roles and malformed review bodies before the RPC',async()=>{
+  for(const role of ['operator_demo','maya'] as const)expect((await reviewResponse(request(reviewBody,role),context)).status).toBe(403);
+  for(const invalid of [{...reviewBody,expectedReviewVersion:1},{...reviewBody,notes:'short'},{...reviewBody,retry:true}])expect((await reviewResponse(request(invalid,'manager_demo'),context)).status).toBe(400);
+  const req=request(reviewBody,'manager_demo'),headers=new Headers(req.headers);headers.set('origin','https://evil.invalid');expect((await reviewResponse(new Request(req,{headers}),context)).status).toBe(403);
+  expect(m.rpc).not.toHaveBeenCalled();
+ });
+ it('preserves exact replay snapshots and surfaces changed-command or known-proof conflicts',async()=>{
+  m.rpc.mockResolvedValue(saved());const first=(await (await reviewResponse(request(reviewBody,'manager_demo'),context)).json()).data;
+  const replay=(await (await reviewResponse(request(reviewBody,'manager_demo'),context)).json()).data;expect(replay).toEqual(first);
+  m.rpc.mockRejectedValueOnce(new AppError('CONFLICT','Terminal evidence committed first.'));expect((await reviewResponse(request(reviewBody,'manager_demo'),context)).status).toBe(409);
+  m.rpc.mockRejectedValueOnce(new AppError('CONFLICT','Review command changed.'));expect((await reviewResponse(request({...reviewBody,notes:'Different manager investigation notes.'},'manager_demo'),context)).status).toBe(409);
+  expect(m.rpc.mock.calls.every(call=>call[0]==='ambassadors_local_customer_reply_response_review')).toBe(true);
+ });
+ it('retains review metadata and projects terminal evidence supplied by public workspace reads',async()=>{
+  m.rpc.mockResolvedValue({...saved(),response:{...response,status:'accepted',acceptedAt:'2026-10-28T00:02:00Z'},review:{...saved().review,blockedReason:'OUTCOME_KNOWN'}});
+  const workspace=(await (await GET(request(undefined,'manager_demo'),context)).json()).data;expect(workspace.response.status).toBe('accepted');expect(workspace.review.status).toBe('acknowledged');expect(workspace.review.canAcknowledge).toBe(false);expect(workspace.review.blockedReason).toBe('OUTCOME_KNOWN');
+  m.rpc.mockResolvedValue({...uncertainWorkspace,review:{...reviewState,canAcknowledge:true,blockedReason:null,privateEvidence:'never public'}});
+  const operator=(await (await GET(request(),context)).json()).data;expect(operator.review.canAcknowledge).toBe(false);expect(operator.review.blockedReason).toBe('MANAGER_REQUIRED');expect(JSON.stringify(operator)).not.toContain('never public');
  });
 });
 function fixture(fetchImpl?:typeof fetch){

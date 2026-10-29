@@ -91,7 +91,7 @@ declare v_result jsonb;begin
   ), attention_rows as (
     select 0 priority,'operator_response'::text kind,r.id,r.customer_id,r.reply_id reference_id,q.status reply_status,'needs_attention'::text status,
       case when r.reason_code in ('SOURCE_UNAVAILABLE','CONTACT_CHANGED','CONSENT_WITHDRAWN','MESSAGING_DISABLED','TRANSPORT_DISABLED','PROVIDER_REJECTED','PROVIDER_OUTCOME_UNKNOWN','LEASE_EXPIRED_BEFORE_SEND','LEASE_EXPIRED_AFTER_RESERVATION') then r.reason_code else null end reason_code,r.created_at
-      from unresolved_responses r join replies q on q.id=r.reply_id and q.customer_id=r.customer_id where r.status='needs_attention'
+      from unresolved_responses r join replies q on q.id=r.reply_id and q.customer_id=r.customer_id where r.status='needs_attention' and not exists(select 1 from ambassadors_local_replies.response_reviews v where v.response_id=r.id)
     union all
     select 1,'incoming_reply',q.id,q.customer_id,q.id,q.status,q.status,null,q.received_at from replies q where q.status in ('open','reviewed')
     union all
@@ -111,7 +111,8 @@ declare v_result jsonb;begin
       'recoveryPurchasesCompleted',(select count(distinct o.id) from ambassadors_local_recovery.offers o join completed c on c.id=o.redemption_order_id and c.receipt_id=o.redemption_receipt_id and c.customer_id=o.customer_id where o.org_id=p_org and o.status='redeemed' and c.created_at between a.window_start and a.as_of)),
     'backlog',jsonb_build_object('unresolvedReplies',(select count(*) from replies where status in ('open','reviewed')),
       'pendingResponses',(select count(*) from unresolved_responses where status in ('queued','running')),
-      'responseAttention',(select count(*) from unresolved_responses where status='needs_attention'),
+      'responseAttention',(select count(*) from unresolved_responses r where status='needs_attention' and not exists(select 1 from ambassadors_local_replies.response_reviews v where v.response_id=r.id)),
+      'acknowledgedResponseUncertainty',(select count(*) from unresolved_responses r where status='needs_attention' and exists(select 1 from ambassadors_local_replies.response_reviews v where v.response_id=r.id)),
       'pendingRecoveryApprovals',(select count(*) from proposed),
       'fulfillmentCases',(select count(*) from fulfillment)),
     'attention',coalesce((select jsonb_agg(jsonb_build_object('kind',kind,'id',id,'customerId',customer_id,'customerName',customer_name,'referenceId',reference_id,

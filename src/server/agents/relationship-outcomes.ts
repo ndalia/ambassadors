@@ -14,7 +14,7 @@ const attention = z.object({ kind:z.enum(['incoming_reply','operator_response','
 const outcomes = z.object({ asOf:timestamp,windowStart:timestamp,periodHours:z.literal(24),
   sales:z.object({completedOrders:count}),marketing:z.object({promotionsAccepted:count,followupsAccepted:count}),
   support:z.object({repliesReceived:count,repliesResolved:count,operatorRepliesAccepted:count,recoveryPurchasesCompleted:count}),
-  backlog:z.object({fulfillmentCases:count,unresolvedReplies:count,pendingResponses:count,responseAttention:count,pendingRecoveryApprovals:count}),
+  backlog:z.object({fulfillmentCases:count,unresolvedReplies:count,pendingResponses:count,responseAttention:count,acknowledgedResponseUncertainty:count,pendingRecoveryApprovals:count}),
   attention:z.array(attention).max(5) }).refine(value=>Date.parse(value.asOf)-Date.parse(value.windowStart)===24*60*60*1000);
 
 export async function getRelationshipOutcomes(principal: Principal): Promise<RelationshipOutcomes> {
