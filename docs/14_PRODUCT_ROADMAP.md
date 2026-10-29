@@ -575,5 +575,8 @@ Actual HTTP against the original local runtime denied the other staff actor with
 403 and missing expected actor with 400. Two matching-actor replays returned the
 exact previously retained skipped command. Full command, audit-event, order,
 model-receipt and workflow-job table fingerprints stayed unchanged. No new
-command, model or message was created. Independent review is pending; hosted
-deployment is outside this verification.
+command, model or message was created. The proof passed again on final source
+a491320. Astra cleared that exact implementation after the adopted-key repair.
+GitHub CI job 123773943414 never started due to the account billing/spending
+restriction, independently of the passing local checks. Hosted deployment is
+outside this verification.
