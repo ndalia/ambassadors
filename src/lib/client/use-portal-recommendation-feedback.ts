@@ -1,12 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CustomerContextView, RecommendationFeedbackValue, RecommendationFeedbackWorkspace } from '../../contracts';
+import type { CustomerContextView, Product, RecommendationFeedbackValue, RecommendationFeedbackWorkspace } from '../../contracts';
 import { ApiError, createIdempotencyKey, errorMessage, isUncertainMutationError } from '../api-client';
-import { getPortalCustomer, getPortalRecommendationFeedback, setPortalRecommendationFeedback } from './portal-api';
+import { getPortalCatalog, getPortalCustomer, getPortalRecommendationFeedback, setPortalRecommendationFeedback } from './portal-api';
 
 type Command = Parameters<typeof setPortalRecommendationFeedback>[0];
-export function usePortalRecommendationFeedback(customerId: string, enabled: boolean, blocked: boolean, onContext: (view: CustomerContextView) => void) {
+export function usePortalRecommendationFeedback(customerId: string, enabled: boolean, blocked: boolean, onContext: (view: CustomerContextView) => void, onCatalog: (products: Product[]) => void) {
   const [workspace, setWorkspace] = useState<RecommendationFeedbackWorkspace | null>(null);
   const [available, setAvailable] = useState<boolean | null>(null);
   const [ready, setReady] = useState(false);
@@ -23,6 +23,7 @@ export function usePortalRecommendationFeedback(customerId: string, enabled: boo
   const currentCustomer = useRef(customerId); currentCustomer.current = customerId;
   const blockedNow = useRef(blocked); blockedNow.current = blocked;
   const onContextNow = useRef(onContext); onContextNow.current = onContext;
+  const onCatalogNow = useRef(onCatalog); onCatalogNow.current = onCatalog;
   const busyNow = useRef(false);
   const readOwner = useRef<object | null>(null);
   const keys = useRef(new Map<string, string>());
@@ -31,10 +32,10 @@ export function usePortalRecommendationFeedback(customerId: string, enabled: boo
     const request = ++sequence.current; const owner = {}; readOwner.current = owner; setRefreshing(true);
     if (explicit) setReady(false);
     try {
-      const [feedback, context] = await Promise.all([getPortalRecommendationFeedback(customerId), getPortalCustomer(customerId)]);
+      const [feedback, context, catalog] = await Promise.all([getPortalRecommendationFeedback(customerId), getPortalCustomer(customerId), getPortalCatalog()]);
       if (!active.current || currentCustomer.current !== customerId || request !== sequence.current) return;
       if (feedback.revision !== context.feedbackRevision) throw new ApiError('CONFLICT', 'Your choices and personal edit changed while loading. Refresh your edit to see them together.');
-      setWorkspace(feedback); onContextNow.current(context); setAvailable(true); setReady(true); setReadError(null); setAwaitingRank(false);
+      setWorkspace(feedback); onContextNow.current(context); onCatalogNow.current(catalog); setAvailable(true); setReady(true); setReadError(null); setAwaitingRank(false);
     } catch (reason) {
       if (!active.current || currentCustomer.current !== customerId || request !== sequence.current) return;
       setReady(false);

@@ -5,7 +5,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ role: 'operator', push: vi.fn(), selectWorkspaceRole: vi.fn(), selectCustomer: vi.fn() }));
 vi.mock('next/navigation', () => ({ usePathname: () => '/customers', useRouter: () => ({ push: mocks.push }) }));
 vi.mock('@/components/DemoSessionProvider', () => ({ useDemoSession: () => ({
-  workspaceRole: mocks.role, selectedCustomerId: 'priya', customers: [{ id: 'priya', name: 'Priya Shah' }], busy: false, restoring: false, error: null,
+  persona: mocks.role === 'manager' ? 'manager_demo' : 'operator_demo', workspaceRole: mocks.role, selectedCustomerId: 'priya', customers: [{ id: 'priya', name: 'Priya Shah' }], busy: false, restoring: false, error: null,
   selectWorkspaceRole: mocks.selectWorkspaceRole, selectCustomer: mocks.selectCustomer,
 }) }));
 import { DemoPersonaPicker } from '../../src/components/DemoPersonaPicker';

@@ -64,4 +64,23 @@ describe('local demo boot safety', () => {
     expect(enabled({ AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED:'false', AMBASSADORS_ZAPIER_TOKEN:'x'.repeat(32) })).toBe(false);
     expect(source).toContain('AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED: String(zapierOrderEventsEnabled)');
   });
+
+  it('installs catalog storage after context and keeps its enablement independent', () => {
+    const { calls } = run(['--reset-only'], { exists: true, initialized: true, tables: 1 });
+    const contextIndex = calls.findIndex(call => call.input.includes('create schema if not exists ambassadors_local_context'));
+    const catalogIndex = calls.findIndex(call => call.input.includes('create schema if not exists ambassadors_local_catalog'));
+    expect(contextIndex).toBeGreaterThanOrEqual(0);
+    expect(catalogIndex).toBeGreaterThan(contextIndex);
+    const source = readFileSync(script, 'utf8');
+    const expression = source.match(/const zapierCatalogUpdatesEnabled = ([\s\S]*?);/)?.[1];
+    expect(expression).toBeTruthy();
+    const enabled = new Function('localEnv', `return (${expression});`) as (env: Record<string, string>) => boolean;
+    const credential = { AMBASSADORS_ZAPIER_TOKEN: 'x'.repeat(32) };
+    expect(enabled({ ...credential, AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED: 'true', AMBASSADORS_ZAPIER_CUSTOMER_UPDATES_ENABLED: 'false', AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED: 'false' })).toBe(true);
+    expect(enabled({ ...credential, AMBASSADORS_ZAPIER_CUSTOMER_UPDATES_ENABLED: 'true', AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED: 'true' })).toBe(false);
+    expect(enabled({ ...credential, AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED: 'false' })).toBe(false);
+    expect(enabled({ AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED: 'true', AMBASSADORS_ZAPIER_TOKEN: 'short' })).toBe(false);
+    expect(enabled({ AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED: 'true', AMBASSADORS_ZAPIER_TOKEN: ' ' + 'x'.repeat(32) })).toBe(false);
+    expect(source).toContain('AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED: String(zapierCatalogUpdatesEnabled)');
+  });
 });

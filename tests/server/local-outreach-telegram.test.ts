@@ -311,7 +311,30 @@ describe('local Telegram outreach', () => {
     f.api.getUpdates.mockResolvedValueOnce([{ update_id: 22, callback_query: { id: 'forged', data: 'a2.invalid',
       from: { id: 987654321 }, message: { message_id: 9001, chat: { id: 987654321 } } } }]);
     await expect(f.service.pollCallbacks()).resolves.toEqual({ actionsProcessed: 0, offset: 23 });
-    expect(f.api.answerCallbackQuery).toHaveBeenCalledWith(expect.anything(), 'forged', 'This action is not available.');
+    expect(f.api.answerCallbackQuery).toHaveBeenCalledWith(expect.anything(), 'forged', 'This button is unavailable or has expired. Open Ambassadors for a fresh recommendation.');
+    expect(f.applyFeedback).not.toHaveBeenCalled();
+    expect(f.advanceTask).not.toHaveBeenCalled();
+    expect(f.cancelTask).not.toHaveBeenCalled();
+  });
+
+  it('explains expired product buttons without refreshing, sending, or recording feedback', async () => {
+    const f = fixture(task, true);
+    await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'expired-product-send' });
+    const callbackData = f.api.sendPhoto.mock.calls[0]![3][0]![0]!.callback_data;
+    f.store.resolveProductCallback.mockRejectedValueOnce(new AppError('NOT_FOUND', 'Missing product callback.'));
+    vi.clearAllMocks();
+    f.api.getUpdates.mockResolvedValueOnce([{ update_id: 24, callback_query: { id: 'expired-product', data: callbackData,
+      from: { id: 987654321 }, message: { message_id: 9002, chat: { id: 987654321 } } } }]);
+    await expect(f.service.pollCallbacks()).resolves.toEqual({ actionsProcessed: 0, offset: 25 });
+    expect(f.api.answerCallbackQuery).toHaveBeenCalledWith(expect.anything(), 'expired-product', 'This button is unavailable or has expired. Open Ambassadors for a fresh recommendation.');
+    expect(f.applyFeedback).not.toHaveBeenCalled();
+    expect(f.advanceTask).not.toHaveBeenCalled();
+    expect(f.cancelTask).not.toHaveBeenCalled();
+    expect(f.api.sendMessage).not.toHaveBeenCalled();
+    expect(f.api.sendPhoto).not.toHaveBeenCalled();
+    expect(f.api.editMessageCaption).not.toHaveBeenCalled();
+    expect(f.store.reserve).not.toHaveBeenCalled();
+    expect(f.store.childReserve).not.toHaveBeenCalled();
   });
 
   it('applies a signed callback only through the current version-checked A2UI action', async () => {

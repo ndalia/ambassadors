@@ -919,7 +919,7 @@ async function processCallback(config: TelegramConfig, query: NonNullable<Telegr
       isProductCallback = true;
     } catch (productError) {
       if (!(productError instanceof AppError) || productError.code !== 'NOT_FOUND') throw productError;
-      await answer('This action is not available.');
+      await answer('This button is unavailable or has expired. Open Ambassadors for a fresh recommendation.');
       return false;
     }
   }

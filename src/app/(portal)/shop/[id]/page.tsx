@@ -37,7 +37,7 @@ export default function CustomerStorefront() {
   const pending = useRef(new Map<string, PortalPendingPurchase>());
   const receiptPanel = useRef<HTMLElement | null>(null);
   const feedbackBlocked = loading || purchasing || Boolean(selected) || savingPreferences;
-  const feedback = usePortalRecommendationFeedback(id, !loading && context?.customer.id === id, feedbackBlocked, setContext);
+  const feedback = usePortalRecommendationFeedback(id, !loading && context?.customer.id === id, feedbackBlocked, setContext, setCatalog);
 
   useEffect(() => {
     let active = true;
