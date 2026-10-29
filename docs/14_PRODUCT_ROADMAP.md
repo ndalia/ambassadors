@@ -642,8 +642,18 @@ and expired-memory calls, scope/role/consent selection, safe projection, reinsta
 and unchanged state fingerprints. The dedicated database was removed. This is
 single-statement observation evidence, not a concurrent execution guarantee.
 
-Integrated Node 24 verification passed 1,548 tests with 109 environment skips,
+Independent review reproduced an inspector-close regression with the real
+delivery component: closing released a busy flag while an explicit send was
+still pending. Guards now follow actual request completion across close or
+in-page scope changes, while late receipt UI stays fenced. A mounted held-send
+test failed before repair and passes afterward; no broader reload or global
+legacy-send durability claim is made.
+
+Integrated Node 24 verification passed 1,551 tests with 109 environment skips,
 production build, sequential typecheck and diff check. Astra cleared the frozen
-backend/contract patch. Combined UI review, guarded local reader installation and
-actual read-only runtime verification are pending. No provider call or new live
-customer workflow has been initiated for this cycle.
+backend/contract patch. The guarded local reader installed twice with the same
+function identity/definition; seventeen relevant table counts and fingerprints
+stayed unchanged. Actual primary READ ONLY execution and service-only grants
+passed. Combined UI re-review and actual read-only HTTP/browser verification are
+pending. No provider call or new live customer workflow has been initiated for
+this cycle.

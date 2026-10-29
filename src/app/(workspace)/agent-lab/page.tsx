@@ -124,7 +124,7 @@ export default function AgentLab() {
     } finally { if (active()) setLoading(false); }
   }, [customerId, agentScope, inspection, inspecting, managedExperience?.taskId, managedExperience?.version]);
 
-  useEffect(() => { if (inspecting) void load(); else { setLoading(false); setBusy(false); setReasoningBusy(false); setTransportBusy(false); } }, [load, inspecting]);
+  useEffect(() => { if (inspecting) void load(); else setLoading(false); }, [load, inspecting]);
 
   useEffect(() => {
     if (!inspecting || !customerId || !task || task.state === 'canceled' || busy || reasoningBusy || transportBusy) return;
@@ -185,7 +185,7 @@ export default function AgentLab() {
       if (result.data.customerId !== currentTask.customerId || result.data.taskId !== currentTask.id || result.data.taskVersion !== currentTask.version) throw new Error('The analysis does not match this customer task.');
       setReasonings((current) => ({ ...current, [currentTask.id]: result.data }));
     } catch (reason) { if (active()) setReasoningError(errorMessage(reason)); }
-    finally { if (active()) setReasoningBusy(false); }
+    finally { setReasoningBusy(false); }
   }
 
   async function run(action: 'start' | 'create' | 'advance' | 'cancel') {
@@ -230,7 +230,7 @@ export default function AgentLab() {
       }
       if (action !== 'create' && action !== 'cancel' && result.data.state === 'input_required') await generateReasoning(result.data);
     } catch (reason) { if (active()) setError(errorMessage(reason)); }
-    finally { if (active()) setBusy(false); }
+    finally { setBusy(false); }
   }
 
   async function actOnSurface(input: CustomerTaskActionInput) {
@@ -247,7 +247,7 @@ export default function AgentLab() {
       if (!active()) return;
       setSurfaces((current) => ({ ...current, [customerId]: rendered.data }));
     } catch (reason) { if (active()) setError(errorMessage(reason)); }
-    finally { if (active()) setBusy(false); }
+    finally { setBusy(false); }
   }
 
   const stepIndex = task?.checkpoint.step === 'proposals_ready' ? 2 : task?.checkpoint.step === 'profile_loaded' ? 1 : 0;
@@ -320,7 +320,7 @@ export default function AgentLab() {
         </section>
       </div>
       {inspecting && task && reasoningRequired && <CustomerReasoningPanel reasoning={reasoning} products={products} busy={reasoningBusy} disabled={!inspecting || managedReadOnly || busy || transportBusy || switching} error={reasoningError} onGenerate={() => generateReasoning(task)} />}
-      {inspecting && task && !managedReadOnly && (!reasoningRequired || reasoning?.status === 'ready') && <TelegramDeliveryPanel key={task.id + '-v' + task.version + '-ai-' + (reasoning?.id ?? 'none') + '-' + (reasoning?.status ?? 'none')} task={task} sessionScope={persona ?? undefined} customerScope={agentScope} customerName={brain?.profile.name.split(' ')[0] ?? customerId} disabled={busy || reasoningBusy || loading || switching} onBusyChange={(value) => { if (currentInspection.current === inspection) setTransportBusy(value); }} />}
+      {inspecting && task && !managedReadOnly && (!reasoningRequired || reasoning?.status === 'ready') && <TelegramDeliveryPanel key={task.id + '-v' + task.version + '-ai-' + (reasoning?.id ?? 'none') + '-' + (reasoning?.status ?? 'none')} task={task} sessionScope={persona ?? undefined} customerScope={agentScope} customerName={brain?.profile.name.split(' ')[0] ?? customerId} disabled={busy || reasoningBusy || loading || switching || transportBusy} onBusyChange={setTransportBusy} />}
       {draft && <section className="panel outreach-panel"><div className="panel-heading"><div><div className="eyebrow">PERSONALIZED OUTREACH</div><h2>A message for {brain?.profile.name.split(' ')[0]}</h2></div><span className="tag">Personalized message</span></div>
 
         <div className="outreach-analysis"><div><strong>Why this customer</strong><p>Style: {draft.analysis.preferredStyles.join(', ')}. Colors: {draft.analysis.preferredColors.join(', ')}. Budget: ${(draft.analysis.budgetCents / 100).toFixed(0)}.</p></div><div><strong>Why this product</strong><p>{draft.analysis.productName} · ${(draft.analysis.priceCents / 100).toFixed(2)}. {draft.analysis.rationale}</p></div></div>

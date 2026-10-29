@@ -127,3 +127,7 @@ validated timestamps, pending/error snapshots, stale-scope rejection and no
 overlapping/hidden-tab polling. Automatic preview rendering must not call the
 legacy brain/task/surface/reasoning/outreach chain. Explicit inspection retains
 historical access; closing or changing scope stops its polling and late chains.
+Mount the real delivery panel with an unmanaged legacy task, dispatch a held send
+and close inspection. Start experience must remain disabled until that request
+settles. New customer/role delivery controls must remain blocked too, and the old
+completion must not paint its receipt into the new scope.

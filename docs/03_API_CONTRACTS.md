@@ -2110,3 +2110,8 @@ historical details remain explicitly accessible with their receipt/version proof
 merely collapsing rendered components is insufficient to prevent their effects.
 This preserves the existing canonical inspection behavior without invoking its
 agent initialization or expiry normalization merely to render a fresh preview.
+Explicit-action busy guards survive inspector closure or a scope switch until
+the original request actually settles. Unmounting a delivery panel must not
+release a still-pending send or enable another workflow through a different key.
+This is an in-page pending-request guard, not new reload durability or a global
+legacy-provider reconciliation protocol.
