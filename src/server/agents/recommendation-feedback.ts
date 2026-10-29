@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { RecommendationFeedbackWorkspace } from '../../contracts';
 import type { Principal } from '../auth';
+import type { ExternalAgentPrincipal } from '../policies/external-agent';
 import { isDbConfigured, ORG_ID, rpc } from '../db';
 import { AppError } from '../errors';
 import { id, idempotencyKey } from '../validation';
@@ -32,6 +33,16 @@ function view(value: unknown, customer: string, mutation = false): Recommendatio
 export async function getRecommendationFeedback(principal: Principal, customerId: string): Promise<RecommendationFeedbackWorkspace> {
   access(principal, id.parse(customerId));
   return view(await rpc('ambassadors_local_recommendation_feedback_get', { p_org: ORG_ID, p_actor: principal.actorId, p_customer: customerId }), customerId);
+}
+// Internal personalization read; checkpoint authority remains with the A2A executor.
+export async function getExternalAgentRecommendationFeedback(principal: ExternalAgentPrincipal): Promise<RecommendationFeedbackWorkspace> {
+  if (!principal || principal.orgId !== ORG_ID || principal.actorId !== 'personal_agent_demo' || !id.safeParse(principal.customerId).success) {
+    throw new AppError('UNAUTHORIZED', 'This recommendation feedback is outside the delegated customer scope.');
+  }
+  if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) {
+    throw new AppError('NOT_CONFIGURED', 'Recommendation feedback requires the configured local database.');
+  }
+  return view(await rpc('ambassadors_local_a2a_feedback_get', { p_org: principal.orgId, p_customer: principal.customerId }), principal.customerId);
 }
 export async function setRecommendationFeedback(principal: Principal, input: z.infer<typeof recommendationFeedbackInput>): Promise<RecommendationFeedbackWorkspace> {
   access(principal, input.customerId, true);

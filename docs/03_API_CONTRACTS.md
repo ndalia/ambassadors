@@ -1907,3 +1907,48 @@ remain historical proof. Existing checkout/journal/closure behavior is unchanged
 The storefront refreshes visible current-customer status without writes and ignores
 late responses after customer changes or unmount. Missing storage has no fixtures.
 All actions are read-only; no providers, events or arbitrary metrics are generated.
+
+## C29 ADR: local external-agent feedback personalization
+
+Integrator-approved local-only extension; no HTTP endpoint, external feedback
+resource, grant capability, request field, fingerprint or A2A DTO is added.
+A service-role-only internal RPC ambassadors_local_a2a_feedback_get(p_org,p_customer)
+reads the private feedback workspace for a currently consented local customer.
+Its arguments come only from the transport-verified ExternalAgentPrincipal.
+It is trusted-server customer scoping, NOT active-lease authorization. Never cast
+the agent to a first-party customer/staff Principal or fabricate p_actor.
+Existing request/delegation authority checks and canonical lease/version/fence
+checks remain responsible for execution authority. Hosted mode does not call this
+local dependency or change its previous recommendation behavior. In local mode,
+missing configuration/RPC, malformed workspace or foreign ownership fails closed;
+there is no baseline fallback on storage failure.
+
+Read feedback only for fresh proposal generation, after the profile checkpoint's
+pause path. Full catalog products supply feedback anchors; candidates retain the
+existing delegated budget/current-stock filtering and authorized profile inputs.
+Requested styles remain ranking inputs, not a new hard product-tag policy.
+Positive weights are a generation snapshot, with no feedback-revision CAS claim.
+All disliked candidates produce a valid empty proposal array, not a fallback.
+
+Local wire rationales are constructed separately from private ranker reasons:
+short ordinary candidate-fit/budget/availability text, 1..300 Unicode characters.
+Never serialize raw votes/workspace/revision/scores or liked-anchor names, even
+inside a truncated explanation. Check both emitted artifacts and persisted task
+snapshots. No order or purchase approval is created.
+
+The guarded local feedback SQL owner overrides ambassadors_a2a_proposals_valid
+only after auditing all execution callsites. Preserve every existing output-shape,
+price, budget, stock, uniqueness and empty-array check, then reject any exact
+proposed product currently marked not_for_me by that customer. Canonical advance
+already acquires customer FOR SHARE through validate_job_input before task locks;
+the feedback writer obtains customer FOR UPDATE first. No additional vote-row
+locks or reversed lock order are added. Fresh finalization must use READ COMMITTED
+because the writer need not update the customer tuple and an older repeatable-read
+snapshot can miss the vote. Non-READ-COMMITTED fresh proposals fail closed.
+
+Terminal reads, committed same-message replay and refusal of new work on a
+terminal task do not consult current feedback or re-rank history. No feedback
+state is added to replay fingerprints. Apply the extension only through guarded
+local scripts after canonical migrations; no hosted rollout is claimed. Real
+canonical two-connection tests must establish both writer/finalizer lock orders
+and the old-snapshot counterexample before claiming concurrent exclusion safety.

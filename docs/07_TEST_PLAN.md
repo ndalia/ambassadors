@@ -1,5 +1,33 @@
 # 07 — Acceptance tests
 
+## Local external-agent feedback verification — 2026-10-29
+
+Fresh local A2A recommendations use the customer's persisted likes/dislikes. The
+official SDK regression covers full-catalog positive anchors, budget/stock candidate
+filtering, all-disliked empty results, current feedback on checkpoint resume, safe
+public rationales, failed storage/configuration and unchanged hosted behavior.
+Committed task reads and same-message replay preserve their original snapshot.
+
+Node 24 verification: 1,410 tests passed, 109 skipped; production build and
+typecheck passed. The opt-in real HTTP/PostgREST/PostgreSQL test passed separately:
+customer portal dislike -> saved feedback -> checkpoint resume -> persisted A2A
+result -> unchanged historical replay after later votes. No order or consent was
+created. Its randomly named disposable database and loopback processes were removed.
+
+`node scripts/verify-local-a2a-feedback.mjs --confirm-disposable-database` passed
+canonical SQL regression checks and six two-connection rounds: both customer-lock
+orders, first-ever and changed negative votes, and an old repeatable-read snapshot.
+Removing the isolation guard only inside the disposable database reproduced an
+incorrect old-snapshot completion; restoring the guarded owner rejected it. The
+suite also checks service-only access, current consent, cross-customer isolation,
+response/price/budget/stock/uniqueness invariants, empty results, reinstall, unchanged
+replay fingerprints and no completion side effects on rejected proposals.
+
+To repeat the combined HTTP test with local PostgreSQL on port 54329 and PostgREST
+available, run `AMBASSADORS_A2A_FEEDBACK_LIVE=true npx vitest run tests/server/a2a-feedback-live.test.ts`.
+Both database checks create only new random test databases and drop only their own
+database. No hosted migration or real provider was exercised.
+
 ## Local MVP verification — 2026-10-28
 
 Two complete HTTP rehearsals against isolated local PostgreSQL/PostgREST passed from fresh seeds, followed by a full browser walkthrough using the six guided steps. Each produced two receipt-backed simulated orders, one escalation, and one approved automatic reuse. The browser verified explicit customer consent, persisted operator evidence, separate manager approval, and matching dashboard outcomes. Layouts were checked at 375, 768, and 1440 pixels without document overflow. The scenario was reset afterward for presentation.

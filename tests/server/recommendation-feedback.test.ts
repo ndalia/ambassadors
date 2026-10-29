@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ rpc: vi.fn(), configured: vi.fn(() => true) }));
 vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', rpc: mocks.rpc, isDbConfigured: mocks.configured }));
-import { getRecommendationFeedback, setRecommendationFeedback } from '../../src/server/agents/recommendation-feedback';
+import { getExternalAgentRecommendationFeedback, getRecommendationFeedback, setRecommendationFeedback } from '../../src/server/agents/recommendation-feedback';
 
 const customer = { actorId: 'maya', customerId: 'maya', role: 'customer' as const, orgId: 'northline' as const, expiresAt: Date.now() + 60000 };
 const input = { customerId: 'maya', productId: 'denim-wide-01', value: 'more_like_this' as const, expectedFeedbackRevision: 0, idempotencyKey: 'feedback-command-001' };
@@ -29,5 +29,32 @@ describe('recommendation feedback access', () => {
     mocks.rpc.mockResolvedValue({ ...workspace, customerId: 'other' });
     await expect(getRecommendationFeedback(customer, 'maya')).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
     await expect(setRecommendationFeedback(customer, input)).rejects.toMatchObject({ code: 'INTERNAL_ERROR' });
+  });
+});
+
+const external = { actorId: 'personal_agent_demo' as const, customerId: 'maya', orgId: 'northline' as const, allowPurchases: false };
+describe('external recommendation feedback internal read', () => {
+  it('uses only verified external customer and organization without fabricating an actor', async () => {
+    process.env.AMBASSADORS_AUTH_MODE = 'local'; process.env.AMBASSADORS_LOCAL_DEMO = 'true'; mocks.configured.mockReturnValue(true); mocks.rpc.mockResolvedValue(workspace);
+    expect(await getExternalAgentRecommendationFeedback(external)).toEqual(workspace);
+    expect(mocks.rpc).toHaveBeenCalledWith('ambassadors_local_a2a_feedback_get', { p_org: 'northline', p_customer: 'maya' });
+  });
+  it('rejects foreign organization, invalid identity, missing configuration and foreign or malformed workspace', async () => {
+    process.env.AMBASSADORS_AUTH_MODE = 'local'; process.env.AMBASSADORS_LOCAL_DEMO = 'true'; mocks.configured.mockReturnValue(true);
+    await expect(getExternalAgentRecommendationFeedback({ ...external, orgId: 'other' as 'northline' })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    await expect(getExternalAgentRecommendationFeedback({ ...external, actorId: 'maya' as 'personal_agent_demo' })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    mocks.configured.mockReturnValueOnce(false);
+    await expect(getExternalAgentRecommendationFeedback(external)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+    mocks.rpc.mockResolvedValueOnce({ ...workspace, customerId: 'other' });
+    await expect(getExternalAgentRecommendationFeedback(external)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    mocks.rpc.mockResolvedValueOnce({ ...workspace, feedback: [...workspace.feedback, ...workspace.feedback] });
+    await expect(getExternalAgentRecommendationFeedback(external)).rejects.toMatchObject({ code: 'INTERNAL_ERROR' });
+    mocks.rpc.mockRejectedValueOnce(new Error('missing RPC'));
+    await expect(getExternalAgentRecommendationFeedback(external)).rejects.toThrow('missing RPC');
+  });
+  it('never reads the local RPC outside configured local demo mode', async () => {
+    process.env.AMBASSADORS_AUTH_MODE = 'supabase'; process.env.AMBASSADORS_LOCAL_DEMO = 'true';
+    await expect(getExternalAgentRecommendationFeedback(external)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+    expect(mocks.rpc).not.toHaveBeenCalled();
   });
 });
