@@ -101,6 +101,22 @@ export function notifyWorkflowChanged(): void {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('ambassadors:workflow-updated'));
 }
 
+/** Reads the public A2A Agent Card. It is an official A2A document, not a Result<T> envelope. */
+export async function getAgentCard(): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetch('/api/a2a/agent-card', { credentials: 'omit', cache: 'no-store' });
+  } catch {
+    throw new ApiError('NETWORK_ERROR', 'Could not reach the local demo server to read the Agent Card.');
+  }
+  if (!response.ok) throw new ApiError('HTTP_ERROR', 'The Agent Card endpoint returned HTTP ' + response.status + '.');
+  try {
+    return await response.json();
+  } catch {
+    throw new ApiError('INVALID_RESPONSE', 'The Agent Card endpoint returned unreadable JSON.');
+  }
+}
+
 export const selectDemoPersona = (persona: DemoPersona) =>
   request<DemoSessionInfo>('/demo/session', { persona });
 export const getCustomers = () => request<Customer[]>('/customers');

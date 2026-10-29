@@ -11,9 +11,10 @@ import { startCustomerExperience, type ExperiencePhase } from '@/lib/client/cust
 import type { CustomerTaskActionInput } from '@/lib/client/task-surface-action';
 import { useDemoSession } from '@/components/DemoSessionProvider';
 import { productVisuals } from '@/fixtures/product-visuals';
+import { summarizeAgentCard, type AgentCardSummary } from '@/lib/client/agent-lab';
 import {
   ApiError, advanceCustomerAgentTask, bootstrapCustomerAgent, cancelCustomerAgentTask,
-  createCustomerAgentTask, createIdempotencyKey, errorMessage, getCatalog, getCustomerAgentTask, getCustomerContext,
+  createCustomerAgentTask, createIdempotencyKey, errorMessage, getAgentCard, getCatalog, getCustomerAgentTask, getCustomerContext,
   getCustomerBrain, getCustomerTaskSurface, getCustomerOutreachDraft, getCustomerTaskReasoning, generateCustomerTaskReasoning, submitCustomerTaskAction, isStaffPersona,
   type CustomerAgentTaskView, type CustomerBrainView, type CustomerTaskSurface,
 } from '@/lib/api-client';
@@ -30,6 +31,9 @@ export default function AgentLab() {
   const { persona, selectedCustomerId, customers: workspaceCustomers, selectCustomer, busy: switching } = useDemoSession();
   const customerId = selectedCustomerId || null;
   const agentScope = isStaffPersona(persona) ? selectedCustomerId : undefined;
+  const [agentCard, setAgentCard] = useState<AgentCardSummary | null>(null);
+  const [agentCardError, setAgentCardError] = useState<string | null>(null);
+  useEffect(() => { let active = true; void getAgentCard().then((value) => { if (active) setAgentCard(summarizeAgentCard(value)); }).catch((reason) => { if (active) setAgentCardError(errorMessage(reason)); }); return () => { active = false; }; }, []);
   const [brains, setBrains] = useState<Record<string, CustomerBrainView>>({});
   const [tasks, setTasks] = useState<Record<string, CustomerAgentTaskView>>({});
   const [surfaces, setSurfaces] = useState<Record<string, CustomerTaskSurface>>({});
@@ -274,6 +278,7 @@ export default function AgentLab() {
       return <article className="experience-item" key={candidate.productId}>{visual?.imageUrl && <img src={visual.imageUrl} alt={visual.imageAlt} />}<div><h3>{product?.name ?? candidate.productId}</h3><strong>${(candidate.priceCents / 100).toFixed(2)}</strong><p>{candidate.rationale}</p></div></article>;
     })}</div><p className="experience-next-action">In Telegram, ask why an item fits, see more options, or choose a favorite.</p></section>}
     <details className="workflow-inspector"><summary>Inspect workflow</summary>
+    <section className="panel"><div className="eyebrow">PUBLISHED AGENT CARD</div><h2>{agentCard?.name ?? 'Agent Card'}</h2>{agentCardError && <p className="error-text" role="alert">{agentCardError}</p>}{agentCard && <><p>{agentCard.description}</p><dl className="scope-list"><div><dt>Endpoint</dt><dd>{agentCard.interfaceUrl ?? 'Not declared'}</dd></div><div><dt>Protocol</dt><dd>A2A {agentCard.protocolVersion ?? '—'}</dd></div><div><dt>Card version</dt><dd>{agentCard.version}</dd></div></dl><p className="muted-small">Public discovery information. Customer delegation remains server-verified.</p></>}</section>
     {error && <div className="error-banner" role="alert">{error}</div>}
     {!customerId && <p className="muted-small">Choose a customer from the Customer selector to inspect their workflow.</p>}
     {customerId && <>

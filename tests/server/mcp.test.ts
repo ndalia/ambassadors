@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { Client, ProtocolError, ResourceNotFoundError, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { POST } from '../../src/app/api/mcp/route';
 
 const mocks = vi.hoisted(() => ({
@@ -22,7 +22,10 @@ vi.mock('../../src/server/repositories/reads', () => ({
 
 const endpoint = new URL('http://localhost:3007/api/mcp');
 const agentToken = 'external-demo-token-only-at-least-32-characters';
+const legacyDelegationToken = `amb_${'a'.repeat(64)}`;
 const consentToken = 'scoped-customer-consent-token-at-least-32-characters';
+const unapprovedJordanTaskId = '11111111-1111-4111-8111-111111111111';
+const guessedExportId = '22222222-2222-4222-8222-222222222222';
 const product = {
   id: 'denim-wide-01',
   name: 'Wide Leg Denim',
@@ -71,7 +74,23 @@ function rpcCalls(name: string): Array<[string, Record<string, unknown>]> {
   return (mocks.rpc.mock.calls as unknown as Array<[string, Record<string, unknown>]>).filter(([called]) => called === name);
 }
 
+async function expectResourceNotFound(client: Client, uri: string): Promise<void> {
+  const error = await client.readResource({ uri }).then(() => undefined, (reason: unknown) => reason);
+  expect(error).toBeInstanceOf(ResourceNotFoundError);
+  expect(error).toMatchObject({ code: -32602, data: { uri } });
+}
+
+async function expectToolUnavailable(client: Client, name: string, args: Record<string, unknown>): Promise<void> {
+  const error = await client.callTool({ name, arguments: args }).then(() => undefined, (reason: unknown) => reason);
+  expect(error).toBeInstanceOf(ProtocolError);
+  expect(error).toMatchObject({
+    code: -32602,
+    message: `Tool ${name} not found`,
+  });
+}
+
 beforeEach(() => {
+  vi.stubEnv('AMBASSADORS_AUTH_MODE', 'local');
   vi.stubEnv('AMBASSADORS_AGENT_TOKEN', agentToken);
   vi.stubEnv('AMBASSADORS_AGENT_CUSTOMER_ID', 'maya');
   vi.stubEnv('AMBASSADORS_AGENT_EXPIRES_AT', new Date(Date.now() + 60 * 60 * 1000).toISOString());
@@ -193,12 +212,104 @@ describe('official MCP Streamable HTTP interoperability', () => {
     const { client, transport } = clientFor(agentToken);
     await client.connect(transport);
 
-    const templates = await client.listResourceTemplates();
+    const [resources, templates, tools] = await Promise.all([
+      client.listResources(),
+      client.listResourceTemplates(),
+      client.listTools(),
+    ]);
+    expect(resources.resources.map(resource => resource.uri)).toEqual(['ambassadors://customer/profile']);
     expect(templates.resourceTemplates).toEqual([]);
-    await expect(client.readResource({ uri: 'ambassadors://customer/brain' })).rejects.toThrow();
-    await expect(client.readResource({ uri: 'ambassadors://customer/tasks/a-private-task' })).rejects.toThrow();
+    expect(tools.tools.map(tool => tool.name).sort()).toEqual([
+      'catalog_search', 'create_simulated_order', 'inventory_check',
+    ]);
+
+    const rpcCount = mocks.rpc.mock.calls.length;
+    await expectResourceNotFound(client, 'ambassadors://customer/brain');
+    await expectResourceNotFound(client, `ambassadors://customer/tasks/${unapprovedJordanTaskId}`);
+    await expectResourceNotFound(client, `ambassadors://customer/memory-exports/${guessedExportId}`);
+
+    await expectToolUnavailable(client, 'customer_agent_task_replay', {
+      taskId: unapprovedJordanTaskId, operation: 'resume', idempotencyKey: 'mcp-proposed-replay-001',
+    });
+    await expectToolUnavailable(client, 'customer_agent_task_resume', {
+      taskId: unapprovedJordanTaskId, expectedVersion: 0, idempotencyKey: 'mcp-proposed-resume-001',
+    });
+    await expectToolUnavailable(client, 'customer_agent_task_cancel', {
+      taskId: unapprovedJordanTaskId, expectedVersion: 0, idempotencyKey: 'mcp-proposed-cancel-001',
+    });
+
+    expect(mocks.rpc).toHaveBeenCalledTimes(rpcCount);
     expect(rpcCalls('ambassadors_get_customer_agent_brain')).toHaveLength(0);
     expect(rpcCalls('ambassadors_get_agent_task')).toHaveLength(0);
+  });
+
+  it('prevents a Maya delegation from reading an unapproved Jordan task UUID or memory export', async () => {
+    vi.stubEnv('AMBASSADORS_AUTH_MODE', 'supabase');
+    vi.stubEnv('AMBASSADORS_APP_ORIGIN', endpoint.origin);
+    const delegation = {
+      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      customer_id: 'maya',
+      org_id: 'northline',
+      allow_purchases: false,
+    };
+    mocks.rpc.mockImplementation(async (name: string) => {
+      if (name === 'ambassadors_resolve_agent_delegation') return [delegation];
+      if (name === 'ambassadors_agent_order') return completedAttempt;
+      return 'event-mcp-id';
+    });
+
+    const { client, transport } = clientFor(legacyDelegationToken);
+    await client.connect(transport);
+    const [resources, templates, tools] = await Promise.all([
+      client.listResources(),
+      client.listResourceTemplates(),
+      client.listTools(),
+    ]);
+    expect(resources.resources.map(resource => resource.uri)).toEqual(['ambassadors://customer/profile']);
+    expect(templates.resourceTemplates).toEqual([]);
+    expect(tools.tools.map(tool => tool.name).sort()).toEqual([
+      'catalog_search', 'create_simulated_order', 'inventory_check',
+    ]);
+
+    const privateRpcCount = mocks.rpc.mock.calls.filter(([name]) => name !== 'ambassadors_resolve_agent_delegation').length;
+    await expectResourceNotFound(client, `ambassadors://customer/tasks/${unapprovedJordanTaskId}`);
+    await expectResourceNotFound(client, `ambassadors://customer/memory-exports/${guessedExportId}`);
+    await expectToolUnavailable(client, 'customer_agent_task_replay', {
+      taskId: unapprovedJordanTaskId, operation: 'cancel', idempotencyKey: 'hosted-mcp-proposed-replay-001',
+    });
+    await expectToolUnavailable(client, 'customer_agent_task_resume', {
+      taskId: unapprovedJordanTaskId, expectedVersion: 0, idempotencyKey: 'hosted-mcp-proposed-resume-001',
+    });
+    await expectToolUnavailable(client, 'customer_agent_task_cancel', {
+      taskId: unapprovedJordanTaskId, expectedVersion: 0, idempotencyKey: 'hosted-mcp-proposed-cancel-001',
+    });
+
+    expect(mocks.getCustomer).toHaveBeenCalledWith('maya');
+    expect(mocks.rpc.mock.calls.filter(([name]) => name !== 'ambassadors_resolve_agent_delegation')).toHaveLength(privateRpcCount);
+    expect(rpcCalls('ambassadors_agent_order')).toHaveLength(0);
+    expect(rpcCalls('ambassadors_get_customer_agent_brain')).toHaveLength(0);
+    expect(rpcCalls('ambassadors_get_agent_task')).toHaveLength(0);
+    expect(rpcCalls('ambassadors_export_customer_memory')).toHaveLength(0);
+  });
+
+  it('rejects a hosted delegation resolved for the wrong organization', async () => {
+    vi.stubEnv('AMBASSADORS_AUTH_MODE', 'supabase');
+    vi.stubEnv('AMBASSADORS_APP_ORIGIN', endpoint.origin);
+    mocks.rpc.mockImplementation(async (name: string) => name === 'ambassadors_resolve_agent_delegation'
+      ? [{
+        id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        customer_id: 'maya',
+        org_id: 'other-organization',
+        allow_purchases: false,
+      }]
+      : 'event-mcp-id');
+
+    const { client, transport } = clientFor(legacyDelegationToken);
+    await expect(client.connect(transport)).rejects.toThrow();
+    expect(routeStatuses.at(-1)).toBe(401);
+    expect(mocks.getCustomer).not.toHaveBeenCalled();
+    expect(mocks.rpc).toHaveBeenCalledTimes(1);
+    expect(mocks.rpc.mock.calls[0][0]).toBe('ambassadors_resolve_agent_delegation');
   });
 
   it('refuses a purchase when the delegated agent has read-only scope', async () => {
@@ -213,10 +324,36 @@ describe('official MCP Streamable HTTP interoperability', () => {
         authorizationToken: consentToken,
         idempotencyKey: 'mcp-readonly-order-001',
       },
+      _meta: {
+        customerId: 'jordan',
+        orgId: 'other-organization',
+        actorId: 'manager_demo',
+        role: 'manager',
+        allowPurchases: true,
+        delegationId: 'forged-purchase-delegation',
+      },
     });
 
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toMatchObject({ ok: false, error: { code: 'UNAUTHORIZED' } });
+    expect(rpcCalls('ambassadors_agent_order')).toHaveLength(0);
+
+    const forgedScopeInBody = await client.callTool({
+      name: 'create_simulated_order',
+      arguments: {
+        productId: product.id,
+        qty: 1,
+        authorizationToken: consentToken,
+        idempotencyKey: 'mcp-readonly-forged-body-001',
+        customerId: 'jordan',
+        orgId: 'other-organization',
+        actorId: 'manager_demo',
+        role: 'manager',
+        allowPurchases: true,
+        delegationId: 'forged-purchase-delegation',
+      },
+    });
+    expect(forgedScopeInBody.isError).toBe(true);
     expect(rpcCalls('ambassadors_agent_order')).toHaveLength(0);
   });
 
