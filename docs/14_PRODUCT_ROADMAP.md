@@ -440,6 +440,12 @@ malformed or foreign snapshots, unavailable local storage, hosted compatibility
 and empty historical readback. No SQL, database mutation or provider call was
 needed for this slice.
 
+Integrated with the merged all-customer queue, verification passed 1,393 Node 24
+tests with 108 environment skips, production build and typecheck. The worker
+runtime fixture required loopback access; the sandbox-only attempt was denied
+before that fixture could bind. Independent Astra source review found no material
+blocker. GitHub CI remained blocked before startup by account billing.
+
 External A2A feedback remains a separate lifecycle change. Independent Astra
 review identified the required delegated-feedback privacy boundary, bounded
 explanations and a current negative-vote check at checkpoint settlement; historical
