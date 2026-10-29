@@ -164,6 +164,8 @@ Verified locally on 2026-10-29 against a separate loopback server: real HTTP den
 
 The guarded installer ran twice and its rollback regression passed, including resolved source evidence, first-profile insertion, normalized replay, feature/contact/consent withdrawal, long-note preservation, exact cleanup cascades and private audit boundaries. Concurrency review also reproduced a catalog/profile table-lock upgrade deadlock in two rollback transactions. Both the parent and Astra chats independently reached that issue; the shared exclusive-table catalog repair passed a two-transaction rollback verification. The parent discarded its alternative fail-fast policy to keep one shared implementation.
 
+Integrated verification through PR61 passed 1,216 Node 24 tests with 108 environment-dependent skips, production build and typecheck. Reply-context, durable-experience and stock rollback regressions passed serially against the combined schema. Actual Operator and Manager views showed the saved receipt; Manager had no edit fields. With intake disabled, the real inbox and receipt stayed readable, exact replay returned the original receipt and a fresh write returned 503. Astra independently reviewed and rechecked the two repaired integration findings with no remaining material blocker.
+
 ## Review loop
 
 For each cycle: inspect the owning source, agree the smallest additive contract, implement in owned paths, run meaningful negative and interruption tests, inspect the actual UI, obtain an independent Astra review, repair concrete findings, and commit/push/merge the verified slice. Keep the existing demonstration working between cycles.
