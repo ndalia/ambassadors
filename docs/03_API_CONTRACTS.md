@@ -1789,3 +1789,73 @@ The fixed limit is 20, entries newest first, timestamps server-derived, no fixtu
 Unavailable storage fails closed rather than returning an empty list. Staff history
 is explicitly bounded and best effort. UI offers inspection and existing mapping
 setup guidance only; no retry, resend, or mutation is added.
+
+## C22 ADR: explicitly close an unrecorded local checkout
+
+Integrator-approved additive local-only extension. PortalOrderRequestOutcome now
+has required closure:null|{id,closedAt}. A closed projection has recordedState and
+current null. Closure UUID/time are an immutable receipt; checkedAt is a fresh
+observation, not the immutable receipt. GET order-requests remains read-only and
+returns own closure before inspecting a foreign canonical order with the same key.
+Own closure plus own order/mutation is inconsistent and fails closed. No fixture
+fallback. Missing/partial proof never establishes closure.
+
+POST /api/portal/order-requests/close accepts strict
+{customerId,productId,idempotencyKey}. idempotencyKey IS the original saved orderKey,
+not a new operation key. Signed portal customer and exact same-origin mutation
+checks are required; supplied customer must match the server-derived customer.
+The private RPC ambassadors_local_portal_order_close(p_org,p_customer,p_product,p_key)
+accepts only that authenticated scope. The closure PK(org,customer,key) is this
+mutation's idempotency identity. Same target/product returns the same own closure;
+changed product conflicts. The existing three-field browser journal stays intact.
+
+The close RPC is VOLATILE and explicitly rejects isolation other than READ COMMITTED.
+Acquire the exact existing global order_attempt advisory lock before proof reads.
+Then read own closure first (validate product and own-state consistency); otherwise
+read fresh canonical proof in a separate post-lock query. Foreign/wrong-product
+proof denies; partial/inconsistent proof fails closed. Known recorded orders of
+any state return verified existing outcome, without cancellation or a new receipt.
+Only absence of BOTH canonical order and order_attempt mutation can insert an own
+closure. Timestamp it after lock/proof. Emit one safe closure-created event with
+closure/customer IDs only, never caller product text, raw orderKey or consent.
+Product binding remains in the private receipt. Replays add none.
+
+Canonical ambassadors_order preserves existing committed replay BEFORE the new
+fence. After replay-null and before any fresh resource/policy/consent effects,
+reject fresh work outside READ COMMITTED, then reject an own-customer closed key
+across products with CONFLICT and fixed detail
+REQUEST_ABANDONED. Ignore foreign-customer closures. This fence applies to all
+adapters and direct canonical RPC, including retry, local/delegated agents and
+recovery offers. Local bootstrap/reinstall must preserve the final canonical gate.
+Closures are permanent; no age-based release or operator acknowledgement bypass.
+
+GET and close replay own closure even if another customer later commits under the
+same global key, without exposing that foreign proof. Own closure cannot be used
+to preempt another customer's as-yet-unrecorded key. The service-role trust boundary
+is unchanged. Closure neither revokes nor consumes approval, and grants no purchase
+authority. No hosted availability or consent-revocation claim is made.
+
+Only verified known outcome or verified own closure may retire the exact saved
+customer/product/orderKey. Unknown read/close, timeout or malformed response stays
+blocked. Closure clears matching regular AND goodwill in-memory attempts and old
+consent, resets confirmation, and never initiates another checkout. A later purchase
+requires a fresh checkbox, consent and order key. All immutable close receipt state
+is kept separate from current order inspection. No generic cancellation is added.
+
+The post-wait snapshot requirement follows PostgreSQL's
+[function volatility rules](https://www.postgresql.org/docs/17/xfunc-volatility.html)
+and [READ COMMITTED command snapshots](https://www.postgresql.org/docs/17/transaction-iso.html).
+The mutation's checkedAt must be refreshed after the post-lock proof query; an
+outer statement_timestamp may predate a closure committed during the lock wait.
+
+The AgentEvent type allowlist adds checkout_request_closed. Map and render that
+literal without relabeling it as another event. Closure events have no purchase
+run and must not increment purchase attempts, orders, completions, or A2A metrics.
+
+Live C22 installation must commit local-portal-order-outcomes.sql and
+local-shipment-recovery.sql atomically. Compose one explicit transaction from
+both reviewed owners, removing only their single exact top-level begin;/commit;
+delimiter lines (assert those counts first), keeping both local database guards,
+and execute with ON_ERROR_STOP. Two separate owner commits expose a window where
+closure can be recorded before the canonical fence exists. Fresh bootstrap starts
+the server only after all owners are installed, so its ordered installers are safe.

@@ -4,12 +4,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { CustomerRecoveryOffer, PortalOrderResult } from '../contracts';
 import { ApiError, createIdempotencyKey, errorMessage } from '../lib/api-client';
 import { getPortalRecoveryOffers, purchasePortalRecoveryOffer, type PortalPendingPurchase } from '../lib/client/portal-api';
-import type { PortalPurchaseJournal } from '../lib/client/portal-order-journal';
+import type { PortalOrderRequestEntry, PortalPurchaseJournal } from '../lib/client/portal-order-journal';
 import { productVisuals } from '../fixtures/product-visuals';
 import styles from './PortalRecoveryOffers.module.css';
 
 export function recoveryPurchaseScope(offer: CustomerRecoveryOffer): string { return JSON.stringify([offer.id, offer.version, offer.product.id, offer.priceCents, offer.expiresAt]); }
-export function PortalRecoveryOffers({ customerId, onPurchased, journal, blocksProduct }: { customerId: string; onPurchased: (result: PortalOrderResult) => void; journal?: PortalPurchaseJournal; blocksProduct?: (productId: string) => boolean }) {
+export function PortalRecoveryOffers({ customerId, onPurchased, journal, blocksProduct, retiredRequest }: { customerId: string; onPurchased: (result: PortalOrderResult) => void; journal?: PortalPurchaseJournal; blocksProduct?: (productId: string) => boolean; retiredRequest?: PortalOrderRequestEntry | null }) {
   const [offers, setOffers] = useState<CustomerRecoveryOffer[]>([]);
   const [available, setAvailable] = useState<boolean | null>(null);
   const [checked, setChecked] = useState<Record<string, string | undefined>>({});
@@ -25,6 +25,16 @@ export function PortalRecoveryOffers({ customerId, onPurchased, journal, blocksP
   const disabled = useRef(false);
   const refreshRef = useRef<(explicit?: boolean) => Promise<void>>(async () => {});
   const pending = useRef(new Map<string, PortalPendingPurchase>());
+  useEffect(() => {
+    if (!retiredRequest || retiredRequest.customerId !== customerId) return;
+    for (const [scope, attempt] of pending.current) {
+      if (attempt.orderKey !== retiredRequest.orderKey) continue;
+      const [, , productId] = JSON.parse(scope) as [string, number, string];
+      if (productId !== retiredRequest.productId) continue;
+      pending.current.delete(scope);
+    }
+    setChecked((value) => Object.fromEntries(Object.entries(value).filter(([, scope]) => !scope || JSON.parse(scope)[2] !== retiredRequest.productId)));
+  }, [customerId, retiredRequest]);
   useEffect(() => {
     let active = true;
     let inFlight = false;
