@@ -1581,3 +1581,34 @@ ambassadors_local_zapier_stock_revision(p_org,p_product,p_location), and
 ambassadors_local_zapier_stock_source(p_org,p_actor). Installation is guarded to the
 existing local demo database and is repeatable without rebasing revisions. No
 provider calls, consent changes, payments, new products, or remote deployment.
+
+### Storefront availability (integrator-approved additive ADR, 2026-10-29)
+
+`GET /api/portal/catalog-availability?customerId=:id` returns
+`Result<PortalCatalogAvailability>`. Require the portal customer cookie and exact
+expected customer match; missing, duplicate, or additional query parameters are
+INVALID_INPUT. Use the configured canonical database and fail NOT_CONFIGURED
+rather than returning fixture stock when unavailable. Existing `/api/portal/catalog`
+continues returning `Product[]` unchanged.
+
+The snapshot contains server-derived customerId, checkedAt, and one row per
+catalog product with productId, onlineAvailable and storeAvailable booleans from
+current ONLINE/SF-STORE quantities greater than zero. No quantities, inventory
+revisions, merchant event IDs, receipts, or provider data are exposed. A snapshot
+is informational and does not reserve stock or grant purchase authority.
+
+The storefront refreshes availability with its existing guarded refresh cycle and
+discards late responses for a previous customer/session. Show online availability,
+store availability, out of stock, or an explicit unknown/unavailable state.
+Store stock does not promise pickup or immediate fulfillment: existing policy and
+operator-review rules still apply. A failed availability read clears eligibility
+for new checkout rather than presenting an old snapshot as current.
+
+Disable new purchase entry for known unavailable or unknown availability. Preserve
+an already open checkout's item, amount, confirmation and idempotency keys while
+refreshing. The canonical server still decides current stock at submission.
+Crucially, a saved attempt with orderSubmitted=true remains recoverable with its
+original keys even if availability is now zero or unknown: the previous attempt
+may have consumed the last unit. Label that action as checking the previous order;
+never start a fresh purchase to recover an uncertain outcome. Do not hide historical
+orders, rewrite existing consent, or introduce a client-side authority bypass.

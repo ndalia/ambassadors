@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { getPortalCustomer, openPortalSession, purchasePortalProduct, updatePortalPreferences, type PortalPendingPurchase } from '../../src/lib/client/portal-api';
+import { getPortalCatalogAvailability, getPortalCustomer, openPortalSession, purchasePortalProduct, updatePortalPreferences, type PortalPendingPurchase } from '../../src/lib/client/portal-api';
 import type { Product } from '../../src/contracts';
 
 const product: Product = { id: 'denim-wide-01', name: 'Wide Leg Denim', category: 'Denim', color: 'navy', tags: ['wide-leg'], priceCents: 8900, isSale: true, imageHint: '' };
@@ -96,4 +96,12 @@ it('rejects checkout workflow snapshots belonging to another customer before dis
   vi.stubGlobal('fetch', fetchMock);
   await expect(purchasePortalProduct('maya', product, true, { consentKey: 'consent-1', orderKey: 'order-1' })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
   expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
+it('reads customer-bound availability without stock quantities or mutation and rejects a mismatched customer', async () => {
+  const snapshot = { customerId: 'maya', checkedAt: '2026-10-29T18:00:00Z', products: [{ productId: 'cardigan', onlineAvailable: false, storeAvailable: true }] };
+  const fetchMock = vi.fn().mockResolvedValue(response(snapshot)); vi.stubGlobal('fetch', fetchMock); expect(await getPortalCatalogAvailability('maya')).toEqual(snapshot);
+  expect(fetchMock).toHaveBeenCalledWith('/api/portal/catalog-availability?customerId=maya', expect.objectContaining({ method: 'GET', credentials: 'same-origin', cache: 'no-store' }));
+  fetchMock.mockResolvedValue(response({ ...snapshot, customerId: 'jordan' })); await expect(getPortalCatalogAvailability('maya')).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+  fetchMock.mockResolvedValue(response({ ...snapshot, products: [{ productId: 'cardigan', onlineAvailable: 'yes', storeAvailable: false }] })); await expect(getPortalCatalogAvailability('maya')).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
 });
