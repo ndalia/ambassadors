@@ -707,3 +707,10 @@ customer-owned private receipts clear through their customer foreign key.
 No primary data reset, provider call or live phone delivery was used.
 Independent Astra source review cleared the implementation, including the
 dedicated permission-decreasing dispatch and unchanged generic shopping guards.
+The guarded storage installed twice in the existing loopback runtime. Counts and
+full fingerprints of 23 customer, catalog, order, task, contact and provider
+evidence tables stayed unchanged. A primary READ ONLY service-role check rejected
+a nonexistent source, confirmed anon/authenticated cannot execute either RPC,
+and confirmed service-role receipt UPDATE/DELETE are denied. The new receipt
+table remains empty. Existing delivered cards are unchanged; this cycle did not
+send a new Telegram card or verify a phone interaction with the new control.
