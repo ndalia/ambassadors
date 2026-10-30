@@ -1035,3 +1035,18 @@ selector test also passed. Tests use sanitized environments, fake credentials,
 ephemeral loopback servers and joined/killed child cleanup, with no primary
 business queue or provider. Independent Astra source and runtime-evidence review
 found no remaining blocker.
+
+Guarded rollout selected source 2684382 with all five queues terminal and effects
+paused. Only the verified idle workflow worker received SIGTERM. Its existing
+launcher restarted it with the private configuration already held in memory;
+neither process environment was read or copied. The old PID exited, the old boot
+recorded stopped, and a different PID/boot reported under the same launcher and
+working directory. App health returned 200. A later heartbeat contained completed
+idle dispatch observations, with one active process and all five queues empty.
+
+The original effect setting was restored after all 43 protected snapshots,
+canonical commerce/request/release definitions and historical acceptance
+projections stayed unchanged. No SQL migration, environment edit, launcher/Next/
+Telegram restart, provider message, model call, purchase or new business action
+was used by the rollout. Runtime loaded-source and idle-supervision evidence is
+separate from the isolated held-request concurrency tests above.
