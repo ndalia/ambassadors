@@ -979,3 +979,20 @@ wrapper reconciliation with disposition retained. Two real lock waits cover both
 acknowledgment/release orders. Read-only service access, private grants, corrupt
 receipt rejection and immutable reinstall passed. The disposable database was
 removed and no provider was called.
+
+Guarded primary rollout selected source 5ac393f with worker effects paused, then
+installed the investigation SQL twice and restored the original setting. All 43
+table counts/fingerprints, C39 request/release authority definitions, canonical
+commerce functions and historical merchant/refresh acceptance projections stayed
+unchanged. No release, acknowledgment, model, message or purchase was created.
+
+Actual Manager browsing showed selected-customer activity nine and all-customer
+activity seventeen, with zero blocked requests in the retained dataset. Both
+staff roles could read the new blocked filter. Positive Manager release and
+cross-customer recovery states are covered by mounted and canonical tests, rather
+than newly fabricated primary failures. Desktop stayed 1280px with a 946px panel.
+The initial four-filter mobile row overflowed to 388px; the scoped wrapping repair
+in 1c36211 restored document/body to 375px, panel to 339px and filter group to
+303px. A production build passed after that CSS-only change. Screenshots were
+saved, Manager/Alex and the viewport restored, and the temporary tab closed.
+All 43 snapshots and acceptance projections remained unchanged afterward.
