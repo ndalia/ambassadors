@@ -1098,3 +1098,27 @@ retain their original keys/evidence. Nine heartbeat identities preserve five raw
 rows. Private grants, service-role claims, reinstall and reset rollback pass; the
 disposable database was removed, with zero providers. Independent Astra review
 approved the final source, focused tests and canonical evidence.
+
+Guarded rollout selected compatible source bf28bff with effects paused and all
+five logical queues terminal. The three SQL owners installed twice without
+changing any of the 43 protected snapshots or historical acceptance projections.
+All four generic/lane claim interfaces are service-only; the two generic defaults
+and distinct signatures remain. Four rollback-only service-role lane calls
+returned empty results. The old generic worker stayed compatible until the SQL
+and heartbeat allowlist were ready.
+
+Only the verified idle workflow worker received SIGTERM. The existing launcher
+replaced it under the same parent and working directory, without reading either
+process environment. The old boot stopped and the new boot reported completed
+idle dispatches with one active process and exactly five empty logical queues.
+Bounded existing server-log status lines showed HTTP 200 for all four new lane
+selectors. App health returned 200. The original effect setting was restored
+after an independent data/authority/proof comparison passed.
+
+Actual Manager and Operator views displayed the live Checkout · recommendations
+identity and the five unchanged aggregate rows. Desktop document/body stayed
+1280px with a 946px health panel; mobile remained 375px with a 339px panel and a
+contained horizontal queue-table scroll region. Screenshots were saved, then
+Manager/Alex and the viewport restored and the temporary tab closed. All 43 data
+snapshots and acceptance projections remained unchanged. No primary provider,
+model, purchase or other business action was initiated by these checks.
