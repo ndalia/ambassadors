@@ -35,7 +35,7 @@ function verifyItem(value: AutomationReviewItem, principal: Principal): Automati
   if ((value.sourceKind === 'telegram_refresh') !== (value.workflowId === 'recommendation_refresh')
     || (value.sourceKind === 'manual_experience') !== (value.workflowId === 'customer_experience')
     || (value.sourceKind === 'telegram_refresh' ? value.attempt !== null : value.attempt === null)
-    || (value.sourceKind === 'merchant_notification' && !['purchase_confirmation', 'personalized_followup'].includes(value.workflowId))
+    || (value.sourceKind === 'merchant_notification' && !['purchase_confirmation', 'personalized_followup', 'shipment_delay_update'].includes(value.workflowId))
     || new Set(value.reviewHistory.map(entry => entry.reviewPhase)).size !== value.reviewHistory.length
     || new Set(value.reviewHistory.map(entry => entry.id)).size !== value.reviewHistory.length
     || value.reviewHistory.some(entry => entry.sourceKind !== value.sourceKind || entry.sourceId !== value.sourceId || entry.customerId !== value.customerId)

@@ -99,7 +99,7 @@ language sql stable security invoker set search_path=pg_catalog as $$
  union all
  select 'merchant_notification',r.id,r.version,r.customer_id,r.workflow_id,r.state,r.step,r.attempt,r.reason_code,r.task_id,r.task_version,r.reasoning_receipt_id,r.delivery_receipt_id,r.created_at,r.updated_at,
   case when ambassadors_local_merchant.delivery_proven(r) then 'accepted'
-   when r.workflow_id='purchase_confirmation' and exists(select 1 from ambassadors_local_merchant.reservations q join ambassadors_local_merchant.evidence e on e.reservation_id=q.id where q.notification_id=r.id and e.status='failed') then 'failed'
+   when r.workflow_id in ('purchase_confirmation','shipment_delay_update') and exists(select 1 from ambassadors_local_merchant.reservations q join ambassadors_local_merchant.evidence e on e.reservation_id=q.id where q.notification_id=r.id and e.status='failed') then 'failed'
    when r.workflow_id='personalized_followup' and (ambassadors_local_automation_reviews.model_failed(r.org_id,r.customer_id,r.task_id,r.task_version,'merchant-order-model-'||r.id,coalesce((r.checkpoint->>'deliveryStarted')::boolean,false))
     or (r.reasoning_receipt_id=ambassadors_local_merchant.ready_reasoning(r) and ambassadors_local_automation_reviews.cards_failed(r.org_id,r.customer_id,r.task_id,r.task_version,'merchant-order-send-'||r.id,r.contact_id,r.contact_revision,r.contact_purpose,r.checkpoint->'requiredProductIds'))) then 'failed' else null end
  from ambassadors_local_merchant.notifications r where r.org_id=p_org and (p_customer is null or r.customer_id=p_customer)

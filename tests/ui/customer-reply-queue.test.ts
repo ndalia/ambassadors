@@ -49,10 +49,10 @@ it('keeps the exact native href for modified clicks and fences deferred navigati
   vi.stubGlobal('fetch', vi.fn(async () => ok({ replies }))); let finish!: (value: boolean) => void; session.selectCustomer.mockImplementation(() => new Promise<boolean>((resolve) => { finish = resolve; })); await render(); const link = container.querySelector<HTMLAnchorElement>('li a')!; await act(async () => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }))); expect(session.selectCustomer).not.toHaveBeenCalled(); expect(link.getAttribute('href')).toBe('/customer-replies?customerId=maya&replyId=reply-open'); await act(async () => link.click()); session.persona = 'manager_demo'; session.workspaceRole = 'manager'; await render(); await act(async () => finish(true)); expect(push).not.toHaveBeenCalled();
 });
 
-it('opens the exact customer and reply for a shipment-delay update through the existing scoped path', async () => {
-  const row: CustomerReply = { ...reply('delay-reply-1', 'jordan', 'open'), source: { kind: 'shipment_delay_update', id: 'delay-delivery-1', referenceId: 'case-delay-1' } };
+it.each([{ kind: 'shipment_delay_update', label: 'Shipment delay update' }, { kind: 'merchant_shipment_delay_update', label: 'Merchant shipment update' }] as const)('opens the exact customer and reply for $kind through the existing scoped path', async ({ kind, label }) => {
+  const row: CustomerReply = { ...reply('delay-reply-1', 'jordan', 'open'), source: { kind, id: 'delay-delivery-1', referenceId: 'delay-source-1' } };
   const fetchMock = vi.fn(async (_path: string, _init: RequestInit) => ok({ replies: [row] })); vi.stubGlobal('fetch', fetchMock); await render();
-  expect(container.textContent).toContain('Shipment delay update'); expect(container.textContent).not.toContain('Shipment recovery offer');
+  expect(container.textContent).toContain(label); expect(container.textContent).not.toContain('Shipment recovery offer');
   const link = container.querySelector<HTMLAnchorElement>('li a')!; expect(link.getAttribute('href')).toBe('/customer-replies?customerId=jordan&replyId=delay-reply-1');
   await act(async () => link.click()); expect(session.selectCustomer).toHaveBeenCalledWith('jordan'); expect(push).toHaveBeenCalledWith('/customer-replies?customerId=jordan&replyId=delay-reply-1'); expect(fetchMock.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true);
 });

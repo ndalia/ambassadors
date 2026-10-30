@@ -804,3 +804,41 @@ merchant-only history in both staff roles and existing legacy/scoping behavior.
 The focused UI suite passed 15 tests. Combined Node 24 verification passed 1,677
 tests with 109 environment-dependent skips, production build and sequential
 typecheck. No server, SQL, destination, messaging policy or provider path changed.
+
+PR #85 merged normally as c5ef57d, and the original main checkout/health matched.
+Actual Operator browsing selected Alex's canonical Utility Overshirt order by
+default and listed only that order and the Quilted Vest. Both displayed IDs were
+verified against completed orders with matching canonical action receipts. The
+merchant Utility Trouser fact was absent from the picker. Manager/Alex and the
+viewport were restored, the temporary tab closed and a screenshot saved. All 29
+normalized table fingerprints remained unchanged; no report/send was initiated.
+GitHub CI job 123826807422 did not start due to the account payment/spending
+restriction; local checks above ran successfully.
+
+## Cycle 38 — merchant-reported shipment delays through Zapier
+
+Add a separate delay-event adapter for an already imported merchant order. It
+derives customer/item authority from the immutable purchase fact, persists one
+logical delay and one transactional notification decision, and supports accepted
+message replies in the existing operator inbox. It creates no canonical order,
+run, action receipt, inventory movement, consent, discount or recovery case.
+
+The approved first slice uses one delay per purchase fact and a fixed 24-hour
+deadline from the original delay timestamp. Replays and new duplicate event IDs
+cannot renew it. Unknown purchase facts can retry after purchase ingestion;
+future/before-purchase conflicts and valid stale history remain explicit.
+Existing purchase receipt shapes and two-notification limits stay unchanged.
+Combined Node 24 verification passed 1,764 tests with 109 environment-dependent
+skips, production build, sequential typecheck and diff check. Independent Astra
+reviews approved the frozen TypeScript/UI and complete SQL integration.
+
+Canonical disposable verification passed eight blocking two-connection races,
+missing-fact retry, event/deadline immutability, atomic rollback, stale and policy
+decisions, original-owner late acceptance, unknown-outcome protection, accepted
+reply/operator threading, list bounds, private grants and canonical reset.
+A true upgrade started with exact pre-C38 SQL from c5ef57d and an old-format
+confirmation reservation/acceptance: the new install preserved its hash,
+evidence, delivery proof, exact purchase replay and actual incoming reply source.
+Reinstall creates no historical delay. The disposable database was removed;
+no primary data or provider was used by these checks. Guarded local rollout is
+pending.

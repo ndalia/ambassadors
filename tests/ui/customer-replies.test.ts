@@ -125,9 +125,9 @@ it('labels replies to merchant purchase confirmations without conflating their s
   expect(container.textContent).toContain('Merchant purchase confirmation'); expect(container.textContent).toContain('Receipt merchant-confirmation');
 });
 
-it('labels a delay-update reply with its exact accepted receipt and recovery case', async () => {
-  const fetchMock = vi.fn().mockResolvedValue(ok({ replies: [{ ...reply, source: { kind: 'shipment_delay_update', id: 'delay-delivery-1', referenceId: 'recovery-case-1' } }] })); vi.stubGlobal('fetch', fetchMock);
+it.each([{ kind: 'shipment_delay_update', label: 'Shipment delay update', referenceId: 'recovery-case-1' }, { kind: 'merchant_shipment_delay_update', label: 'Merchant shipment update', referenceId: 'merchant-delay-1' }] as const)('labels $kind with its exact accepted receipt and source reference', async ({ kind, label, referenceId }) => {
+  const fetchMock = vi.fn().mockResolvedValue(ok({ replies: [{ ...reply, source: { kind, id: 'delay-delivery-1', referenceId } }] })); vi.stubGlobal('fetch', fetchMock);
   await act(async () => root.render(createElement(CustomerRepliesPage)));
-  expect(container.textContent).toContain('In reply to · Shipment delay update'); expect(container.textContent).toContain('Receipt delay-delivery-1'); expect(container.textContent).toContain('Reference recovery-case-1'); expect(container.textContent).not.toContain('Shipment recovery offer');
+  expect(container.textContent).toContain('In reply to · ' + label); expect(container.textContent).toContain('Receipt delay-delivery-1'); expect(container.textContent).toContain('Reference ' + referenceId); expect(container.textContent).not.toContain('Shipment recovery offer');
   expect(fetchMock.mock.calls.every((call) => call[1].method === 'GET')).toBe(true);
 });

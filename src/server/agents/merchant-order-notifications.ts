@@ -4,20 +4,31 @@ import type { Principal } from '../auth';
 import { ORG_ID, rpc } from '../db';
 import { AppError } from '../errors';
 import { merchantOrderFactSchema, merchantOrderNotificationSchema } from '../integrations/zapier-order-events';
+import { merchantShipmentDelaySchema } from '../integrations/zapier-shipment-delay-events';
 import { getCustomer } from '../repositories/reads';
 import * as agents from './customer-agent';
 import { generateTaskReasoning, getOptionalTaskReasoning } from './task-reasoning';
 import { createLocalOutreachTelegramService } from '../notifications/local-outreach-telegram';
 import { resolveTelegramContact } from '../notifications/telegram-contacts';
 
-const claimSchema = z.object({ notification: merchantOrderNotificationSchema, purchase: merchantOrderFactSchema, owner: z.uuid(), fence: z.number().int().positive().safe(), leaseExpiresAt: z.string().nullable(),
+const claimSchema = z.object({ notification: merchantOrderNotificationSchema, purchase: merchantOrderFactSchema, delay: merchantShipmentDelaySchema.nullish(), owner: z.uuid(), fence: z.number().int().positive().safe(), leaseExpiresAt: z.string().nullable(),
   contactId: z.uuid(), contactRevision: z.number().int().positive(), contactPurpose: z.enum(['transactional', 'transactional_and_proactive']), botDigest: z.string().regex(/^[a-f0-9]{64}$/),
   taskKey: z.string().min(1), reasoningKey: z.string().min(1), deliveryKey: z.string().min(1),
   checkpoint: z.object({ taskId: z.uuid().optional(), taskVersion: z.number().int().nonnegative().optional(), reasoningReceiptId: z.uuid().optional(), deliveryReceiptId: z.uuid().optional(),
     requiredProductIds: z.array(z.string()).max(3).optional(), modelStarted: z.boolean().optional(), deliveryStarted: z.boolean().optional() }).strict() });
 type Claim = z.infer<typeof claimSchema>;
 class Stopped extends Error {}
-function parseClaim(value: unknown): Claim { const parsed = claimSchema.safeParse(value); if (!parsed.success) throw new AppError('INTERNAL_ERROR', 'The merchant notification claim could not be verified.'); return parsed.data; }
+function parseClaim(value: unknown): Claim {
+  const parsed = claimSchema.safeParse(value);
+  if (!parsed.success) throw new AppError('INTERNAL_ERROR', 'The merchant notification claim could not be verified.');
+  const claim = parsed.data; const delay = claim.delay;
+  if (claim.notification.workflowId === 'shipment_delay_update' ? !delay || delay.id !== claim.notification.sourceDelayId
+    || delay.purchaseFactId !== claim.purchase.id || delay.customerId !== claim.notification.customerId
+    || delay.externalOrderId !== claim.purchase.externalOrderId || delay.productName !== claim.purchase.productName
+    || delay.notificationId !== claim.notification.id || Date.parse(delay.occurredAt) < Date.parse(claim.purchase.occurredAt)
+    : delay != null) throw new AppError('INTERNAL_ERROR', 'The merchant shipment-delay claim binding is invalid.');
+  return claim;
+}
 async function sendConfirmation(token: string, chatId: string, text: string): Promise<{ status: 'accepted' | 'failed' | 'unknown'; messageId: string | null; errorCode: string | null }> {
   const unknown = { status: 'unknown' as const, messageId: null, errorCode: 'PROVIDER_OUTCOME_UNKNOWN' };
   try {
@@ -46,6 +57,8 @@ export async function processNextMerchantOrderNotification(): Promise<{ processe
   const accept = (value: unknown) => {
     const next = parseClaim(value);
     if (next.owner !== owner || next.fence !== binding.p_fence || next.notification.id !== binding.p_id || next.notification.customerId !== initial.notification.customerId
+      || next.notification.purchaseFactId !== initial.notification.purchaseFactId || next.notification.workflowId !== initial.notification.workflowId
+      || next.notification.sourceDelayId !== initial.notification.sourceDelayId || JSON.stringify(next.delay ?? null) !== JSON.stringify(initial.delay ?? null)
       || JSON.stringify(next.purchase) !== JSON.stringify(initial.purchase) || next.contactId !== initial.contactId || next.contactRevision !== initial.contactRevision
       || next.contactPurpose !== initial.contactPurpose || next.botDigest !== initial.botDigest || next.taskKey !== initial.taskKey || next.reasoningKey !== initial.reasoningKey || next.deliveryKey !== initial.deliveryKey) throw new AppError('INTERNAL_ERROR', 'The merchant notification lease binding changed.');
     claim = next; if (claim.notification.state !== 'running') throw new Stopped();
@@ -57,6 +70,8 @@ export async function processNextMerchantOrderNotification(): Promise<{ processe
     const status = createLocalOutreachTelegramService().getStatus(request);
     const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
     if (!status.enabled || !status.configured || !token || createHash('sha256').update(token).digest('hex') !== claim.botDigest) throw new AppError('CONFLICT', 'The Telegram transport changed.');
+    if (claim.notification.workflowId === 'shipment_delay_update' && (process.env.AMBASSADORS_AUTH_MODE !== 'local'
+      || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || process.env.AMBASSADORS_DURABLE_WORKFLOWS_ENABLED !== 'true')) throw new AppError('CONFLICT', 'The shipment-delay worker was disabled.');
     return token;
   };
   const contactCurrent = async (intent: 'transactional' | 'proactive') => {
@@ -69,7 +84,12 @@ export async function processNextMerchantOrderNotification(): Promise<{ processe
   try {
     await guard();
     const principal: Principal = { actorId: claim.notification.customerId, customerId: claim.notification.customerId, role: 'customer', orgId: ORG_ID, expiresAt: Date.now() + 3600000 };
-    if (claim.notification.workflowId === 'purchase_confirmation') {
+    if (claim.notification.workflowId === 'purchase_confirmation' || claim.notification.workflowId === 'shipment_delay_update') {
+      const delay = claim.notification.workflowId === 'shipment_delay_update' ? claim.delay! : null;
+      const requireDeadline = () => {
+        if (delay && Date.parse(delay.expiresAt) <= Date.now()) throw new AppError('CONFLICT', 'The shipment-delay notification deadline has passed.');
+      };
+      requireDeadline();
       const customer = await getCustomer(principal.customerId!);
       if (!customer?.consented) throw new AppError('CONSENT_REQUIRED', 'Customer consent is required.');
       const first = await contactCurrent('transactional');
@@ -83,15 +103,21 @@ export async function processNextMerchantOrderNotification(): Promise<{ processe
       if (first.contact.chatId !== current.contact.chatId || first.token !== current.token) throw new AppError('CONFLICT', 'The Telegram contact changed.');
       await guard();
       if (transportToken() !== current.token) throw new AppError('CONFLICT', 'The Telegram transport changed.');
+      requireDeadline();
       const amount = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(claim.purchase.paidTotalCents / 100);
-      const text = `Hi ${customer.name.split(' ')[0]}, order ${claim.purchase.externalOrderId} is confirmed: ${claim.purchase.quantity} × ${claim.purchase.productName}. Total ${amount}.`;
+      const text = delay
+        ? `Hi ${customer.name.split(' ')[0]}, the shipment for order ${claim.purchase.externalOrderId} (${claim.purchase.quantity} × ${claim.purchase.productName}) has been reported as delayed. We’re sorry for the delay.`
+        : `Hi ${customer.name.split(' ')[0]}, order ${claim.purchase.externalOrderId} is confirmed: ${claim.purchase.quantity} × ${claim.purchase.productName}. Total ${amount}.`;
       const outcome = await sendConfirmation(current.token, current.contact.chatId, text);
       const settled = await rpc<unknown>('ambassadors_local_merchant_order_confirmation_settle', { ...binding, p_reservation: parsedReservation.data.reservationId,
         p_status: outcome.status, p_message_id: outcome.messageId, p_error_code: outcome.errorCode });
       const result = merchantOrderNotificationSchema.safeParse(settled);
-      if (!result.success || result.data.id !== binding.p_id) throw new AppError('INTERNAL_ERROR', 'The confirmation result could not be verified.');
+      if (!result.success || result.data.id !== binding.p_id || result.data.customerId !== initial.notification.customerId
+        || result.data.purchaseFactId !== initial.notification.purchaseFactId || result.data.workflowId !== initial.notification.workflowId
+        || result.data.sourceDelayId !== initial.notification.sourceDelayId) throw new AppError('INTERNAL_ERROR', 'The transactional message result could not be verified.');
       return { processed: true, state: (await finish(outcome.status === 'accepted' ? 'accepted' : 'needs_attention', outcome.status === 'accepted' ? null : outcome.errorCode)).state };
     }
+    if (claim.notification.workflowId !== 'personalized_followup') throw new AppError('INVALID_INPUT', 'This merchant workflow kind is unsupported.');
     const expected = { contactId: claim.contactId, revision: claim.contactRevision };
     let task = claim.checkpoint.taskId ? await agents.getTask(principal, claim.checkpoint.taskId) : await agents.createTask(principal, { kind: 'prepare_recommendations', idempotencyKey: claim.taskKey });
     for (let step = 0; step < 2 && ['queued', 'running'].includes(task.state); step++) { await guard(); task = await agents.advanceTask(principal, task.id, { expectedVersion: task.version, idempotencyKey: `${claim.taskKey}-advance-${task.version}` }); }

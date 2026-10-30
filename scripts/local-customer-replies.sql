@@ -65,7 +65,7 @@ $$;
 -- Outgoing support turns stay private and independent of incoming review state.
 alter table ambassadors_local_replies.replies drop constraint if exists replies_source_kind_check;
 alter table ambassadors_local_replies.replies drop constraint if exists customer_reply_source_kind_check;
-alter table ambassadors_local_replies.replies add constraint customer_reply_source_kind_check check(source_kind in ('recommendation','product_card','order_confirmation','recovery_offer','operator_reply','merchant_order_confirmation','shipment_delay_update'));
+alter table ambassadors_local_replies.replies add constraint customer_reply_source_kind_check check(source_kind in ('recommendation','product_card','order_confirmation','recovery_offer','operator_reply','merchant_order_confirmation','shipment_delay_update','merchant_shipment_delay_update'));
 create table if not exists ambassadors_local_replies.responses(
   id uuid primary key default gen_random_uuid(),org_id text not null,reply_id uuid not null unique references ambassadors_local_replies.replies(id) on delete cascade,
   customer_id text not null references public.customers(id) on delete cascade,text text not null check(length(text) between 1 and 4096 and length(trim(text))>0),

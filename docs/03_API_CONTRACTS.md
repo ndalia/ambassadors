@@ -2232,3 +2232,87 @@ active jobs or report/enqueue traffic, then resume.
 Verification uses mocked providers and canonical disposable PostgreSQL, including
 real report/reservation races and reset boundaries. No live customer delay report
 or Telegram delivery is required to verify the slice.
+
+## C38 ADR: merchant shipment-delay events through Zapier
+
+The integrator approves local authenticated
+`POST /api/integrations/zapier/shipment-delay-events` with strict body
+`{eventId, kind:"shipment.delayed", externalOrderId, occurredAt}`. Event IDs have
+the existing bounded source-ID rules; timestamps normalize to UTC milliseconds.
+Organization is server-owned. Derive customer and product from the existing
+merchant purchase fact for that organization/external order. Reject extra
+customer, product, price, discount, contact, destination or consent fields.
+`AMBASSADORS_ZAPIER_SHIPMENT_DELAYS_ENABLED` is a separate, default-off ingest
+capability using the existing private integration credential and local/origin
+boundary. As with existing adapters, this flag gates new ingestion; current
+global transport and customer policy govern previously recorded decisions.
+
+No canonical order/run/action receipt, inventory change, purchase consent,
+recovery case or discount authority is created or inferred. Imported facts remain
+excluded from canonical recovery choices. Support one logical delay per purchase
+fact for this slice; this is not a general shipment-status or multi-package API.
+
+Persist immutable logical delays and immutable event receipts separately, with
+one `shipment_delay_update` notification in the merchant queue. That workflow
+literal is shared with canonical delay jobs, but authority is queue-specific:
+merchant notifications require their own `source_delay_id`, never a case ID.
+Old merchant notification kinds have no delay source. Original delay time,
+purchase/customer source, notification contact/bot and deadline are immutable.
+Use neutral unused recommendation fields and create no brain/feedback revisions,
+memory, task or model state.
+
+Lock delay-event namespace, then the existing merchant-order advisory key, then
+the derived customer. Never acquire an existing notification row while holding
+that customer lock. Exact event replay returns the original saved receipt before
+current configuration/timing checks; changed payload under the same key conflicts.
+An unknown purchase fact returns private NULL and no event/delay/decision writes;
+the service responds 409 CONFLICT with details
+`{reason:"PURCHASE_FACT_REQUIRED",retryable:true}`. The same payload may be retried
+after order.completed has been recorded.
+
+For a known purchase, reject delay times before purchase or more than five minutes
+in the future with immutable conflict receipts. A valid delay has a fixed deadline
+of original occurredAt plus 24 hours, an integrator-approved product choice.
+Older valid events are recorded with a skipped REQUEST_EXPIRED decision. A new
+event ID with the same normalized order/time returns duplicate_delay and the
+original notification/deadline. A changed time for an already recorded delay
+returns DELAY_SCOPE_CHANGED; no duplicate or replay renews messaging eligibility.
+Logical delay, notification, event receipt and ingest audit commit atomically.
+
+ZapierShipmentDelayEventReceipt includes id/eventId/externalOrderId, derived
+customerId/purchaseFactId, status recorded|duplicate_delay|conflict, reason
+DELAY_SCOPE_CHANGED|EVENT_TIME_IN_FUTURE|DELAY_BEFORE_PURCHASE|null, delayId,
+notificationId, occurredAt, receivedAt and expiresAt. Successful/duplicate receipts
+have IDs/deadline and null reason; conflict receipts have a reason and null
+delayId/notificationId/expiresAt. MerchantShipmentDelay includes id/customerId,
+purchaseFactId/externalOrderId/productName, occurredAt/receivedAt/expiresAt and
+notificationId. MerchantOrderNotification adds optional sourceDelayId (null or
+absent on old kinds). The staff ZapierOrderSource projection adds optional
+shipmentDelays metadata (enabled/configured/endpoint), up to 20 delays and 20
+event receipts. Existing purchase notification-ID arrays retain their two-kind,
+max-two contract even after delay notifications exist.
+
+Reuse the merchant queue's owned reservation and append-only evidence for the
+two transactional text kinds: purchase_confirmation and shipment_delay_update.
+Keep existing purchase RPC compatibility. Delay dispatch returns before all
+recommendation/model work, renders only factual plain text from the original
+merchant fact, and uses current consent, preference other than none, exact
+contact/bot binding, global transport and the original unexpired deadline.
+Unknown kinds fail closed. Fresh delay effect authorization/reservation requires
+READ COMMITTED. An existing reservation never authorizes another send. Late
+accepted evidence uses original reservation authority, remains recoverable after
+lease/policy/deadline changes, and is considered before current policy.
+
+Accepted delay replies add source.kind merchant_shipment_delay_update. The source
+ID is the original reservation UUID and referenceId is the logical delay UUID;
+match exact bot/chat/provider message and retained contact evidence independently
+of wrapper state. Existing inbox and operator-response threading stay generic.
+Automation review remains sourceKind merchant_notification and distinguishes this
+shipment workflow in its validation, source projection and labels.
+
+Verification uses canonical disposable storage and controlled providers. Cover
+purchase/delay arrival and event races, missing-fact retry, changed/repeated IDs,
+deadline immutability, source timing, atomic failure, policy/identity withdrawal,
+no recommendation effects, unknown outcome, late acceptance, reply/operator
+threading, unchanged purchase replay and reset ownership. No real cloud Zap,
+public tunnel or live Telegram delivery is required for verification.
