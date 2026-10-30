@@ -157,15 +157,31 @@ export async function applyCustomerReplyContext(id: string, input: { expectedRep
 export const getCustomerReplyResponse = (id: string) => request<import('../contracts').CustomerReplyResponseWorkspace>('/customer-replies/' + encodeURIComponent(id) + '/response');
 export const sendCustomerReplyResponse = (id: string, input: { text: string; expectedReplyVersion: number; idempotencyKey: string }) => request<import('../contracts').CustomerReplyResponse>('/customer-replies/' + encodeURIComponent(id) + '/response', input);
 export const acknowledgeCustomerReplyResponse = (id: string, input: { expectedReviewVersion: 0; notes: string; idempotencyKey: string }) => request<import('../contracts').CustomerReplyResponseWorkspace>('/customer-replies/' + encodeURIComponent(id) + '/response/review', input);
+function verifyFreshRequestReview(item: import('../contracts').AutomationReviewItem): void {
+  const fresh = item.freshRequest;
+  if (fresh === undefined || fresh === null) return;
+  const disposition = fresh.disposition;
+  if (item.sourceKind !== 'telegram_refresh' || item.workflowId !== 'recommendation_refresh'
+    || typeof fresh.expiresAt !== 'string' || Number.isNaN(Date.parse(fresh.expiresAt)) || typeof fresh.canRelease !== 'boolean'
+    || ![null, 'MANAGER_REQUIRED', 'OUTCOME_ACCEPTED', 'NOT_UNCERTAIN', 'LIVE_LEASE', 'ALREADY_RELEASED'].includes(fresh.releaseBlockedReason)
+    || (disposition !== null && (!disposition || !disposition.id || disposition.commandId !== item.sourceId
+      || disposition.customerId !== item.customerId || disposition.actorId !== 'manager_demo'
+      || !Number.isSafeInteger(disposition.originalVersion) || disposition.originalVersion < 0))) {
+    throw new ApiError('INVALID_RESPONSE', 'The fresh recommendation request does not match this investigation.');
+  }
+}
 export async function getAutomationReviews(customerId?: string, filter: import('../contracts').AutomationReviewFilter = 'unreviewed') {
   const query = new URLSearchParams({ filter }); if (customerId) query.set('customerId', customerId);
   const result = await request<import('../contracts').AutomationReviewList>('/automation-reviews?' + query.toString());
   if (result.data.customerId !== (customerId ?? null) || result.data.filter !== filter || !Array.isArray(result.data.items) || (customerId && result.data.items.some((item) => item.customerId !== customerId))) throw new ApiError('INVALID_RESPONSE', 'Automation reviews do not match this workspace scope.');
+  if (result.data.counts?.blockedRequests !== undefined && (!Number.isSafeInteger(result.data.counts.blockedRequests) || result.data.counts.blockedRequests < 0)) throw new ApiError('INVALID_RESPONSE', 'The blocked request count could not be verified.');
+  result.data.items.forEach(verifyFreshRequestReview);
   return result;
 }
 export async function getAutomationReview(sourceKind: import('../contracts').AutomationSourceKind, sourceId: string) {
   const result = await request<import('../contracts').AutomationReviewItem>('/automation-reviews/' + encodeURIComponent(sourceKind) + '/' + encodeURIComponent(sourceId));
   if (result.data.sourceKind !== sourceKind || result.data.sourceId !== sourceId) throw new ApiError('INVALID_RESPONSE', 'The investigation does not match this automation.');
+  verifyFreshRequestReview(result.data);
   return result;
 }
 export async function acknowledgeAutomationReview(sourceKind: import('../contracts').AutomationSourceKind, sourceId: string, input: { expectedSourceVersion: number; expectedReviewVersion: 0; notes: string; idempotencyKey: string }) {

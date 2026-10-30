@@ -259,3 +259,27 @@ private ACLs, client response binding, Manager-only UI and stale polling results
 Use two connections to establish an old REPEATABLE READ snapshot, commit exact
 provider evidence elsewhere and deny fresh release in that old snapshot. Exact
 already-committed disposition replay remains readable under that isolation.
+
+## Global blocked-request handoff (C40)
+
+Prove that unknown, acknowledged-unknown and confirmed-failed fresh requests
+blocking admission all appear in the separate blocked_requests filter. Count
+before the 50-row limit; seed more than 50 older unrelated records so All activity
+cannot accidentally satisfy discovery. Scope count, total and rows consistently.
+Include a live lease in discovery with release disabled. Legacy refreshes and
+other sources have no fresh-request release metadata or eligibility.
+
+Release and phase acknowledgment remain independent. Release removes only blocked
+filter membership; uncertainty remains in its existing review filter until
+separate acknowledgment or outcome proof. Exact late accepted evidence wins in
+the read projection before wrapper reconciliation, retains the disposition and
+disables release. Preserve raw worker-health counts. Verify true pre-C40 projection
+upgrade, reinstall without data changes, private grants and canonical reset.
+
+Mounted global UI tests must inspect customer B while workspace customer A is
+selected, release only B with its exact version/key, and retain the original
+request across uncertain responses and scope changes. Reject nested foreign
+disposition metadata. Fence old polls and late selected-source/persona responses;
+fetch canonical projection after mutation rather than replacing it with a
+historical command receipt. Keep acknowledgment and release journals separate.
+Show an absent older-server blocked count as unavailable, never zero.

@@ -82,4 +82,48 @@ describe('automation reviews',()=>{
     m.rpc.mockResolvedValueOnce({...delay,sourceKind:'merchant_notification',workflowId:'shipment_recovery_offer'});
     expect((await detail(req(endpoint),params)).status).toBe(500);
   });
+  it('lists blocked fresh requests with an independent count, including acknowledged and known-failed outcomes',async()=>{
+    const fresh={...item,sourceKind:'telegram_refresh',workflowId:'recommendation_refresh',attempt:null,
+      freshRequest:{expiresAt:'2026-10-29T00:15:00Z',disposition:null,canRelease:true,releaseBlockedReason:null}};
+    const rows=[fresh,{...fresh,sourceId:receiptId,effectiveOutcome:'failed',review:{...item.review,canAcknowledge:false,blockedReason:'OUTCOME_KNOWN'}}];
+    m.rpc.mockResolvedValueOnce({customerId:null,filter:'blocked_requests',counts:{needsReview:1,reviewedAttention:0,activity:80,blockedRequests:2},total:2,limit:50,items:rows});
+    const response=await list(req('/api/v1/automation-reviews?filter=blocked_requests'));expect(response.status).toBe(200);
+    expect((await response.json()).data).toMatchObject({counts:{activity:80,blockedRequests:2},items:[{freshRequest:{canRelease:true}},{effectiveOutcome:'failed',freshRequest:{canRelease:true}}]});
+    expect(m.rpc).toHaveBeenCalledWith('ambassadors_local_automation_reviews_list',expect.objectContaining({p_filter:'blocked_requests'}));
+  });
+  it('validates fresh metadata source, disposition bindings, role and release-state consistency',async()=>{
+    const fresh={...item,sourceKind:'telegram_refresh',workflowId:'recommendation_refresh',attempt:null,
+      freshRequest:{expiresAt:'2026-10-29T00:15:00Z',disposition:null,canRelease:true,releaseBlockedReason:null}};
+    const disposition={id:receiptId,commandId:sourceId,customerId:'maya',actorId:'manager_demo',originalReasonCode:'PROVIDER_OUTCOME_UNKNOWN',originalStep:'delivery',originalVersion:2,createdAt:item.createdAt};
+    const route={params:Promise.resolve({sourceKind:'telegram_refresh',sourceId})};const path=`/api/v1/automation-reviews/telegram_refresh/${sourceId}`;
+    for(const [row,persona] of [
+      [{...fresh,sourceKind:'merchant_notification'},'manager_demo'],
+      [{...fresh,freshRequest:{...fresh.freshRequest,canRelease:false}},'manager_demo'],
+      [{...fresh,freshRequest:{...fresh.freshRequest,releaseBlockedReason:'LIVE_LEASE'}},'manager_demo'],
+      [{...fresh,effectiveOutcome:'accepted',review:{...item.review,canAcknowledge:false,blockedReason:'MANAGER_REQUIRED'},freshRequest:{...fresh.freshRequest,canRelease:false,releaseBlockedReason:'MANAGER_REQUIRED'}},'operator_demo'],
+      [{...fresh,state:'running'},'manager_demo'],[{...fresh,effectiveOutcome:'accepted'},'manager_demo'],[fresh,'operator_demo'],
+      [{...fresh,freshRequest:{...fresh.freshRequest,canRelease:false,releaseBlockedReason:'OUTCOME_ACCEPTED'}},'manager_demo'],
+      [{...fresh,freshRequest:{...fresh.freshRequest,canRelease:false,releaseBlockedReason:'NOT_UNCERTAIN'}},'manager_demo'],
+      [{...fresh,freshRequest:{...fresh.freshRequest,canRelease:false,releaseBlockedReason:'ALREADY_RELEASED'}},'manager_demo'],
+      ...[{customerId:'jordan'},{commandId:receiptId},{actorId:'operator_demo'},{originalVersion:3}].map(patch=>[{...fresh,freshRequest:{...fresh.freshRequest,canRelease:false,releaseBlockedReason:'ALREADY_RELEASED',disposition:{...disposition,...patch}}},'manager_demo'] as const),
+    ] as const){m.rpc.mockResolvedValueOnce(row);expect((await detail(req(path,persona),route)).status).toBe(500);}
+    for(const [row,persona] of [
+      [fresh,'manager_demo'],
+      [{...fresh,freshRequest:{...fresh.freshRequest,canRelease:false,releaseBlockedReason:'LIVE_LEASE'}},'manager_demo'],
+      [{...fresh,review:{...item.review,canAcknowledge:false,blockedReason:'MANAGER_REQUIRED'},freshRequest:{...fresh.freshRequest,canRelease:false,releaseBlockedReason:'MANAGER_REQUIRED'}},'operator_demo'],
+      [{...fresh,freshRequest:{...fresh.freshRequest,canRelease:false,releaseBlockedReason:'ALREADY_RELEASED',disposition}},'manager_demo'],
+      [{...fresh,effectiveOutcome:'accepted',review:{...item.review,canAcknowledge:false,blockedReason:'MANAGER_REQUIRED'},freshRequest:{...fresh.freshRequest,canRelease:false,releaseBlockedReason:'OUTCOME_ACCEPTED',disposition}},'operator_demo'],
+      [{...fresh,review:{...item.review,canAcknowledge:false,blockedReason:'MANAGER_REQUIRED'},freshRequest:{...fresh.freshRequest,canRelease:false,releaseBlockedReason:'ALREADY_RELEASED',disposition}},'operator_demo'],
+      [{...fresh,freshRequest:null},'manager_demo'],
+    ] as const){m.rpc.mockResolvedValueOnce(row);expect((await detail(req(path,persona),route)).status).toBe(200);}
+  });
+  it('rejects blocked-filter rows without metadata or with a released/accepted outcome and inconsistent totals',async()=>{
+    const fresh={...item,sourceKind:'telegram_refresh',workflowId:'recommendation_refresh',attempt:null,
+      freshRequest:{expiresAt:'2026-10-29T00:15:00Z',disposition:null,canRelease:true,releaseBlockedReason:null}};
+    for(const patch of [{items:[{...fresh,freshRequest:null}]},{items:[{...fresh,state:'running',freshRequest:{...fresh.freshRequest,canRelease:false,releaseBlockedReason:'NOT_UNCERTAIN'}}]},{total:2}]){
+      m.rpc.mockResolvedValueOnce({customerId:null,filter:'blocked_requests',counts:{needsReview:1,reviewedAttention:0,activity:1,blockedRequests:1},total:1,limit:50,items:[fresh],...patch});
+      expect((await list(req('/api/v1/automation-reviews?filter=blocked_requests'))).status).toBe(500);
+    }
+  });
+
 });

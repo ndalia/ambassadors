@@ -944,3 +944,38 @@ panel and expanded record. Screenshots were saved. Manager/Alex and the viewport
 were restored, and the temporary tab closed. All 40 snapshots and acceptance
 projections stayed unchanged through these checks. No new card set, promotional
 message, model call, preference, consent or purchase was created by the rollout.
+
+## Cycle 40 — global handoff for blocked customer requests
+
+Investigations now has a separate blocked-request filter and full scoped count.
+It finds fresh requests still holding the admission slot even when uncertainty
+was already acknowledged or a processing failure is confirmed. Older unrelated
+activity cannot bury them behind the general 50-row history limit. A live lease
+remains visible while release is disabled. Existing review counts and raw worker
+queue facts retain their meaning.
+
+Global detail shows the fixed deadline, current release eligibility and immutable
+Manager disposition. The Manager action binds the inspected source customer and
+version, including when another customer is selected in the sidebar. It reuses
+the C39 endpoint and exact customer-history idempotency key. Release remains
+separate from phase acknowledgment, does not renew the original button or send,
+and retains late provider proof. A historical mutation receipt never replaces a
+newer canonical source outcome in the UI.
+
+Node 24 checks passed 1,876 tests with 109 environment-dependent skips, production
+build, sequential typecheck and diff check. Independent Astra review approved backend, UI and canonical
+evidence after repairing a late-response journal race: a failed original response
+could otherwise restore uncertainty after a remounted recovery had confirmed the
+release. The mounted regression passes; a Vite pretransform restoring only the
+old catch reproduced the exact failure without reverting shared source.
+
+Canonical disposable verification upgraded the investigation SQL from exact
+6e3cbe2, preserving original projection fields, acknowledgment replay, business
+hashes and raw health. Fifty-five older unrelated rows occupied All activity's
+50-row snapshot while all five blocked matches remained discoverable. Unknown,
+acknowledged, confirmed-failed and live-lease cases passed, as did actual failed
+request release/replay, separate uncertainty counts and late accepted proof before
+wrapper reconciliation with disposition retained. Two real lock waits cover both
+acknowledgment/release orders. Read-only service access, private grants, corrupt
+receipt rejection and immutable reinstall passed. The disposable database was
+removed and no provider was called.
