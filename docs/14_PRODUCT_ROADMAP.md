@@ -1196,3 +1196,38 @@ response recovery. Refresh/role fences and locally confirmed receipts protect
 against stale reads and late rejected requests. Primary rollout installs only
 new SQL capabilities before the compatible API/UI; no live decision or customer
 message is needed to verify the existing local data stays unchanged.
+
+Verification: Node 24 full suite passed 1,980 tests with 109 environment skips.
+Production build, sequential typecheck, JavaScript syntax and diff checks passed.
+The 19 mounted UI tests cover same-key recovery, remount/readback, old polls,
+late rejection/success, role changes, independent workflows/later revisions and
+invalid receipts. A small final copy-only patch passed these same 19 tests.
+Astra approved source 9897bce4, tests 07380fab, verifier fae2dca3, and copy 1a0a0f78.
+
+The independently rerun canonical disposable verifier installed pre-C44 baseline
+21be3dc and upgraded twice around a genuine existing purchase receipt. Four real
+lock-wait races cover concurrent decisions, activation in both orders, and a
+purchase crossing the 24-hour evidence boundary during the rule lock wait.
+It also checks disjoint evidence populations, exact requested revision matching
+beyond 20 history entries, replay after evidence decay/activation, atomic audit
+rollback, service-only ACLs, READ ONLY projection, full protected row preservation,
+reinstall and reset rollback. The disposable database was dropped; providers and
+models were not called.
+
+Primary local SQL installed only the new capability twice before selecting the
+compatible API/UI. All 92 preexisting table fingerprints (excluding active worker
+heartbeat rows) and all existing function definitions remained unchanged. The new
+decision table stayed empty. Actual authenticated Manager and Operator workspace
+GETs returned the new empty matching/history projection; both existing workflow
+rules retained their revisions and active state. No process was restarted: worker
+PID 54062, parent 19420 and boot d6e866d5-5938-49d2-a28f-2684a7bb3a8b stayed fresh
+with seven observations, five idle queues and the original enabled configuration.
+
+Actual Manager and Operator browser views rendered the review/history section;
+read-only refresh worked. Existing active rules correctly produced no suggestion,
+so no primary review or policy action was fabricated for the screenshot. Desktop
+document/body widths were 1280px; phone widths stayed 375px with a 339px section.
+Screenshots were saved. Manager/Alex and the default viewport were restored, and
+the owned tab was closed. Private configuration and retained files were preserved.
+No live decision, purchase, provider/model call, customer message or hosted rollout
+was performed.
