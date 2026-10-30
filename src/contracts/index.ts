@@ -288,7 +288,7 @@ export type WorkflowJobState = 'queued' | 'running' | 'accepted' | 'skipped' | '
 export type WorkflowJobStep = 'queued' | 'preparing' | 'reasoning' | 'delivery' | 'done';
 export type WorkflowJob = {
   id: ID;
-  workflowId: WorkflowId | 'shipment_recovery_offer';
+  workflowId: WorkflowId | 'shipment_recovery_offer' | 'shipment_delay_update';
   customerId: ID;
   orderId: ID;
   sourceReceiptId: ID;
@@ -296,6 +296,8 @@ export type WorkflowJob = {
   ruleRevision: number;
   sourceOfferId?: ID;
   sourceOfferVersion?: number;
+  sourceCaseId?: ID;
+  sourceReportVersion?: number;
   state: WorkflowJobState;
   step: WorkflowJobStep;
   version: number;
@@ -421,7 +423,7 @@ export type CustomerReply = {
   customerId: ID;
   customerName: string;
   text: string;
-  source: { kind: 'recommendation' | 'product_card' | 'order_confirmation' | 'recovery_offer' | 'operator_reply' | 'merchant_order_confirmation'; id: ID; referenceId: ID | null };
+  source: { kind: 'recommendation' | 'product_card' | 'order_confirmation' | 'recovery_offer' | 'operator_reply' | 'merchant_order_confirmation' | 'shipment_delay_update'; id: ID; referenceId: ID | null };
   status: 'open' | 'reviewed' | 'resolved';
   version: number;
   receivedAt: string;
@@ -453,7 +455,7 @@ export type AutomationReviewReceipt = {
 export type AutomationReviewItem = {
   sourceKind: AutomationSourceKind; sourceId: ID; sourceVersion: number; customerId: ID; customerName: string;
   reviewPhase: AutomationReviewPhase; reviewHistory: AutomationReviewReceipt[];
-  workflowId: WorkflowId | 'shipment_recovery_offer' | 'recommendation_refresh' | 'customer_experience';
+  workflowId: WorkflowId | 'shipment_recovery_offer' | 'shipment_delay_update' | 'recommendation_refresh' | 'customer_experience';
   state: WorkflowJobState; effectiveOutcome: 'accepted' | 'failed' | null; step: WorkflowJobStep; attempt: number | null;
   reasonCode: string | null; taskId: ID | null; taskVersion: number | null;
   reasoningReceiptId: ID | null; deliveryReceiptId: ID | null; createdAt: string; updatedAt: string;

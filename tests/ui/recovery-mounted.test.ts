@@ -103,6 +103,7 @@ it('reports only a selected completed order with evidence, then explicitly propo
   }); vi.stubGlobal('fetch', fetchMock);
   await act(async () => root.render(createElement(RecoveryCasePanel)));
   expect(button('Report shipment delay').disabled).toBe(true); expect(fetchMock.mock.calls.every((call) => call[1].method === 'GET')).toBe(true);
+  expect(container.textContent).toContain('A new delay report records an order-update workflow.'); expect(container.textContent).toContain('Any matching-item goodwill offer is separate and requires manager approval.'); expect(container.textContent).not.toContain('Message accepted');
   await enterNotes('Customer reported that the shipment is five days late.'); await click('Report shipment delay');
   expect(container.textContent).toContain('Shipment delay reported.'); expect(container.textContent).toContain('Same navy color');
   await click('Propose for manager review');

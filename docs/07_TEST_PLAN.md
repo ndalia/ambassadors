@@ -162,3 +162,33 @@ Existing promotional guards must deny later work after pause, while transactiona
 order updates remain eligible and none stays blocked. Do not claim that an
 already-accepted provider effect was retracted. Use mocked transports and a fresh
 disposable database; no phone delivery or new customer grant is needed.
+
+## Transactional shipment-delay update (C36)
+
+Run the canonical report RPC with a receipt-backed completed order. The first
+new case must atomically create one delay job; concurrent reports, exact replay
+and another key for that same case must create none. Reinstall and existing
+historical cases cause no backfill. Forced report audit/receipt failure rolls
+case/job/event back together. Protect the original report fact while allowing
+normal offer version changes; later offer proposals must not invalidate a notice.
+
+Transactional and proactive customers receive only the deterministic delay
+text through the original contact. None, revoked consent/contact, changed bot,
+disabled transport and invalid source facts block effects. Promotional offers
+retain their proactive and manager-approval requirements. Unknown job kinds must
+invoke no recommendation task or model. Purchase dispatch replays must exclude
+later delay jobs sharing their purchase receipt.
+
+Verify real two-connection report/reservation/settlement ordering, lease fencing,
+late exact provider acceptance after cancellation or lease loss, restart recovery,
+and refusal/unknown outcomes without a second send. READ COMMITTED is required
+for fresh authorization/reservation; recording known historical acceptance does
+not require a live lease. Accepted proof must be reconciled before current policy.
+
+Replies to exact accepted delay-message evidence must enter the correct customer
+inbox with receipt/case provenance, even after wrapper cancellation. Deny unknown,
+unaccepted, ambiguous, wrong-bot/chat/sender and changed-contact sources. Existing
+operator replies must retain the exact saved incoming thread and transactional
+policy. Verify new source/job labels, report provenance and unchanged role/action
+guards in mounted UI tests. Use mocked providers and a fresh disposable database;
+no real delay report, phone send or new customer grant is needed.

@@ -13,6 +13,14 @@ create table if not exists ambassadors_local_recovery.cases(
   delay_evidence text not null,reported_by text not null,version integer not null default 1,current_offer_id uuid,
   created_at timestamptz not null default clock_timestamp(),updated_at timestamptz not null default clock_timestamp(),unique(org_id,order_id)
 );
+create or replace function ambassadors_local_recovery.freeze_report() returns trigger language plpgsql security invoker set search_path=pg_catalog as $$ begin
+  if row(new.id,new.org_id,new.customer_id,new.order_id,new.source_receipt_id,new.source_run_id,new.order_snapshot,new.delay_evidence,new.reported_by,new.created_at)
+    is distinct from row(old.id,old.org_id,old.customer_id,old.order_id,old.source_receipt_id,old.source_run_id,old.order_snapshot,old.delay_evidence,old.reported_by,old.created_at)
+    then raise exception 'CONFLICT';end if;
+  return new;
+end $$;
+drop trigger if exists recovery_report_immutable on ambassadors_local_recovery.cases;
+create trigger recovery_report_immutable before update on ambassadors_local_recovery.cases for each row execute function ambassadors_local_recovery.freeze_report();
 create table if not exists ambassadors_local_recovery.offers(
   id uuid primary key default gen_random_uuid(),org_id text not null,case_id uuid not null references ambassadors_local_recovery.cases(id) on delete cascade,
   customer_id text not null references public.customers(id) on delete cascade,product_id text not null references public.products(id),product_snapshot jsonb not null,

@@ -5,6 +5,7 @@ import { getWorkflowJob, getWorkflowJobs, retryWorkflowJob, cancelWorkflowJob } 
 import { getPortalWorkflowJobs } from '../../src/lib/client/portal-api';
 import { WorkflowRunDetails } from '../../src/components/WorkflowRunInspector';
 import { PortalWorkflowProgress } from '../../src/components/PortalWorkflowStatus';
+import { workflowName } from '../../src/lib/client/workflow-jobs';
 import type { WorkflowJob, WorkflowJobDetail } from '../../src/contracts';
 
 vi.mock('../../src/components/DemoSessionProvider', () => ({ useDemoSession: vi.fn() }));
@@ -64,4 +65,17 @@ it('keeps queued and processing customer states separate from provider acceptanc
   expect(pending).toContain('Queued'); expect(pending).toContain('Processing'); expect(pending).not.toContain('Message accepted');
   const accepted = renderToStaticMarkup(createElement(PortalWorkflowProgress, { jobs: [{ ...job, state: 'accepted' }] }));
   expect(accepted).toContain('Message accepted'); expect(accepted).toContain('does not confirm delivery or reading');
+});
+
+it('distinguishes delay notices from recovery offers and preserves report provenance and server action scope', () => {
+  const delay: WorkflowJob = { ...job, workflowId: 'shipment_delay_update', sourceCaseId: 'case-delay-1', sourceReportVersion: 1, state: 'queued', step: 'queued', version: 9, canRetry: false, canCancel: true };
+  const props = { detail: { job: delay, events: [] }, customerName: 'Maya', isManager: true, busy: false, onAction: vi.fn() };
+  const manager = renderToStaticMarkup(createElement(WorkflowRunDetails, props));
+  expect(manager).toContain('Source case'); expect(manager).toContain('case-delay-1'); expect(manager).toContain('<dt>Source report version</dt><dd>1</dd>'); expect(manager).toContain('<dt>Run version</dt><dd>9</dd>'); expect(manager).toContain('receipt-1');
+  expect(manager).toContain('Cancel pending work'); expect(manager).not.toContain('Retry workflow'); expect(manager).not.toContain('Message accepted'); expect(manager).not.toContain('Offer version');
+  const operator = renderToStaticMarkup(createElement(WorkflowRunDetails, { ...props, isManager: false }));
+  expect(operator).not.toContain('Cancel pending work'); expect(operator).toContain('A manager can apply'); expect(props.onAction).not.toHaveBeenCalled();
+  const portal = renderToStaticMarkup(createElement(PortalWorkflowProgress, { jobs: [delay] }));
+  expect(portal).toContain('Shipment delay update'); expect(portal).toContain('Queued'); expect(portal).not.toContain('Shipment recovery offer'); expect(portal).not.toContain('Message accepted');
+  expect(workflowName('shipment_recovery_offer')).toBe('Shipment recovery offer'); expect(workflowName('purchase_confirmation')).toBe('Order confirmation'); expect(workflowName('personalized_followup')).toBe('Personalized follow-up');
 });

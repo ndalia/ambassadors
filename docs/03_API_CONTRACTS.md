@@ -2169,3 +2169,66 @@ additional first-card button fits normal one/two/three-card production sets.
 Explicitly reject the new pause-plus-More-options single-card combination rather
 than silently emitting an eight-callback layout; existing surfaces without pause
 keep their prior behavior. No live phone delivery is required for verification.
+
+## C36 ADR: transactional shipment-delay support updates
+
+The integrator approves additive durable job kind `shipment_delay_update`, with
+optional `sourceCaseId` and `sourceReportVersion` in WorkflowJob. The reported
+version is 1 and is independent of the case's later current version. Existing
+purchase rule definitions remain unchanged. Automation review accepts this job
+kind. CustomerReply.source.kind also adds `shipment_delay_update`: its source ID
+is the accepted delay-delivery receipt, and referenceId is the recovery case.
+No HTTP report input, consent or offer-approval authority changes.
+
+An AFTER INSERT trigger on recovery cases, installed with workflow jobs after
+recovery storage, atomically creates one delay job for a newly reported case.
+The report, job, audit/event and idempotent report receipt commit or roll back
+together. Exact report replay and a different key for an existing case enqueue
+nothing. Installation/reinstallation performs no historical backfill. Enforce
+one delay job per organization/case and validate its canonical completed order,
+matching action receipt/run/customer and original snapshot. Protect original
+report identity, source order/receipt/run, snapshot, evidence, actor and time from
+updates; normal offer-pointer/version/time transitions remain allowed.
+
+The deterministic notice contains only customer/item context from the original
+reported fact and the recorded delay. Exclude private operator evidence, ETA,
+alternative products, prices, discounts, recommendations and purchase actions.
+Use plain Telegram sendMessage, no agent task or model call. A dedicated delay
+delivery table preserves the existing promotional receipt constraints.
+
+Both proactive and transactional preferences permit this order update; none and
+withdrawn consent block it. Capture the original contact ID/revision/purpose and
+require its current bot/configuration binding; never retarget after relinking.
+Existing promotional offer guards stay proactive and independently governed by
+manager approval. A policy-disabled notice is a visible skipped job, not a failed
+delay report. Worker shutdown preserves queued work without provider effects.
+
+Use existing lease/fence/checkpoint lifecycle with explicit delay branches in
+claim, guard, proof, receipt linking and reconciliation. Reserve in job, then
+customer/policy/contact, then delivery order. Settle in job then delivery order,
+checking the original reservation owner/fence/key/fingerprint/source/contact but
+not requiring a still-current lease. Save late accepted evidence after lease loss
+or cancellation without authorizing another send. Require READ COMMITTED for
+fresh effect authorization/reservation. Reconcile accepted proof before current
+policy; ambiguous outcomes never automatically resend. Unknown workflow kinds
+fail closed before any recommendation task/model path. Purchase dispatch must
+aggregate only purchase kinds so later delay jobs do not alter purchase replay.
+
+Internal reserve/settle RPCs are
+`ambassadors_local_shipment_delay_delivery_reserve` and
+`ambassadors_local_shipment_delay_delivery_settle`. Bind job/owner/fence,
+case/report version, org/customer, stable key `job-<jobId>-shipment-delay`, message
+fingerprint and exact contact/bot/chat evidence. Their private receipt has id,
+jobId, caseId, reportVersion, contactId/revision/purpose, status, messageId,
+providerStatus, errorCode, createdAt, updatedAt and optional newlyReserved.
+
+Accepted-message reply attribution matches exact bot/chat/message evidence from
+the delay receipt, even if wrapper job state is canceled or uncertain. Preserve
+unique-source and current-contact checks; operator responses reuse the saved
+incoming reply's exact customer/contact/thread binding. No chat-only attribution.
+
+Local rollout is source first, then SQL with worker claims/effects paused and no
+active jobs or report/enqueue traffic, then resume.
+Verification uses mocked providers and canonical disposable PostgreSQL, including
+real report/reservation races and reset boundaries. No live customer delay report
+or Telegram delivery is required to verify the slice.

@@ -86,6 +86,7 @@ language sql stable security invoker set search_path=pg_catalog as $$
   case when ambassadors_local_workflow_jobs.delivery_proven(j) then 'accepted'
    when j.workflow_id='purchase_confirmation' and exists(select 1 from ambassadors_local_workflows.deliveries d where d.org_id=j.org_id and d.customer_id=j.customer_id and d.receipt_id=j.source_receipt_id and d.workflow_id=j.workflow_id and d.contact_id=j.contact_id and d.contact_revision=j.contact_revision and d.contact_purpose=j.contact_purpose and d.status='failed' and d.message_id is null) then 'failed'
    when j.workflow_id='shipment_recovery_offer' and exists(select 1 from ambassadors_local_workflow_jobs.recovery_deliveries d where d.job_id=j.id and d.org_id=j.org_id and d.customer_id=j.customer_id and d.offer_id=j.source_offer_id and d.offer_version=j.source_offer_version and d.contact_id=j.contact_id and d.contact_revision=j.contact_revision and d.contact_purpose=j.contact_purpose and d.status='failed' and d.message_id is null) then 'failed'
+   when j.workflow_id='shipment_delay_update' and exists(select 1 from ambassadors_local_workflow_jobs.delay_deliveries d where d.job_id=j.id and d.org_id=j.org_id and d.customer_id=j.customer_id and d.case_id=j.source_case_id and d.report_version=j.source_report_version and d.contact_id=j.contact_id and d.contact_revision=j.contact_revision and d.contact_purpose=j.contact_purpose and d.status='failed' and d.message_id is null) then 'failed'
    when j.workflow_id='personalized_followup' and (ambassadors_local_automation_reviews.model_failed(j.org_id,j.customer_id,(j.checkpoint_data->>'taskId')::uuid,(j.checkpoint_data->>'taskVersion')::integer,'job-'||j.id||'-reasoning',j.delivery_started)
      or (ambassadors_local_workflow_jobs.model_proven(j) and ambassadors_local_automation_reviews.cards_failed(j.org_id,j.customer_id,(j.checkpoint_data->>'taskId')::uuid,(j.checkpoint_data->>'taskVersion')::integer,'job-'||j.id||'-telegram',j.contact_id,j.contact_revision,j.contact_purpose,j.checkpoint_data->'requiredProductIds'))) then 'failed' else null end
  from ambassadors_local_workflow_jobs.jobs j where j.org_id=p_org and (p_customer is null or j.customer_id=p_customer)
@@ -196,6 +197,8 @@ begin
    perform 1 from ambassadors_local_workflows.deliveries where org_id=p_org and customer_id=v_customer and receipt_id=v_source_receipt and workflow_id=v_workflow for share;
   elsif v_workflow='shipment_recovery_offer' then
    perform 1 from ambassadors_local_workflow_jobs.recovery_deliveries where job_id=p_source_id for share;
+  elsif v_workflow='shipment_delay_update' then
+   perform 1 from ambassadors_local_workflow_jobs.delay_deliveries where job_id=p_source_id for share;
   end if;
  end if;
  if v_customer is null then raise exception 'NOT_FOUND';end if;
