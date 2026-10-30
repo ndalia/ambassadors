@@ -2604,3 +2604,95 @@ them. Selecting a customer does not scope these organization-wide rules.
 Roll out the new SQL before API/UI selection. Verify decisions and races in a
 canonical disposable database; primary rollout adds no decision and changes no
 business row. No provider/model/purchase action is needed for this slice.
+
+## C45 ADR: attributed workflow proposal activation and terminal outcomes
+
+Integrator-approved additive local extension. Applying an enable suggestion uses
+its own Manager command, with saved evidence and an attributed activation receipt.
+Preserve C44's closed kept_paused DTO, table and read RPC, and preserve generic
+manual rule updates. Proposal activation rejects a keep-paused review for that
+source revision; explicit activation in the manual rule control remains allowed.
+
+`POST /api/v1/workflows/:id/proposal-activations` accepts only
+`{expectedRevision,idempotencyKey}` with no query. The source revision is a positive
+integer below 2147483647, leaving room for one increment. The local-origin and
+Manager mutation guards apply. The server derives organization, actor, proposal
+ID and action. Return `WorkflowProposalActivationCommand` in the existing envelope:
+`{id,proposalId,workflowId,expectedRevision,idempotencyKey,actorId:'manager_demo',
+scope:'organization',createdAt,status,reasonCode,activation}`. Status is activated
+with null reason and an immutable activation receipt, or not_applied with null
+activation and reason RULE_CHANGED, KEPT_PAUSED or INSUFFICIENT_EVIDENCE.
+
+The receipt contains identity/source revision, action activated, Manager/scope/time,
+before `{enabled:false,revision:N}`, after `{enabled:true,revision:N+1}`, and fresh
+aggregate evidence `{asOf,periodHours:24,completedPurchases,permittingCustomers}`.
+It describes that historical activation. Never overwrite current rule settings
+with the after-state of a replayed receipt. Evidence retains C44's separate
+historical-purchase and current-permission populations and establishes no delivery
+or performance improvement.
+
+The service-only `ambassadors_local_workflow_proposal_activate` accepts org, actor,
+workflow ID, source revision and key. Authorize and validate first; exact saved
+mutation replay precedes current-state/isolation checks. New work requires READ
+COMMITTED and the existing activation/C44 rule-row lock. A previously saved
+positive activation for that source revision returns the original receipt in a
+new-key command without incrementing the rule again. Otherwise require a paused
+exact revision, no C44 keep-paused decision for it, and a fresh deterministic
+proposal predicate. Capture purchase/permission evidence in one post-lock query
+with clock_timestamp, including the evidence window crossing during a lock wait.
+
+Persist every valid domain outcome under the same advisory idempotency lock.
+Existing public.mutation_receipts stores the complete immutable terminal Command
+under action workflow_proposal_activate; a separate command table is unnecessary.
+A not_applied command changes no rule, but saves its result and audit event. This
+is required for delayed requests: if retry B records insufficient evidence before
+original A enters SQL, later evidence cannot let A activate under B's key. A must
+replay B's saved refusal. A new explicit intent may use a new random key after
+that terminal result is verified. Replaying the refused key still returns its
+original refusal even if another key later activates the same source revision.
+
+For a new successful activation, directly update the rule once and atomically
+insert the private immutable activation row, terminal command replay and one
+workflow_updated event with activation/proposal/source-revision metadata. Do not
+nest the generic update RPC. Receipt/event failure rolls back the rule update.
+The activation table is unique by organization/workflow/source revision and uses
+the organization reset cascade. A new key recovering an existing activation emits
+workflow_proposal_activation_recovered; a saved refusal emits
+workflow_proposal_activation_not_applied. Exact replay adds no event. The RPC
+itself queues no job and invokes no provider. Enabling changes current rule
+policy, which existing guards can consult for already queued work as well as
+later purchases; do not promise future-only effects.
+
+Add optional workspace proposalActivations `{asOf,matching,history}` for older
+readers. New servers supply it via separately named service-only
+ambassadors_local_workflow_proposal_activations(org,revisions), matching the exact
+observed rule revisions independently of the latest-20 history bound, as in C44.
+Verified activation receipts suppress stale proposal cards, but they do not prove
+which random command key completed. C44 readers remain unchanged.
+
+`GET /api/v1/workflows/:id/proposal-activations/outcome` is local-origin guarded,
+staff-readable, and accepts exactly expectedRevision and idempotencyKey once each
+in the query. Its read-only service RPC
+ambassadors_local_workflow_proposal_activation_outcome(org,id,revision,key) checks
+the fixed Manager request fingerprint before returning `{command}`. Null means
+unknown, including an uncommitted command. A changed key binding fails closed.
+No current rule state or unrelated historical receipt substitutes for exact-key
+command proof.
+
+Before submitting, persist a random per-intent key with workflow/source revision
+in the bounded 20-entry session journal. Reject a new intent at capacity; never
+evict unresolved entries. Storage failure prevents submission. Retain recovery
+controls outside proposal cards because activation can remove its original card.
+Reload, history truncation, role changes and failed reads retain the exact pending
+intent. Only a verified terminal Command matching key, actor, workflow, revision,
+and status/receipt bindings can clear it. Null, HTTP denial, malformed responses,
+auth/isolation errors and transport failures remain unknown. A failed journal
+cleanup retains the verified result and prevents a replacement intent. A new
+explicit command after a verified refusal can use a new key. Operator may inspect
+outcomes but cannot submit/retry activation. Missing activation capability leaves
+the manual rule control available without a silent generic-PUT fallback.
+
+Install new SQL before API/UI selection. Canonical disposable tests exercise both
+positive and refused commands, delayed originals, rollback, replay and concurrency.
+Primary rollout adds an empty activation table and performs read-only checks;
+no actual rule activation or customer message is needed for upgrade verification.

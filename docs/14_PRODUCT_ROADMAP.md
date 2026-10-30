@@ -1231,3 +1231,30 @@ Screenshots were saved. Manager/Alex and the default viewport were restored, and
 the owned tab was closed. Private configuration and retained files were preserved.
 No live decision, purchase, provider/model call, customer message or hosted rollout
 was performed.
+
+## Cycle 45 — attributed proposal activation with exact-intent recovery
+
+Applying a workflow suggestion now has a separate Manager command and immutable
+activation receipt. The receipt records the source proposal, before/after rule
+revision, Manager and fresh aggregate evidence. Manual rule controls and C44
+keep-paused decisions retain their existing contracts; a kept-paused suggestion
+cannot be activated through the attributed proposal path.
+
+Every valid domain result is terminal and saved under its exact request key,
+including RULE_CHANGED, KEPT_PAUSED and INSUFFICIENT_EVIDENCE refusals. This fences
+a delayed original request that reaches storage after its retry was refused.
+A later explicit intent can use a new key, while the original still replays its
+saved refusal. Existing mutation receipts provide command storage; the new private
+activation table supplies source-revision uniqueness and historical attribution.
+A successful new command changes the rule once and saves receipt/event atomically;
+the action itself enqueues no job and invokes no provider.
+
+Pending intent recovery persists before submission, survives disappearing cards
+and reloads, and requires exact-key command proof. Enabled settings or another
+activation receipt cannot resolve a different intent. Null reads and HTTP failures
+stay unknown. Recovery controls remain outside proposal cards; verified terminal
+outcomes permit clearing only their matching pending request. Capacity/storage
+failure blocks replacement requests rather than evicting unresolved ones.
+Historical receipts never overwrite current settings. Enabling applies current
+policy that existing guards can consult for already queued work as well as later
+purchases; no future-only effect is promised.

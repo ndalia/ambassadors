@@ -128,10 +128,10 @@ it.each([
   expect(proposals().textContent).toContain('Review is unconfirmed'); expect(proposals().textContent).toContain('Enable order confirmation'); expect(proposals().textContent).not.toContain('decision-1');
 });
 
-it('preserves Apply with older servers while omitting unsupported keep-paused actions', async () => {
+it('preserves manual activation with older servers while omitting unsupported proposal actions', async () => {
   const old = { ...workspace, proposalDecisions: undefined }; const fetchMock = vi.fn(async (_path: string, init: RequestInit) => init.method === 'PUT' ? ok({ ...workspace.workflows[0], enabled: true, revision: 2 }) : ok(old)); vi.stubGlobal('fetch', fetchMock); await render();
   expect(keepButtons()).toHaveLength(0); expect(proposals().textContent).toContain('Saved proposal reviews are unavailable');
-  await click(button('Apply proposed change')); expect(fetchMock.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1); expect(fetchMock.mock.calls.some(([, init]) => init.method === 'POST')).toBe(false);
+  expect(button('Apply proposed change')).toBeUndefined(); await click(button('Activate workflow')); expect(fetchMock.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1); expect(fetchMock.mock.calls.some(([, init]) => init.method === 'POST')).toBe(false);
 });
 
 it('ignores older persona reads and uses wrapping controls and receipt identities on mobile', async () => {
@@ -176,10 +176,10 @@ it('does not paint a late old-role POST receipt until the new role receives cano
 it('resets Apply busy and notices across role generations and ignores the old rejection', async () => {
   const oldApply = deferred(); let puts = 0;
   vi.stubGlobal('fetch', vi.fn(async (_path: string, init: RequestInit) => init.method === 'PUT' && ++puts === 1 ? oldApply.promise : ok(workspace)));
-  await render(); await click(button('Apply proposed change')); expect(button('Applying…')?.disabled).toBe(true);
+  await render(); await click(button('Activate workflow')); expect(button('Applying…')?.disabled).toBe(true);
   session.persona = 'operator_demo'; session.workspaceRole = 'operator'; await render();
   session.persona = 'manager_demo'; session.workspaceRole = 'manager'; await render();
-  expect(button('Apply proposed change').disabled).toBe(false); expect(button('Keep paused for revision 1').disabled).toBe(false);
+  expect(button('Activate workflow').disabled).toBe(false); expect(button('Keep paused for revision 1').disabled).toBe(false);
   await act(async () => oldApply.reject(new Error('Old Apply failure')));
-  expect(container.textContent).not.toContain('Old Apply failure'); expect(button('Apply proposed change').disabled).toBe(false);
+  expect(container.textContent).not.toContain('Old Apply failure'); expect(button('Activate workflow').disabled).toBe(false);
 });
