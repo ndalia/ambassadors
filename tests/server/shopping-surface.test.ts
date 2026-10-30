@@ -92,4 +92,19 @@ describe('shopping A2UI surface', () => {
     const current = { ...input, pauseRecommendations: true };
     expect(() => validateShoppingAction(value, current)).toThrowError(AppError);
   });
+  it('replaces only the first refresh slot with a dedicated request independent of Pause', () => {
+    const current = { ...input, feedbackRevision: 7, freshRecommendations: true, pauseRecommendations: false };
+    const components = buildShoppingSurface(current)[1].updateComponents.components;
+    const buttons = components.filter(component => component.component === 'Button');
+    expect(buttons.filter(button => button.action.event.name === 'request_fresh_recommendations')).toEqual([
+      expect.objectContaining({ id: 'fresh-recommendations-0', action: { event: { name: 'request_fresh_recommendations',
+        context: { taskId, expectedVersion: 4, productId: 'denim-01' } } } }),
+    ]);
+    expect(buttons.some(button => button.id === 'feedback-refresh-0')).toBe(false);
+    expect(buttons.filter(button => button.action.event.name === 'show_updated_picks')).toHaveLength(2);
+    expect(buttons.some(button => button.action.event.name === 'pause_recommendations')).toBe(false);
+    const value = action('explain_product', 'denim-01', 'fresh-recommendations-0');
+    expect(() => validateShoppingAction({ ...value, message: { ...value.message, action: { ...value.message.action, name: 'request_fresh_recommendations' } } }, current)).toThrowError(AppError);
+    expect(buildShoppingSurface({ ...current, pauseRecommendations: true })[1].updateComponents.components.length).toBeLessThanOrEqual(48);
+  });
 });

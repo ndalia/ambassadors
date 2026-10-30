@@ -2316,3 +2316,72 @@ deadline immutability, source timing, atomic failure, policy/identity withdrawal
 no recommendation effects, unknown outcome, late acceptance, reply/operator
 threading, unchanged purchase replay and reset ownership. No real cloud Zap,
 public tunnel or live Telegram delivery is required for verification.
+
+## C39 ADR: a separate Telegram request for fresh recommendations
+
+The integrator approves `request_fresh_recommendations`, signed action code 11,
+with source component `fresh-recommendations-0`. For verified `customer_linked`
+contacts, replace the first product card's `Show updated picks` slot with
+`Get fresh recommendations`. Shared-demo controls and the other cards retain
+their existing behavior. This request-only handle lasts at most 30 days from
+issuance; all purchase, selection and feedback controls keep their existing
+authority and expiry. Preserve the existing surface and callback size limits.
+
+Resolve and consume this purpose through a dedicated branch before generic
+shopping authorization. Require a valid signature, exact accepted child/message,
+bot/chat/customer and current verified contact revision, private non-bot sender
+equal to chat, and the registered action/source. Do not create an expired
+shopping principal or grant consent. Fresh admission requires current customer
+consent, proactive messaging permission and an active customer agent, but not
+the old task's ranking revisions. Capture current feedback/brain/memory authority
+under the customer lock; read time after lock waits. The new processing deadline
+is `min(handle expiry, consumption time + 15 minutes)` and cannot be renewed.
+Callback intake queues only; reuse the existing checkpointed refresh worker.
+
+Private RPCs `ambassadors_local_telegram_feedback_fresh_resolve` and
+`ambassadors_local_telegram_feedback_fresh_request` use the existing bot/chat/
+handle binding and, for consumption, exact message/callback/update identifiers.
+The resolver returns the dedicated registered binding without a displayed
+feedback revision. Consumption returns `{outcome,customerId,childReceiptId,
+command}`, with outcome `requested`, `already_requested` or `request_in_progress`.
+The in-progress outcome has a null command and does not consume the unused handle.
+
+Persist separate immutable consumed-handle and callback/update receipts. Exact
+transport replay recovers its saved result; changed source under the same
+callback/update conflicts. A consumed handle always recovers its original command
+despite later context revisions. Preserve legacy `(source_id,feedback_revision,
+brain_revision)` uniqueness only for origin `feedback_refresh`, including legacy
+lookup/conflict targets. New commands have origin `fresh_request`. Admission
+allows at most one unresolved new-origin request per customer across handles;
+legacy short controls and separately authorized workflows are outside this
+bound. This is not an account spending limit. Serialize admission on the customer
+row with nonlocking outstanding-request reads, preserving request-to-customer
+worker lock order and historical replay before fresh policy checks.
+
+The staff command DTO adds optional `origin`, `expiresAt`, and nullable
+`disposition` for backward compatibility. A disposition contains `id`, `commandId`,
+`customerId`, `actorId:"manager_demo"`, `originalReasonCode`, `originalStep`,
+`originalVersion` and `createdAt`. Manager-only local same-origin
+`POST /api/v1/customers/:id/telegram-feedback-refreshes/:commandId/release`
+accepts only `{expectedVersion,idempotencyKey}` and returns `{command,disposition}`.
+The private release RPC also binds organization, actor and customer. Only a
+new-origin `needs_attention` request without a live lease can be released. Lock
+request then customer, append the immutable disposition, fence stale owners and
+prevent future processing while releasing the outstanding-request slot. Replays
+recover the same disposition; changed payload under the same key conflicts.
+Fresh release requires READ COMMITTED after historical replay, so an old
+transaction snapshot cannot conceal provider acceptance committed meanwhile.
+
+Release sends nothing, creates no retry or replacement cards, and does not claim
+an uncertain message failed or was retracted. Original-owner late evidence stays
+recordable; accepted proof must reconcile before disposition policy and remains
+visible. A consumed handle remains consumed. If no unused handle exists, the
+customer can reply to an accepted bot message and an operator can explicitly
+start a new customer experience after reviewing the uncertainty. Investigation
+acknowledgment alone does not release a request.
+
+Verification must include old-session versus dedicated expiry, exact identity
+and current-policy denials, current-context capture, handle and transport replay,
+cross-handle admission races, blocked-handle reuse, legacy uniqueness separation,
+fixed deadlines after lock waits, manager role/version/idempotency, disposition
+versus worker/admission races, late acceptance and zero automatic resends.

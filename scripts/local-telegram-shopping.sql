@@ -28,7 +28,7 @@ alter table ambassadors_local_telegram.product_callbacks add column if not exist
 alter table ambassadors_local_telegram.product_callbacks add column if not exists contact_purpose text;
 alter table ambassadors_local_telegram.product_callbacks add column if not exists expected_feedback_revision integer;
 alter table ambassadors_local_telegram.product_callbacks drop constraint if exists product_callbacks_action_name_check;
-alter table ambassadors_local_telegram.product_callbacks add constraint product_callbacks_action_name_check check(action_name in ('explain_product','choose_product','more_options','feedback_more_like_this','feedback_not_for_me','feedback_clear','show_updated_picks','pause_recommendations'));
+alter table ambassadors_local_telegram.product_callbacks add constraint product_callbacks_action_name_check check(action_name in ('explain_product','choose_product','more_options','feedback_more_like_this','feedback_not_for_me','feedback_clear','show_updated_picks','pause_recommendations','request_fresh_recommendations'));
 create table if not exists ambassadors_local_telegram.selections (
   id uuid primary key default gen_random_uuid(),org_id text not null,customer_id text not null,task_id uuid not null,task_version integer not null,
   product_id text not null,price_cents integer not null,idempotency_key text not null,created_at timestamptz not null default clock_timestamp(),
@@ -81,6 +81,12 @@ begin
       or (select count(*) from jsonb_array_elements(p_callbacks) c where c->>'actionName'='pause_recommendations')<>1
       or exists(select 1 from jsonb_array_elements(p_callbacks) c where c->>'actionName'='pause_recommendations' and c->>'sourceComponentId' is distinct from 'pause-recommendations-0'))
     then raise exception 'INVALID_INPUT'; end if;
+  if exists(select 1 from jsonb_array_elements(p_callbacks) c where c->>'actionName'='request_fresh_recommendations') and
+    (contact->>'mode' is distinct from 'customer_linked' or contact->>'verifiedAt' is null
+      or not exists(select 1 from ambassadors_local_contacts.contacts c where c.id=p_contact_id and c.mode='customer_linked' and c.verified_at is not null and c.sender_id=c.chat_id)
+      or (select count(*) from jsonb_array_elements(p_callbacks) c where c->>'actionName'='request_fresh_recommendations')<>1
+      or exists(select 1 from jsonb_array_elements(p_callbacks) c where c->>'actionName'='request_fresh_recommendations' and c->>'sourceComponentId' is distinct from 'fresh-recommendations-0'))
+    then raise exception 'INVALID_INPUT';end if;
   select x.version,x.state,x.brain_revision,a.brain_revision as current_brain,c.consented,c.budget_cents into t from public.agent_tasks x
     join public.customer_agents a on a.id=x.customer_agent_id join public.customers c on c.id=x.customer_id and c.org_id=x.org_id
     where x.id=p_task and x.org_id=p_org and x.customer_id=p_actor for update of x,a,c;
@@ -105,13 +111,16 @@ begin
   if exists(select 1 from jsonb_array_elements(p_callbacks) c where c->>'actionName'='pause_recommendations')
     and exists(select 1 from ambassadors_local_telegram.product_callbacks c join ambassadors_local_telegram.children child on child.id=c.child_id
       where child.parent_id=p_parent_id and c.action_name='pause_recommendations') then raise exception 'CONFLICT'; end if;
+  if exists(select 1 from jsonb_array_elements(p_callbacks) c where c->>'actionName'='request_fresh_recommendations')
+    and exists(select 1 from ambassadors_local_telegram.product_callbacks c join ambassadors_local_telegram.children child on child.id=c.child_id
+      where child.parent_id=p_parent_id and c.action_name='request_fresh_recommendations') then raise exception 'CONFLICT';end if;
   select coalesce((select revision from ambassadors_local_feedback.revisions where customer_id=p_actor and org_id=p_org),0) into feedback_revision;
   insert into ambassadors_local_telegram.children(parent_id,org_id,customer_id,task_id,task_version,product_id,chat_hash,idempotency_key,fingerprint,contact_id,contact_revision,contact_purpose,feedback_revision,brain_revision)
     values(p_parent_id,p_org,p_actor,p_task,p_task_version,p_product_id,p_chat_hash,p_key,p_fingerprint,p_contact_id,p_contact_revision,p_contact_purpose,feedback_revision,t.brain_revision) returning * into r;
   for cb in select value from jsonb_array_elements(p_callbacks) loop
-    if cb->>'handleHash' !~ '^[a-f0-9]{64}$' or cb->>'actionName' not in ('explain_product','choose_product','more_options','feedback_more_like_this','feedback_not_for_me','feedback_clear','show_updated_picks','pause_recommendations')
+    if cb->>'handleHash' !~ '^[a-f0-9]{64}$' or cb->>'actionName' not in ('explain_product','choose_product','more_options','feedback_more_like_this','feedback_not_for_me','feedback_clear','show_updated_picks','pause_recommendations','request_fresh_recommendations')
       or length(cb->>'sourceComponentId') not between 1 and 160 or (cb->>'expiresAt')::timestamptz<=clock_timestamp()
-      or (cb->>'expiresAt')::timestamptz>clock_timestamp()+(case when cb->>'actionName'='pause_recommendations' then interval '30 days' else interval '1 hour' end) then raise exception 'INVALID_INPUT'; end if;
+      or (cb->>'expiresAt')::timestamptz>clock_timestamp()+(case when cb->>'actionName' in ('pause_recommendations','request_fresh_recommendations') then interval '30 days' else interval '1 hour' end) then raise exception 'INVALID_INPUT'; end if;
     if cb->>'actionName' in ('feedback_more_like_this','feedback_not_for_me','feedback_clear','show_updated_picks') and
       (jsonb_typeof(cb->'expectedFeedbackRevision') is distinct from 'number' or cb->>'expectedFeedbackRevision' is distinct from feedback_revision::text) then raise exception 'CONFLICT';end if;
     insert into ambassadors_local_telegram.product_callbacks(handle_hash,child_id,source_component_id,action_name,expires_at,contact_id,contact_revision,contact_purpose,expected_feedback_revision)
@@ -147,7 +156,7 @@ begin
     'sourceComponentId',c.source_component_id,'actionName',c.action_name,'childReceiptId',r.id,'receiptId',r.parent_id,
     'expiresAt',c.expires_at,'messageId',r.message_id)||case when c.expected_feedback_revision is not null then jsonb_build_object('expectedFeedbackRevision',c.expected_feedback_revision) else '{}'::jsonb end into result
     from ambassadors_local_telegram.product_callbacks c join ambassadors_local_telegram.children r on r.id=c.child_id
-    where r.org_id=p_org and r.chat_hash=p_chat_hash and c.handle_hash=p_handle_hash and c.action_name<>'pause_recommendations' and c.expires_at>clock_timestamp() and r.status='accepted' and r.message_id is not null
+    where r.org_id=p_org and r.chat_hash=p_chat_hash and c.handle_hash=p_handle_hash and c.action_name not in ('pause_recommendations','request_fresh_recommendations') and c.expires_at>clock_timestamp() and r.status='accepted' and r.message_id is not null
       and exists(select 1 from ambassadors_local_contacts.contacts contact join public.customers customer on customer.id=contact.customer_id and customer.org_id=contact.org_id
         where contact.id=r.contact_id and contact.org_id=r.org_id and contact.customer_id=r.customer_id and contact.status='active'
           and contact.revision=r.contact_revision and contact.purpose=r.contact_purpose and contact.purpose='transactional_and_proactive'

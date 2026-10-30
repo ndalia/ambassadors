@@ -31,6 +31,37 @@ update ambassadors_local_telegram_feedback.refreshes r set expires_at=least(r.cr
   coalesce((select min(b.expires_at) from ambassadors_local_telegram.product_callbacks b
     where b.child_id=r.source_id and b.action_name='show_updated_picks'),r.created_at)) where r.expires_at is null;
 alter table ambassadors_local_telegram_feedback.refreshes alter column expires_at set not null;
+alter table ambassadors_local_telegram_feedback.refreshes add column if not exists origin text not null default 'feedback_refresh' check(origin in ('feedback_refresh','fresh_request'));
+alter table ambassadors_local_telegram_feedback.refreshes add column if not exists source_handle_hash text;
+do $$ declare c text;begin
+ for c in select conname from pg_constraint where conrelid='ambassadors_local_telegram_feedback.refreshes'::regclass and contype='u'
+  and pg_get_constraintdef(oid)='UNIQUE (source_id, feedback_revision, brain_revision)' loop
+  execute format('alter table ambassadors_local_telegram_feedback.refreshes drop constraint %I',c);
+ end loop;
+ if not exists(select 1 from pg_constraint where conrelid='ambassadors_local_telegram_feedback.refreshes'::regclass and conname='refresh_origin_source_check') then
+  alter table ambassadors_local_telegram_feedback.refreshes add constraint refresh_origin_source_check check(
+   (origin='feedback_refresh' and source_handle_hash is null) or (origin='fresh_request' and source_handle_hash is not null and source_handle_hash ~ '^[a-f0-9]{64}$'));
+ end if;
+end $$;
+create unique index if not exists telegram_refresh_legacy_unique on ambassadors_local_telegram_feedback.refreshes(source_id,feedback_revision,brain_revision) where origin='feedback_refresh';
+create unique index if not exists telegram_refresh_fresh_handle_unique on ambassadors_local_telegram_feedback.refreshes(bot_digest,source_handle_hash) where origin='fresh_request';
+create table if not exists ambassadors_local_telegram_feedback.consumed_handles(
+ bot_digest text not null,handle_hash text not null,org_id text not null,customer_id text not null references public.customers(id) on delete cascade,
+ source_id uuid not null references ambassadors_local_telegram.children(id) on delete cascade,refresh_id uuid not null unique references ambassadors_local_telegram_feedback.refreshes(id) on delete cascade,
+ chat_hash text not null,message_id text not null,binding_json jsonb not null,created_at timestamptz not null default clock_timestamp(),primary key(bot_digest,handle_hash)
+);
+create table if not exists ambassadors_local_telegram_feedback.dispositions(
+ id uuid primary key default gen_random_uuid(),command_id uuid not null unique references ambassadors_local_telegram_feedback.refreshes(id) on delete cascade,
+ org_id text not null,customer_id text not null references public.customers(id) on delete cascade,actor_id text not null check(actor_id='manager_demo'),
+ original_reason_code text,original_step text not null check(original_step in ('queued','preparing','reasoning','delivery','done')),
+ original_version integer not null check(original_version>0),created_at timestamptz not null default clock_timestamp()
+);
+create or replace function ambassadors_local_telegram_feedback.freeze_request_source() returns trigger language plpgsql security invoker set search_path=pg_catalog as $$ begin
+ if row(new.origin,new.source_handle_hash,new.expires_at) is distinct from row(old.origin,old.source_handle_hash,old.expires_at) then raise exception 'CONFLICT';end if;
+ return new;
+end $$;
+drop trigger if exists telegram_refresh_source_immutable on ambassadors_local_telegram_feedback.refreshes;
+create trigger telegram_refresh_source_immutable before update on ambassadors_local_telegram_feedback.refreshes for each row execute function ambassadors_local_telegram_feedback.freeze_request_source();
 create table if not exists ambassadors_local_telegram_feedback.callbacks(
   bot_digest text not null,callback_id text not null,update_id bigint not null,fingerprint text not null,
   customer_id text not null references public.customers(id) on delete cascade,
@@ -43,7 +74,7 @@ create or replace function ambassadors_local_telegram_feedback.immutable_callbac
 drop trigger if exists telegram_feedback_callback_immutable on ambassadors_local_telegram_feedback.callbacks;
 create trigger telegram_feedback_callback_immutable before update on ambassadors_local_telegram_feedback.callbacks for each row execute function ambassadors_local_telegram_feedback.immutable_callback();
 do $$ declare v_table text;begin
-  foreach v_table in array array['interactions','refreshes','callbacks'] loop
+  foreach v_table in array array['interactions','refreshes','callbacks','consumed_handles','dispositions'] loop
     execute format('alter table ambassadors_local_telegram_feedback.%I enable row level security',v_table);
     execute format('revoke all on ambassadors_local_telegram_feedback.%I from public,anon,authenticated',v_table);
     if not exists(select 1 from pg_policies where schemaname='ambassadors_local_telegram_feedback' and tablename=v_table and policyname='service_only') then
@@ -52,11 +83,21 @@ do $$ declare v_table text;begin
   end loop;
 end $$;
 grant select,insert,update on ambassadors_local_telegram_feedback.interactions,ambassadors_local_telegram_feedback.refreshes to service_role;
-grant select,insert on ambassadors_local_telegram_feedback.callbacks to service_role;
+grant select,insert on ambassadors_local_telegram_feedback.callbacks,ambassadors_local_telegram_feedback.consumed_handles,ambassadors_local_telegram_feedback.dispositions to service_role;
+drop trigger if exists telegram_fresh_handle_immutable on ambassadors_local_telegram_feedback.consumed_handles;
+create trigger telegram_fresh_handle_immutable before update on ambassadors_local_telegram_feedback.consumed_handles for each row execute function ambassadors_local_telegram_feedback.immutable_callback();
+drop trigger if exists telegram_refresh_disposition_immutable on ambassadors_local_telegram_feedback.dispositions;
+create trigger telegram_refresh_disposition_immutable before update on ambassadors_local_telegram_feedback.dispositions for each row execute function ambassadors_local_telegram_feedback.immutable_callback();
+create or replace function ambassadors_local_telegram_feedback.disposition_dto(d ambassadors_local_telegram_feedback.dispositions)
+returns jsonb language sql stable security invoker set search_path=pg_catalog as $$
+ select jsonb_build_object('id',d.id,'commandId',d.command_id,'customerId',d.customer_id,'actorId',d.actor_id,
+  'originalReasonCode',d.original_reason_code,'originalStep',d.original_step,'originalVersion',d.original_version,'createdAt',d.created_at);
+$$;
 create or replace function ambassadors_local_telegram_feedback.dto(r ambassadors_local_telegram_feedback.refreshes)
 returns jsonb language sql stable security invoker set search_path=pg_catalog as $$
  select jsonb_build_object('id',r.id,'customerId',r.customer_id,'sourceTaskId',r.source_task_id,'sourceProductId',r.source_product_id,'sourceReceiptId',r.source_id,
-  'feedbackRevision',r.feedback_revision,'brainRevision',r.brain_revision,'state',r.state,'step',r.step,'version',r.version,'reasonCode',r.reason_code,
+  'feedbackRevision',r.feedback_revision,'brainRevision',r.brain_revision,'origin',r.origin,'expiresAt',r.expires_at,
+  'disposition',(select ambassadors_local_telegram_feedback.disposition_dto(d) from ambassadors_local_telegram_feedback.dispositions d where d.command_id=r.id),'state',r.state,'step',r.step,'version',r.version,'reasonCode',r.reason_code,
   'taskId',r.task_id,'taskVersion',r.task_version,'reasoningReceiptId',r.reasoning_receipt_id,'deliveryReceiptId',r.delivery_receipt_id,'createdAt',r.created_at,'updatedAt',r.updated_at);
 $$;
 create or replace function ambassadors_local_telegram_feedback.claim_dto(r ambassadors_local_telegram_feedback.refreshes,p_owner uuid)
@@ -149,12 +190,12 @@ begin
  select brain_revision into v_brain from public.customer_agents where customer_id=v_customer and org_id=p_org and status='active' for update;
  if not found then raise exception 'CONFLICT';end if;
  select id into v_memory from public.agent_memory_consents where org_id=p_org and customer_id=v_customer and purpose='recommendations' and revoked_at is null and expires_at>clock_timestamp() order by created_at desc,id desc limit 1;
- select * into r from ambassadors_local_telegram_feedback.refreshes where source_id=(v_source->>'id')::uuid and feedback_revision=v_revision and brain_revision=v_brain;
+ select * into r from ambassadors_local_telegram_feedback.refreshes where source_id=(v_source->>'id')::uuid and feedback_revision=v_revision and brain_revision=v_brain and origin='feedback_refresh';
  if not found then
  insert into ambassadors_local_telegram_feedback.refreshes(org_id,customer_id,source_id,source_task_id,source_product_id,feedback_revision,brain_revision,memory_consent_id,bot_digest,contact_id,contact_revision,contact_purpose,expires_at)
  values(p_org,v_customer,(v_source->>'id')::uuid,(v_source->>'task_id')::uuid,v_source->>'product_id',v_revision,v_brain,v_memory,p_bot_digest,
    (v_source->>'contact_id')::uuid,(v_source->>'contact_revision')::integer,v_source->>'contact_purpose',
-   least((v_source->>'expires_at')::timestamptz,clock_timestamp()+interval '15 minutes')) on conflict(source_id,feedback_revision,brain_revision) do nothing returning * into r;
+   least((v_source->>'expires_at')::timestamptz,clock_timestamp()+interval '15 minutes')) on conflict(source_id,feedback_revision,brain_revision) where origin='feedback_refresh' do nothing returning * into r;
  perform public.ambassadors_emit_event(p_org,null,'telegram_feedback_refresh_queued','customer','ok','recommendations.refresh',null,null,
    'The customer requested refreshed recommendation cards.',jsonb_build_object('customerId',v_customer,'commandId',r.id));
  end if;
@@ -166,6 +207,7 @@ end $$;
 create or replace function ambassadors_local_telegram_feedback.policy(r ambassadors_local_telegram_feedback.refreshes)
 returns text language plpgsql security invoker set search_path=pg_catalog,public as $$
 declare v_brain bigint;v_memory uuid;v_revision integer;v_task public.agent_tasks%rowtype;begin
+ if r.origin='fresh_request' and exists(select 1 from ambassadors_local_telegram_feedback.dispositions where command_id=r.id) then return 'REQUEST_RELEASED';end if;
  if r.expires_at is null or r.expires_at<=clock_timestamp() then return 'REQUEST_EXPIRED';end if;
  if not exists(select 1 from ambassadors_local_workflow_jobs.config where id and enabled and bot_digest=r.bot_digest) then return 'TRANSPORT_DISABLED';end if;
  if not exists(select 1 from public.customers where id=r.customer_id and org_id=r.org_id and consented) then return 'CONSENT_REQUIRED';end if;
@@ -211,6 +253,8 @@ declare r ambassadors_local_telegram_feedback.refreshes%rowtype;v_ready uuid;v_p
    if ambassadors_local_telegram_feedback.delivery_proven(r) then
      select id into v_parent from ambassadors_local_telegram.receipts where org_id=r.org_id and customer_id=r.customer_id and idempotency_key='telegram-feedback-send-'||r.id;
      update ambassadors_local_telegram_feedback.refreshes set state='accepted',step='done',delivery_receipt_id=v_parent,reason_code=null,owner=null,lease_until=null,version=version+1,checked_at=clock_timestamp(),updated_at=clock_timestamp() where id=r.id;
+   elsif exists(select 1 from ambassadors_local_telegram_feedback.dispositions where command_id=r.id) then
+     update ambassadors_local_telegram_feedback.refreshes set checked_at=clock_timestamp() where id=r.id;
    elsif r.state='running' then
      v_ready:=ambassadors_local_telegram_feedback.ready_reasoning(r);
      v_reason:=ambassadors_local_telegram_feedback.policy(r);
@@ -230,7 +274,7 @@ declare r ambassadors_local_telegram_feedback.refreshes%rowtype;v_ready uuid;v_p
        version=version+1,checked_at=clock_timestamp(),updated_at=clock_timestamp() where id=r.id;
    else update ambassadors_local_telegram_feedback.refreshes set checked_at=clock_timestamp() where id=r.id;end if;
  end loop;
- select * into r from ambassadors_local_telegram_feedback.refreshes where state='queued' order by created_at,id limit 1 for no key update skip locked;
+ select * into r from ambassadors_local_telegram_feedback.refreshes where state='queued' and not exists(select 1 from ambassadors_local_telegram_feedback.dispositions d where d.command_id=refreshes.id) order by created_at,id limit 1 for no key update skip locked;
  if not found then return null;end if;
  update ambassadors_local_telegram_feedback.refreshes set state='running',step=case when step='queued' then 'preparing' else step end,
    owner=p_owner,fence=fence+1,lease_until=clock_timestamp()+make_interval(secs=>p_lease_seconds),version=version+1,updated_at=clock_timestamp() where id=r.id returning * into r;
@@ -247,6 +291,14 @@ create or replace function public.ambassadors_local_telegram_feedback_refresh_gu
 returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
 declare r ambassadors_local_telegram_feedback.refreshes%rowtype;v_reason text;begin
  r:=ambassadors_local_telegram_feedback.owned(p_id,p_owner,p_fence);
+ if r.origin='fresh_request' then
+  if current_setting('transaction_isolation')<>'read committed' then raise exception 'CONFLICT';end if;
+  if ambassadors_local_telegram_feedback.delivery_proven(r) then
+   update ambassadors_local_telegram_feedback.refreshes set state='accepted',step='done',delivery_receipt_id=(select id from ambassadors_local_telegram.receipts where org_id=r.org_id and customer_id=r.customer_id and idempotency_key='telegram-feedback-send-'||r.id),
+    reason_code=null,owner=null,lease_until=null,version=version+1,updated_at=clock_timestamp() where id=r.id returning * into r;
+   return ambassadors_local_telegram_feedback.claim_dto(r,p_owner);
+  end if;
+ end if;
  perform 1 from public.customers where id=r.customer_id and org_id=r.org_id for update;
  v_reason:=ambassadors_local_telegram_feedback.policy(r);
  if v_reason is not null then
@@ -302,7 +354,7 @@ end $$;
 create or replace function public.ambassadors_local_telegram_feedback_refresh_finish(p_id uuid,p_owner uuid,p_fence bigint,p_state text,p_reason text)
 returns jsonb language plpgsql security invoker set search_path=pg_catalog as $$
 declare r ambassadors_local_telegram_feedback.refreshes%rowtype;v_state text;v_parent uuid;begin
- if p_state is null or p_state not in ('accepted','skipped','failed','needs_attention') or (p_reason is not null and p_reason not in ('CONSENT_REQUIRED','CONTACT_CHANGED','STALE_RECOMMENDATION','TRANSPORT_DISABLED','REQUEST_EXPIRED','PROVIDER_OUTCOME_UNKNOWN','REASONING_FAILED','DELIVERY_FAILED','NO_RECOMMENDATIONS','INTERNAL_ERROR')) then raise exception 'INVALID_INPUT';end if;
+ if p_state is null or p_state not in ('accepted','skipped','failed','needs_attention') or (p_reason is not null and p_reason not in ('CONSENT_REQUIRED','CONTACT_CHANGED','STALE_RECOMMENDATION','TRANSPORT_DISABLED','REQUEST_EXPIRED','PROVIDER_OUTCOME_UNKNOWN','REASONING_FAILED','DELIVERY_FAILED','NO_RECOMMENDATIONS','INTERNAL_ERROR','REQUEST_RELEASED')) then raise exception 'INVALID_INPUT';end if;
  r:=ambassadors_local_telegram_feedback.owned(p_id,p_owner,p_fence);v_state:=p_state;
  if ambassadors_local_telegram_feedback.delivery_proven(r) then
    v_state:='accepted';select id into v_parent from ambassadors_local_telegram.receipts where org_id=r.org_id and customer_id=r.customer_id and idempotency_key='telegram-feedback-send-'||r.id;
@@ -319,6 +371,117 @@ declare v_result jsonb;begin
  if not exists(select 1 from public.customers where id=p_customer and org_id=p_org) then raise exception 'NOT_FOUND';end if;
  select jsonb_build_object('customerId',p_customer,'commands',coalesce(jsonb_agg(ambassadors_local_telegram_feedback.dto(r) order by r.created_at desc,r.id),'[]'::jsonb)) into v_result
    from (select * from ambassadors_local_telegram_feedback.refreshes where org_id=p_org and customer_id=p_customer order by created_at desc,id limit 20) r;
+ return v_result;
+end $$;
+create or replace function public.ambassadors_local_telegram_feedback_fresh_resolve(p_org text,p_bot_digest text,p_chat_hash text,p_handle_hash text)
+returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
+declare result jsonb;begin
+ if p_org is distinct from 'northline' then raise exception 'UNAUTHORIZED';end if;
+ if p_bot_digest is null or p_bot_digest !~ '^[a-f0-9]{64}$' or p_chat_hash is null or p_chat_hash !~ '^[a-f0-9]{64}$'
+  or p_handle_hash is null or p_handle_hash !~ '^[a-f0-9]{64}$' then raise exception 'INVALID_INPUT';end if;
+ select jsonb_build_object('taskId',r.task_id,'customerId',r.customer_id,'taskVersion',r.task_version,
+  'contactId',r.contact_id,'contactRevision',r.contact_revision,'contactPurpose',r.contact_purpose,'productId',r.product_id,
+  'sourceComponentId',cb.source_component_id,'actionName',cb.action_name,'childReceiptId',r.id,'receiptId',r.parent_id,'expiresAt',cb.expires_at,'messageId',r.message_id) into result
+ from ambassadors_local_telegram.product_callbacks cb join ambassadors_local_telegram.children r on r.id=cb.child_id
+ join ambassadors_local_telegram.receipts parent on parent.id=r.parent_id and parent.org_id=r.org_id and parent.customer_id=r.customer_id
+  and parent.task_id=r.task_id and parent.task_version=r.task_version and parent.chat_hash=r.chat_hash
+  and parent.contact_id=r.contact_id and parent.contact_revision=r.contact_revision and parent.contact_purpose=r.contact_purpose
+ join ambassadors_local_contacts.contacts contact on contact.id=r.contact_id and contact.org_id=r.org_id and contact.customer_id=r.customer_id
+ join public.customers customer on customer.id=r.customer_id and customer.org_id=r.org_id
+ where r.org_id=p_org and r.chat_hash=p_chat_hash and cb.handle_hash=p_handle_hash and cb.expires_at>clock_timestamp()
+  and cb.action_name='request_fresh_recommendations' and cb.source_component_id='fresh-recommendations-0' and cb.expected_feedback_revision is null
+  and cb.contact_id=r.contact_id and cb.contact_revision=r.contact_revision and cb.contact_purpose=r.contact_purpose
+  and r.status='accepted' and coalesce(length(r.message_id),0)>0
+  and contact.status='active' and contact.mode='customer_linked' and contact.verified_at is not null
+  and contact.revision=r.contact_revision and contact.purpose=r.contact_purpose and contact.purpose='transactional_and_proactive'
+  and contact.bot_digest=p_bot_digest and contact.sender_id=contact.chat_id and contact.chat_id ~ '^[1-9][0-9]{0,15}$'
+  and case when contact.chat_id ~ '^[1-9][0-9]{0,15}$' then contact.chat_id::numeric<=9007199254740991 else false end
+  and encode(public.digest(contact.chat_id,'sha256'),'hex')=p_chat_hash;
+ if result is null then raise exception 'NOT_FOUND';end if;return result;
+end $$;
+create or replace function public.ambassadors_local_telegram_feedback_fresh_request(
+ p_org text,p_bot_digest text,p_chat_hash text,p_handle_hash text,p_message_id text,p_callback_id text,p_update_id bigint)
+returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
+declare v_old ambassadors_local_telegram_feedback.callbacks%rowtype;h ambassadors_local_telegram_feedback.consumed_handles%rowtype;
+ r ambassadors_local_telegram_feedback.refreshes%rowtype;binding jsonb;fresh jsonb;v_fingerprint text;v_customer text;v_result jsonb;
+ v_agent public.customer_agents%rowtype;v_revision integer;v_memory uuid;v_now timestamptz;
+begin
+ if p_org is distinct from 'northline' then raise exception 'UNAUTHORIZED';end if;
+ if p_bot_digest is null or p_bot_digest !~ '^[a-f0-9]{64}$' or p_chat_hash is null or p_chat_hash !~ '^[a-f0-9]{64}$'
+  or p_handle_hash is null or p_handle_hash !~ '^[a-f0-9]{64}$' or p_message_id is null or p_message_id !~ '^[1-9][0-9]{0,19}$'
+  or p_callback_id is null or length(p_callback_id) not between 1 and 128 or p_update_id is null or p_update_id<0 or p_update_id>9007199254740991 then raise exception 'INVALID_INPUT';end if;
+ v_fingerprint:=ambassadors_local_telegram_feedback.callback_fingerprint(p_org,p_bot_digest,p_chat_hash,p_handle_hash,p_message_id,p_callback_id,p_update_id);
+ perform pg_advisory_xact_lock(hashtextextended('telegram-feedback-callback:'||p_bot_digest||':'||p_callback_id,0));
+ perform pg_advisory_xact_lock(hashtextextended('telegram-feedback-update:'||p_bot_digest||':'||p_update_id::text,0));
+ select * into v_old from ambassadors_local_telegram_feedback.callbacks where bot_digest=p_bot_digest and (callback_id=p_callback_id or update_id=p_update_id);
+ if found then if v_old.fingerprint<>v_fingerprint then raise exception 'CONFLICT';end if;return v_old.result_json;end if;
+ perform pg_advisory_xact_lock(hashtextextended('telegram-fresh-handle:'||p_bot_digest||':'||p_handle_hash,0));
+ select * into h from ambassadors_local_telegram_feedback.consumed_handles where bot_digest=p_bot_digest and handle_hash=p_handle_hash;
+ if found then
+  if h.org_id<>p_org or h.chat_hash<>p_chat_hash or h.message_id<>p_message_id then raise exception 'CONFLICT';end if;
+  select * into r from ambassadors_local_telegram_feedback.refreshes where id=h.refresh_id and org_id=h.org_id and customer_id=h.customer_id
+   and source_id=h.source_id and origin='fresh_request' and source_handle_hash=p_handle_hash and bot_digest=p_bot_digest;
+  if not found then raise exception 'CONFLICT';end if;
+  v_result:=jsonb_build_object('outcome','already_requested','customerId',h.customer_id,'childReceiptId',h.source_id,'command',ambassadors_local_telegram_feedback.dto(r));
+ else
+  if current_setting('transaction_isolation')<>'read committed' then raise exception 'CONFLICT';end if;
+  binding:=public.ambassadors_local_telegram_feedback_fresh_resolve(p_org,p_bot_digest,p_chat_hash,p_handle_hash);
+  if binding->>'messageId' is distinct from p_message_id then raise exception 'CONFLICT';end if;v_customer:=binding->>'customerId';
+  perform 1 from public.customers where org_id=p_org and id=v_customer for update;
+  perform 1 from ambassadors_local_contacts.contacts where id=(binding->>'contactId')::uuid for share;
+  select * into v_agent from public.customer_agents where org_id=p_org and customer_id=v_customer and status='active' for share;
+  if not found then raise exception 'CONSENT_REQUIRED';end if;
+  v_now:=clock_timestamp();
+  fresh:=public.ambassadors_local_telegram_feedback_fresh_resolve(p_org,p_bot_digest,p_chat_hash,p_handle_hash);
+  if fresh is distinct from binding then raise exception 'CONFLICT';end if;
+  if not exists(select 1 from public.customers where org_id=p_org and id=v_customer and consented)
+   or public.ambassadors_local_telegram_contact_resolve(p_org,v_customer,p_bot_digest,'proactive',(fresh->>'contactId')::uuid,(fresh->>'contactRevision')::integer) is null then raise exception 'CONSENT_REQUIRED';end if;
+  if exists(select 1 from ambassadors_local_telegram_feedback.refreshes pending where pending.org_id=p_org and pending.customer_id=v_customer and pending.origin='fresh_request'
+    and pending.state in ('queued','running','needs_attention') and not exists(select 1 from ambassadors_local_telegram_feedback.dispositions d where d.command_id=pending.id)) then
+   v_result:=jsonb_build_object('outcome','request_in_progress','customerId',v_customer,'childReceiptId',(fresh->>'childReceiptId')::uuid,'command',null);
+  else
+   select coalesce((select revision from ambassadors_local_feedback.revisions where org_id=p_org and customer_id=v_customer),0) into v_revision;
+   select id into v_memory from public.agent_memory_consents where org_id=p_org and customer_id=v_customer and customer_agent_id=v_agent.id
+    and purpose='recommendations' and revoked_at is null and expires_at>v_now order by created_at desc,id desc limit 1;
+   insert into ambassadors_local_telegram_feedback.refreshes(org_id,customer_id,source_id,source_task_id,source_product_id,feedback_revision,brain_revision,memory_consent_id,
+    bot_digest,contact_id,contact_revision,contact_purpose,expires_at,origin,source_handle_hash)
+    values(p_org,v_customer,(fresh->>'childReceiptId')::uuid,(fresh->>'taskId')::uuid,fresh->>'productId',v_revision,v_agent.brain_revision,v_memory,
+     p_bot_digest,(fresh->>'contactId')::uuid,(fresh->>'contactRevision')::integer,fresh->>'contactPurpose',least((fresh->>'expiresAt')::timestamptz,v_now+interval '15 minutes'),'fresh_request',p_handle_hash) returning * into r;
+   insert into ambassadors_local_telegram_feedback.consumed_handles(bot_digest,handle_hash,org_id,customer_id,source_id,refresh_id,chat_hash,message_id,binding_json)
+    values(p_bot_digest,p_handle_hash,p_org,v_customer,r.source_id,r.id,p_chat_hash,p_message_id,fresh);
+   v_result:=jsonb_build_object('outcome','requested','customerId',v_customer,'childReceiptId',r.source_id,'command',ambassadors_local_telegram_feedback.dto(r));
+   perform public.ambassadors_emit_event(p_org,null,'telegram_fresh_request_queued','customer','ok','recommendations.fresh_request',null,null,
+    'The customer requested one fresh recommendation experience.',jsonb_build_object('customerId',v_customer,'commandId',r.id));
+  end if;
+ end if;
+ insert into ambassadors_local_telegram_feedback.callbacks(bot_digest,callback_id,update_id,fingerprint,customer_id,source_id,refresh_id,result_json)
+  values(p_bot_digest,p_callback_id,p_update_id,v_fingerprint,v_result->>'customerId',(v_result->>'childReceiptId')::uuid,(v_result->'command'->>'id')::uuid,v_result);
+ return v_result;
+exception when unique_violation then raise exception 'CONFLICT';
+end $$;
+create or replace function public.ambassadors_local_telegram_feedback_refresh_release(
+ p_org text,p_actor text,p_customer text,p_id uuid,p_expected_version integer,p_key text)
+returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
+declare r ambassadors_local_telegram_feedback.refreshes%rowtype;d ambassadors_local_telegram_feedback.dispositions%rowtype;v_request jsonb;v_result jsonb;
+begin
+ if p_org is distinct from 'northline' or p_actor is distinct from 'manager_demo' then raise exception 'UNAUTHORIZED';end if;
+ if p_customer is null or p_id is null or p_expected_version is null or p_expected_version<1 or p_key is null or length(p_key) not between 8 and 160 then raise exception 'INVALID_INPUT';end if;
+ v_request:=jsonb_build_object('actorId',p_actor,'customerId',p_customer,'commandId',p_id,'expectedVersion',p_expected_version);
+ v_result:=public.ambassadors_mutation_replay(p_org,'telegram_fresh_request_release',p_key,v_request);if v_result is not null then return v_result;end if;
+ if current_setting('transaction_isolation')<>'read committed' then raise exception 'CONFLICT';end if;
+ select * into r from ambassadors_local_telegram_feedback.refreshes where id=p_id and org_id=p_org and customer_id=p_customer for no key update;
+ if not found then raise exception 'NOT_FOUND';end if;
+ perform 1 from public.customers where id=p_customer and org_id=p_org for update;
+ if r.origin<>'fresh_request' or r.state<>'needs_attention' or r.version<>p_expected_version
+  or (r.lease_until is not null and r.lease_until>clock_timestamp()) or exists(select 1 from ambassadors_local_telegram_feedback.dispositions where command_id=r.id)
+  or ambassadors_local_telegram_feedback.delivery_proven(r) then raise exception 'CONFLICT';end if;
+ insert into ambassadors_local_telegram_feedback.dispositions(command_id,org_id,customer_id,actor_id,original_reason_code,original_step,original_version)
+  values(r.id,p_org,p_customer,p_actor,r.reason_code,r.step,r.version) returning * into d;
+ update ambassadors_local_telegram_feedback.refreshes set version=version+1,fence=fence+1,owner=null,lease_until=null,updated_at=clock_timestamp() where id=r.id returning * into r;
+ v_result:=jsonb_build_object('command',ambassadors_local_telegram_feedback.dto(r),'disposition',ambassadors_local_telegram_feedback.disposition_dto(d));
+ perform public.ambassadors_save_mutation(p_org,'telegram_fresh_request_release',p_key,v_request,v_result);
+ perform public.ambassadors_emit_event(p_org,null,'telegram_fresh_request_released','manager','ok','recommendations.release',null,null,
+  'A manager allowed another customer request without retrying the earlier uncertain work.',jsonb_build_object('customerId',p_customer,'commandId',r.id,'dispositionId',d.id));
  return v_result;
 end $$;
 revoke all on all functions in schema ambassadors_local_telegram_feedback from public,anon,authenticated;

@@ -6,7 +6,7 @@ import { A2UI_CATALOG, A2UI_VERSION } from './task-surface';
 const taskIdSchema = z.uuid();
 const productIdSchema = z.string().min(1).max(128);
 const actionName = z.enum(['explain_product', 'choose_product', 'more_options', 'feedback_more_like_this', 'feedback_not_for_me', 'feedback_clear', 'show_updated_picks']);
-const surfaceActionName = z.enum([...actionName.options, 'pause_recommendations']);
+const surfaceActionName = z.enum([...actionName.options, 'pause_recommendations', 'request_fresh_recommendations']);
 const contextSchema = z.object({ taskId: taskIdSchema, expectedVersion: z.number().int().nonnegative().max(2_147_483_647), productId: productIdSchema, expectedFeedbackRevision: z.number().int().nonnegative().max(2_147_483_647).optional() }).strict();
 const eventSchema = z.object({ name: surfaceActionName, context: contextSchema }).strict();
 const componentSchema = z.discriminatedUnion('component', [
@@ -28,13 +28,13 @@ const actionInputSchema = z.object({ idempotencyKey, message: z.object({ version
 
 export type ShoppingActionName = z.infer<typeof actionName>;
 export type ShoppingProduct = { productId: string; productName: string; priceCents: number; rationale: string };
-export type ShoppingSurfaceInput = { taskId: string; expectedVersion: number; message: string; products: ShoppingProduct[]; hasMore: boolean; feedbackRevision?: number; pauseRecommendations?: boolean };
+export type ShoppingSurfaceInput = { taskId: string; expectedVersion: number; message: string; products: ShoppingProduct[]; hasMore: boolean; feedbackRevision?: number; pauseRecommendations?: boolean; freshRecommendations?: boolean };
 export type ShoppingSurfaceWire = z.infer<typeof messagesSchema>;
 export type ShoppingActionInput = z.infer<typeof actionInputSchema>;
 
 type SurfaceActionName = z.infer<typeof surfaceActionName>;
 function productButtonId(action: Exclude<SurfaceActionName, 'more_options'>, index: number): string {
-  const prefixes = { explain_product: 'explain', choose_product: 'choose', feedback_more_like_this: 'feedback-more', feedback_not_for_me: 'feedback-not', feedback_clear: 'feedback-clear', show_updated_picks: 'feedback-refresh', pause_recommendations: 'pause-recommendations' };
+  const prefixes = { explain_product: 'explain', choose_product: 'choose', feedback_more_like_this: 'feedback-more', feedback_not_for_me: 'feedback-not', feedback_clear: 'feedback-clear', show_updated_picks: 'feedback-refresh', pause_recommendations: 'pause-recommendations', request_fresh_recommendations: 'fresh-recommendations' };
   return `${prefixes[action]}-${index}`;
 }
 
@@ -46,6 +46,7 @@ function labelFor(action: SurfaceActionName): string {
   if (action === 'feedback_clear') return 'Clear feedback';
   if (action === 'show_updated_picks') return 'Show updated picks';
   if (action === 'pause_recommendations') return 'Pause recommendations';
+  if (action === 'request_fresh_recommendations') return 'Get fresh recommendations';
   return 'More options';
 }
 
@@ -95,7 +96,8 @@ export function buildShoppingSurface(input: ShoppingSurfaceInput): ShoppingSurfa
     components.push({ id: reasonId, component: 'Text', text: product.rationale });
     rootChildren.push(nameId, reasonId);
     const actions: Exclude<SurfaceActionName, 'more_options'>[] = ['explain_product', 'choose_product'];
-    if (input.feedbackRevision !== undefined) actions.push('feedback_more_like_this', 'feedback_not_for_me', 'feedback_clear', 'show_updated_picks');
+    if (input.feedbackRevision !== undefined) actions.push('feedback_more_like_this', 'feedback_not_for_me', 'feedback_clear',
+      input.freshRecommendations && index === 0 ? 'request_fresh_recommendations' : 'show_updated_picks');
     if (input.pauseRecommendations && index === 0) actions.push('pause_recommendations');
     for (const action of actions) {
       const id = productButtonId(action, index);

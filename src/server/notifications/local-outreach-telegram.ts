@@ -20,6 +20,7 @@ import { A2UI_VERSION, buildTaskSurface, validateTaskAction, type SurfaceTask } 
 import { buildShoppingSurface, validateShoppingAction, type ShoppingSurfaceWire } from '../protocols/a2ui/shopping-surface';
 import { resolveTelegramContact, verifyTelegramLinkProof } from './telegram-contacts';
 import { applyTelegramRecommendationPause, resolveTelegramRecommendationPause } from './telegram-recommendation-pause';
+import { requestTelegramFreshRecommendations, resolveTelegramFreshRecommendations } from './telegram-fresh-recommendations';
 
 if (typeof window !== 'undefined') throw new Error('Local Telegram access is server-only.');
 
@@ -33,9 +34,9 @@ const botToken = z.string().regex(/^\d{5,20}:[A-Za-z0-9_-]{20,120}$/);
 const chatId = z.string().regex(/^[1-9][0-9]{0,19}$/);
 const status = z.enum(['sending', 'accepted', 'failed', 'unknown']);
 const childOutcome = z.enum(['accepted', 'failed', 'unknown']);
-const callbackAction = z.enum(['resume_task', 'cancel_task', 'explain_product', 'choose_product', 'more_options', 'feedback_more_like_this', 'feedback_not_for_me', 'feedback_clear', 'show_updated_picks', 'pause_recommendations']);
+const callbackAction = z.enum(['resume_task', 'cancel_task', 'explain_product', 'choose_product', 'more_options', 'feedback_more_like_this', 'feedback_not_for_me', 'feedback_clear', 'show_updated_picks', 'pause_recommendations', 'request_fresh_recommendations']);
 const taskAction = z.enum(['resume_task', 'cancel_task']);
-const productAction = z.enum(['explain_product', 'choose_product', 'more_options', 'feedback_more_like_this', 'feedback_not_for_me', 'feedback_clear', 'show_updated_picks', 'pause_recommendations']);
+const productAction = z.enum(['explain_product', 'choose_product', 'more_options', 'feedback_more_like_this', 'feedback_not_for_me', 'feedback_clear', 'show_updated_picks', 'pause_recommendations', 'request_fresh_recommendations']);
 const contactPurpose = z.enum(['transactional', 'transactional_and_proactive']);
 const receiptSchema = z.object({
   id: z.uuid(), taskId: z.uuid(), customerId, taskVersion: z.number().int().nonnegative().safe(),
@@ -253,8 +254,8 @@ function createTelegramApi(fetchImpl: typeof fetch): TelegramApi {
   };
 }
 
-const actionCodes = { resume_task: 1, cancel_task: 2, explain_product: 3, choose_product: 4, more_options: 5, feedback_more_like_this: 6, feedback_not_for_me: 7, feedback_clear: 8, show_updated_picks: 9, pause_recommendations: 10 } as const;
-const actionsByCode = { 1: 'resume_task', 2: 'cancel_task', 3: 'explain_product', 4: 'choose_product', 5: 'more_options', 6: 'feedback_more_like_this', 7: 'feedback_not_for_me', 8: 'feedback_clear', 9: 'show_updated_picks', 10: 'pause_recommendations' } as const;
+const actionCodes = { resume_task: 1, cancel_task: 2, explain_product: 3, choose_product: 4, more_options: 5, feedback_more_like_this: 6, feedback_not_for_me: 7, feedback_clear: 8, show_updated_picks: 9, pause_recommendations: 10, request_fresh_recommendations: 11 } as const;
+const actionsByCode = { 1: 'resume_task', 2: 'cancel_task', 3: 'explain_product', 4: 'choose_product', 5: 'more_options', 6: 'feedback_more_like_this', 7: 'feedback_not_for_me', 8: 'feedback_clear', 9: 'show_updated_picks', 10: 'pause_recommendations', 11: 'request_fresh_recommendations' } as const;
 const callbackPrefix = 'a2.';
 
 function callbackMacInput(config: TelegramConfig, input: { payload: Buffer; taskId: string; customerId: string; taskVersion: number; action: string; componentId: string; productId?: string; contactId?: string; contactRevision?: number; contactPurpose?: string; expectedFeedbackRevision?: number }): Buffer {
@@ -312,6 +313,7 @@ function sourceMatchesAction(action: z.infer<typeof callbackAction>, source: str
   if (action === 'feedback_clear') return /^feedback-clear-\d{1,2}$/.test(source);
   if (action === 'show_updated_picks') return /^feedback-refresh-\d{1,2}$/.test(source);
   if (action === 'pause_recommendations') return source === 'pause-recommendations-0';
+  if (action === 'request_fresh_recommendations') return source === 'fresh-recommendations-0';
   return source === 'more-options';
 }
 
@@ -339,6 +341,7 @@ async function buildProductCards(
   readInventory: typeof getCatalogWithStock,
   readFeedback: typeof getRecommendationFeedback,
   pauseRecommendations = false,
+  freshRecommendations = false,
 ): Promise<TelegramProductCard[]> {
   if (!candidates.length || candidates.length > 3) throw new AppError('CONFLICT', 'No current product cards are available.');
   const [customer, inventory, feedback] = await Promise.all([readCustomer(task.customerId), readInventory(), readFeedback(principal, task.customerId)]);
@@ -360,7 +363,7 @@ async function buildProductCards(
       productId: item.product.id, productName: item.product.name, priceCents: item.product.priceCents,
       rationale: candidate.rationale, imageUrl: visual?.imageUrl ?? '', imageAlt: visual?.imageAlt ?? `${item.product.name} (image unavailable)`,
       feedbackRevision: feedback.revision, feedbackValue: feedback.feedback.find(vote => vote.productId === item.product.id)?.value ?? null,
-      keyboardRows: [['explain_product', 'choose_product'], ['feedback_more_like_this', 'feedback_not_for_me'], ['feedback_clear', 'show_updated_picks'],
+      keyboardRows: [['explain_product', 'choose_product'], ['feedback_more_like_this', 'feedback_not_for_me'], ['feedback_clear', freshRecommendations && index === 0 ? 'request_fresh_recommendations' : 'show_updated_picks'],
         ...(pauseRecommendations && index === 0 ? [['pause_recommendations' as const]] : []),
         ...(hasMore && index === candidates.length - 1 ? [['more_options' as const]] : [])],
       buttons: [
@@ -369,7 +372,9 @@ async function buildProductCards(
         { label: 'More like this', actionName: 'feedback_more_like_this' as const, sourceComponentId: `feedback-more-${index}` },
         { label: 'Not for me', actionName: 'feedback_not_for_me' as const, sourceComponentId: `feedback-not-${index}` },
         { label: 'Clear feedback', actionName: 'feedback_clear' as const, sourceComponentId: `feedback-clear-${index}` },
-        { label: 'Show updated picks', actionName: 'show_updated_picks' as const, sourceComponentId: `feedback-refresh-${index}` },
+        ...(freshRecommendations && index === 0
+          ? [{ label: 'Get fresh recommendations', actionName: 'request_fresh_recommendations' as const, sourceComponentId: 'fresh-recommendations-0' }]
+          : [{ label: 'Show updated picks', actionName: 'show_updated_picks' as const, sourceComponentId: `feedback-refresh-${index}` }]),
         ...(pauseRecommendations && index === 0
           ? [{ label: 'Pause recommendations', actionName: 'pause_recommendations' as const, sourceComponentId: 'pause-recommendations-0' }]
           : []),
@@ -380,7 +385,7 @@ async function buildProductCards(
     } satisfies TelegramProductCard;
   });
   const shopping = buildShoppingSurface({ taskId: task.id, expectedVersion: task.version, message,
-    products: cards.map(({ productId, productName, priceCents, rationale }) => ({ productId, productName, priceCents, rationale })), hasMore, feedbackRevision: feedback.revision, pauseRecommendations });
+    products: cards.map(({ productId, productName, priceCents, rationale }) => ({ productId, productName, priceCents, rationale })), hasMore, feedbackRevision: feedback.revision, pauseRecommendations, freshRecommendations });
   const componentIds = new Set(shopping[1].updateComponents.components.map(component => component.id));
   if (cards.some((card, index) => !componentIds.has(`explain-${index}`) || !componentIds.has(`choose-${index}`))
     || (hasMore && !componentIds.has('more-options'))) {
@@ -406,6 +411,8 @@ export function createLocalOutreachTelegramService(options: {
   applyFeedback?: typeof applyTelegramFeedback;
   resolvePause?: typeof resolveTelegramRecommendationPause;
   applyPause?: typeof applyTelegramRecommendationPause;
+  resolveFresh?: typeof resolveTelegramFreshRecommendations;
+  requestFresh?: typeof requestTelegramFreshRecommendations;
   resolveContact?: ResolveTelegramContact;
   verifyLinkProof?: typeof verifyTelegramLinkProof;
   intakeReply?: (input: CustomerReplyIntake) => Promise<CustomerReplyIntakeResult>;
@@ -433,6 +440,8 @@ export function createLocalOutreachTelegramService(options: {
   const applyFeedback = options.applyFeedback ?? applyTelegramFeedback;
   const resolvePause = options.resolvePause ?? resolveTelegramRecommendationPause;
   const applyPause = options.applyPause ?? applyTelegramRecommendationPause;
+  const resolveFresh = options.resolveFresh ?? resolveTelegramFreshRecommendations;
+  const requestFresh = options.requestFresh ?? requestTelegramFreshRecommendations;
   const resolveConfiguredContact: ResolveTelegramContact = options.resolveContact ?? (async (customer, purpose, expected) => {
     const loaded = readConfiguration(env());
     if (!loaded.config) return null;
@@ -502,7 +511,7 @@ export function createLocalOutreachTelegramService(options: {
     return result;
   }
 
-  function pauseContact(contact: ResolvedTelegramContact): boolean {
+  function verifiedLinkedContact(contact: ResolvedTelegramContact): boolean {
     return contact.mode === 'customer_linked' && contact.status === 'active'
       && z.string().datetime({ offset: true }).safeParse(contact.verifiedAt).success
       && Date.parse(contact.verifiedAt!) <= now();
@@ -554,19 +563,21 @@ export function createLocalOutreachTelegramService(options: {
         message = reasoning.result.message;
         const candidates = reasoning.result.candidateRationales;
         const visible = candidates.slice(0, 3);
-        let pauseRecommendations = false;
+        let linkedCustomerContact = false;
         if (configuration().config) {
-          try { pauseRecommendations = pauseContact((await contactFor(task.customerId, 'proactive')).contact); }
+          try { linkedCustomerContact = verifiedLinkedContact((await contactFor(task.customerId, 'proactive')).contact); }
           catch (error) {
             if (!(error instanceof AppError) || !['CONSENT_REQUIRED', 'NOT_FOUND', 'CONFLICT'].includes(error.code)) throw error;
           }
         }
+        const pauseRecommendations = linkedCustomerContact;
+        const freshRecommendations = linkedCustomerContact;
         productCards = await buildProductCards(principal, task, visible, message, candidates.length > visible.length,
-          readCustomer, readInventory, readFeedback, pauseRecommendations);
+          readCustomer, readInventory, readFeedback, pauseRecommendations, freshRecommendations);
         shoppingA2uiMessages = buildShoppingSurface({
           taskId: id, expectedVersion: task.version, message,
           products: productCards.map(card => ({ productId: card.productId, productName: card.productName,
-            priceCents: card.priceCents, rationale: card.rationale })), hasMore: candidates.length > visible.length, feedbackRevision: productCards[0]!.feedbackRevision, pauseRecommendations,
+            priceCents: card.priceCents, rationale: card.rationale })), hasMore: candidates.length > visible.length, feedbackRevision: productCards[0]!.feedbackRevision, pauseRecommendations, freshRecommendations,
         });
       } else {
         const draft = await readDraft(principal, id);
@@ -664,7 +675,7 @@ export function createLocalOutreachTelegramService(options: {
 
   async function sendProductCards(principal: Principal, taskId: string, parentId: string, taskVersion: number, cards: TelegramProductCard[], snapshot: ContactSnapshot): Promise<Array<'accepted' | 'failed' | 'unknown'>> {
     const { contact, config } = await currentContact(principal.customerId!, 'proactive', snapshot);
-    if (cards.some(card => card.buttons.some(button => button.actionName === 'pause_recommendations')) && !pauseContact(contact)) {
+    if (cards.some(card => card.buttons.some(button => button.actionName === 'pause_recommendations' || button.actionName === 'request_fresh_recommendations')) && !verifiedLinkedContact(contact)) {
       throw new AppError('CONFLICT', 'The verified Telegram contact changed.');
     }
     const outcomes: Array<'accepted' | 'failed' | 'unknown'> = [];
@@ -695,7 +706,7 @@ export function createLocalOutreachTelegramService(options: {
       if (signed.has(action.data) || (feedbackAction && card.feedbackRevision === undefined)) throw new AppError('INVALID_INPUT', 'A Telegram product action is invalid.');
       const issued = issueCallback(config, { taskId, customerId: principal.customerId!, taskVersion,
         action: action.data, componentId: button.sourceComponentId, productId: card.productId,
-        expiresAt: action.data === 'pause_recommendations' ? pauseExpiration : expiration, ...snapshot,
+        expiresAt: action.data === 'pause_recommendations' || action.data === 'request_fresh_recommendations' ? pauseExpiration : expiration, ...snapshot,
         ...(feedbackAction ? { expectedFeedbackRevision: card.feedbackRevision } : {}) });
       callbacks.push({ handleHash: issued.handleHash, sourceComponentId: button.sourceComponentId,
         actionName: action.data, expiresAt: issued.expiresAt, ...snapshot, ...(feedbackAction ? { expectedFeedbackRevision: card.feedbackRevision } : {}) });
@@ -707,7 +718,7 @@ export function createLocalOutreachTelegramService(options: {
     if (rows.length > 4 || rows.some(row => row.length < 1 || row.length > 2) || flattened.length !== signed.size
       || new Set(flattened).size !== signed.size || flattened.some(action => !signed.has(action))) throw new AppError('INVALID_INPUT', 'The Telegram keyboard rows are invalid.');
     if (card.feedbackRevision !== undefined) {
-      const expectedRows: ShoppingActionName[][] = [['explain_product', 'choose_product'], ['feedback_more_like_this', 'feedback_not_for_me'], ['feedback_clear', 'show_updated_picks'], ...(signed.has('pause_recommendations') ? [['pause_recommendations' as const]] : []), ...(signed.has('more_options') ? [['more_options' as const]] : [])];
+      const expectedRows: ShoppingActionName[][] = [['explain_product', 'choose_product'], ['feedback_more_like_this', 'feedback_not_for_me'], ['feedback_clear', signed.has('request_fresh_recommendations') ? 'request_fresh_recommendations' : 'show_updated_picks'], ...(signed.has('pause_recommendations') ? [['pause_recommendations' as const]] : []), ...(signed.has('more_options') ? [['more_options' as const]] : [])];
       if (JSON.stringify(rows) !== JSON.stringify(expectedRows)) throw new AppError('INVALID_INPUT', 'The Telegram feedback keyboard is invalid.');
     }
     keyboard.push(...rows.map(row => row.map(action => signed.get(action)!)));
@@ -765,7 +776,7 @@ export function createLocalOutreachTelegramService(options: {
 
   async function handleProductAction(principal: Principal, binding: z.infer<typeof callbackBindingSchema>, callbackData: string,
     snapshot: ContactSnapshot, contactConfig: TelegramConfig): Promise<string> {
-    if (binding.actionName === 'pause_recommendations' || !productAction.safeParse(binding.actionName).success || !binding.productId || !binding.childReceiptId) {
+    if (binding.actionName === 'pause_recommendations' || binding.actionName === 'request_fresh_recommendations' || !productAction.safeParse(binding.actionName).success || !binding.productId || !binding.childReceiptId) {
       throw new AppError('INVALID_INPUT', 'The product action binding is invalid.');
     }
     await requireProactiveMessaging(principal);
@@ -907,7 +918,7 @@ export function createLocalOutreachTelegramService(options: {
         if (update.callback_query) {
           const result = await processCallback(config, update.callback_query, update.update_id, store, api, now, readTask, advance, cancel,
             async (principal, id) => preview(principal, id), sendOwned, handleProductAction,
-            (customer, purpose, expected) => contactFor(customer, purpose, expected), requireProactiveMessaging, applyFeedback, resolvePause, applyPause);
+            (customer, purpose, expected) => contactFor(customer, purpose, expected), requireProactiveMessaging, applyFeedback, resolvePause, applyPause, resolveFresh, requestFresh);
           if (result) actionsProcessed++;
         }
         nextOffset = Math.max(nextOffset, update.update_id + 1);
@@ -927,7 +938,8 @@ async function processCallback(config: TelegramConfig, query: NonNullable<Telegr
   handleProduct: (principal: Principal, binding: z.infer<typeof callbackBindingSchema>, callbackData: string, snapshot: ContactSnapshot, contactConfig: TelegramConfig) => Promise<string>,
   resolveCurrentContact: (customer: string, purpose: TelegramContactIntent, expected?: ContactSnapshot) => Promise<{ contact: ResolvedTelegramContact; config: TelegramConfig }>,
   requireProactiveMessaging: (principal: Principal) => Promise<void>, applyFeedback: typeof applyTelegramFeedback,
-  resolvePause: typeof resolveTelegramRecommendationPause, applyPause: typeof applyTelegramRecommendationPause): Promise<boolean> {
+  resolvePause: typeof resolveTelegramRecommendationPause, applyPause: typeof applyTelegramRecommendationPause,
+  resolveFresh: typeof resolveTelegramFreshRecommendations, requestFresh: typeof requestTelegramFreshRecommendations): Promise<boolean> {
   const chat = query.message?.chat?.id;
   const callbackConfig = { ...config, chatId: String(chat ?? ''), recipientMasked: '' };
   let answerConfig = callbackConfig;
@@ -942,7 +954,8 @@ async function processCallback(config: TelegramConfig, query: NonNullable<Telegr
     return false;
   }
   const packet = callbackData.startsWith(callbackPrefix) ? Buffer.from(callbackData.slice(callbackPrefix.length), 'base64url') : null;
-  if (packet?.[17] === actionCodes.pause_recommendations) {
+  if (packet?.[17] === actionCodes.pause_recommendations || packet?.[17] === actionCodes.request_fresh_recommendations) {
+    const fresh = packet[17] === actionCodes.request_fresh_recommendations;
     if (query.message?.chat.type !== 'private' || query.from.is_bot !== false
       || !Number.isSafeInteger(chat) || chat! <= 0 || !Number.isSafeInteger(query.from.id) || query.from.id <= 0
       || !Number.isSafeInteger(updateId) || updateId < 0
@@ -952,15 +965,27 @@ async function processCallback(config: TelegramConfig, query: NonNullable<Telegr
     }
     try {
       const input = { botDigest: config.botDigest, chatHash: hash(String(chat)), handleHash: hash(callbackData) };
-      const binding = callbackBindingSchema.safeParse(await resolvePause(input));
-      if (!binding.success || binding.data.actionName !== 'pause_recommendations'
-        || binding.data.sourceComponentId !== 'pause-recommendations-0' || binding.data.messageId !== String(messageId)
+      const binding = callbackBindingSchema.safeParse(await (fresh ? resolveFresh(input) : resolvePause(input)));
+      if (!binding.success || binding.data.actionName !== (fresh ? 'request_fresh_recommendations' : 'pause_recommendations')
+        || binding.data.sourceComponentId !== (fresh ? 'fresh-recommendations-0' : 'pause-recommendations-0') || binding.data.messageId !== String(messageId)
         || !binding.data.productId || !binding.data.childReceiptId || !binding.data.contactId
         || !Number.isSafeInteger(binding.data.contactRevision) || binding.data.contactRevision! <= 0
         || !binding.data.contactPurpose || binding.data.expectedFeedbackRevision !== undefined
         || !verifyCallback(callbackConfig, callbackData, binding.data, now())) {
         await answer('This button is unavailable or has expired.');
         return false;
+      }
+      if (fresh) {
+        const result = await requestFresh({ ...input, messageId: String(messageId), callbackId: query.id, updateId });
+        if (result.customerId !== binding.data.customerId || result.childReceiptId !== binding.data.childReceiptId
+          || result.command && (result.command.sourceTaskId !== binding.data.taskId || result.command.sourceProductId !== binding.data.productId)) {
+          throw new AppError('INTERNAL_ERROR', 'The fresh recommendation request belongs to another source.');
+        }
+        const status = result.command?.state;
+        await answer(result.outcome === 'requested' ? 'Fresh recommendations requested. Delivery follows your current preferences.'
+          : result.outcome === 'request_in_progress' ? 'A recommendation request is already in progress. Check Ambassadors for its status.'
+          : `This request was already recorded (status: ${status}). It will not create another request.`);
+        return true;
       }
       const receipt = await applyPause({ ...input, messageId: String(messageId), callbackId: query.id, updateId });
       if (receipt.customerId !== binding.data.customerId || receipt.childReceiptId !== binding.data.childReceiptId) {
@@ -976,6 +1001,9 @@ async function processCallback(config: TelegramConfig, query: NonNullable<Telegr
       return false;
     }
   }
+  const unavailable = packet?.[17] === actionCodes.show_updated_picks
+    ? 'This button is unavailable. Use Get fresh recommendations on a supported card, or open Ambassadors.'
+    : 'This button is unavailable or has expired. Open Ambassadors for a fresh recommendation.';
   let resolved: unknown;
   let isProductCallback = false;
   try { resolved = await store.resolveCallback({ orgId: 'northline', chatHash: hash(String(chat)), handleHash: hash(callbackData) }); }
@@ -986,12 +1014,12 @@ async function processCallback(config: TelegramConfig, query: NonNullable<Telegr
       isProductCallback = true;
     } catch (productError) {
       if (!(productError instanceof AppError) || productError.code !== 'NOT_FOUND') throw productError;
-      await answer('This button is unavailable or has expired. Open Ambassadors for a fresh recommendation.');
+      await answer(unavailable);
       return false;
     }
   }
   const binding = callbackBindingSchema.safeParse(resolved);
-  if (!binding.success || binding.data.actionName === 'pause_recommendations' || binding.data.messageId !== String(messageId)) {
+  if (!binding.success || binding.data.actionName === 'pause_recommendations' || binding.data.actionName === 'request_fresh_recommendations' || binding.data.messageId !== String(messageId)) {
     await answer('This button is out of date. Return to Ambassadors to refresh it.');
     return false;
   }
@@ -1016,7 +1044,7 @@ async function processCallback(config: TelegramConfig, query: NonNullable<Telegr
   }
   const effectiveSnapshot: ContactSnapshot = snapshot ?? { contactId: current.contact.id, contactRevision: current.contact.revision, contactPurpose: current.contact.purpose };
   if (!verifyCallback(current.config, callbackData, { ...binding.data, ...effectiveSnapshot }, now())) {
-    await answer('This button is out of date. Return to Ambassadors to refresh it.');
+    await answer(packet?.[17] === actionCodes.show_updated_picks ? unavailable : 'This button is out of date. Return to Ambassadors to refresh it.');
     return false;
   }
   const expiry = Date.parse(binding.data.expiresAt);

@@ -231,3 +231,31 @@ handle independently bounded missing/orphan records honestly, preserve known
 acceptance when ingestion is off, reject cross-customer nested source data, and
 expose only the four-field setup example to Managers. No live cloud Zap, public
 tunnel or Telegram delivery is needed for these checks.
+
+## Request-only fresh recommendations (C39)
+
+Verify the first linked product card replaces its short refresh control with a
+separately signed 30-day request. Preserve shared-demo and legacy controls, the
+one-hour shopping expiry, component/keyboard budgets and 64-byte packet limit.
+Private non-bot sender/chat equality, exact accepted message, bot/contact revision,
+registered source, MAC and deadline must all bind before intake. Generic shopping
+and web dispatch cannot use the new request action as purchase authority.
+
+After the old task expires, consume using current feedback/brain/memory state.
+Paused/none, consent withdrawal, inactive agent and changed contact deny new
+work. Same-handle replay across context changes, concurrent callback delivery,
+changed callback/update fingerprints and lost acknowledgments preserve one saved
+command and fixed deadline. Concurrent distinct handles admit at most one new
+origin request; a blocked handle remains unused. Legacy uniqueness and behavior
+must remain independent. Read the clock after customer lock waits.
+
+Manager release must be role/customer/version/idempotency bound, limited to a
+new-origin needs_attention request with no live lease, and append a disposition
+without retrying or sending. Race release with worker claims and new admission.
+Disposed commands cannot resume effects, but late accepted evidence must remain
+recordable and reconcile before policy. Retain the original uncertainty, consumed
+handle and human follow-up path. Cover old SQL upgrade, reinstall/reset ownership,
+private ACLs, client response binding, Manager-only UI and stale polling results.
+Use two connections to establish an old REPEATABLE READ snapshot, commit exact
+provider evidence elsewhere and deny fresh release in that old snapshot. Exact
+already-committed disposition replay remains readable under that isolation.
