@@ -996,3 +996,42 @@ in 1c36211 restored document/body to 375px, panel to 339px and filter group to
 303px. A production build passed after that CSS-only change. Screenshots were
 saved, Manager/Alex and the viewport restored, and the temporary tab closed.
 All 43 snapshots and acceptance projections remained unchanged afterward.
+
+PR #88 merged normally as 6303511; the original checkout returned to exact main
+with health 200. The temporary proof branch was ancestry-checked and removed.
+GitHub CI job 123867935400 did not start because of the account payment/spending
+restriction; the local checks above executed. Untracked creative output and
+.DS_Store were preserved alongside the private environment file.
+
+## Cycle 41 — independent workflow queue progress
+
+The worker previously awaited a single HTTP dispatch globally. A recommendation
+could hold every unrelated queue until its response or 110-second client timeout;
+idle work also added two seconds before the next queue. A real isolated spawned
+worker reproduced missing later customer-reply and merchant requests while a
+recommendation response remained held open.
+
+One serial loop now services each enabled queue independently, with its own
+dispatch controller and interruptible idle/error cooldown. Completed work can
+continue immediately. Shared observations advance in completion order. Signal
+handlers precede startup heartbeat, stopping gates every loop/timer, all active
+requests and cooldowns are aborted/joined, and an in-flight heartbeat is joined
+before a fresh bounded final stopped observation. Unexpected loop failure stops
+siblings and retains unsuccessful exit for existing supervision.
+
+The dispatch parser, timeout, local authorization, launcher, queue RPCs and
+business policy are unchanged. Four or five client-observed requests can be in
+flight; a timed-out server invocation can continue, so this is not a model budget
+or provider-concurrency cap. Work within each individual queue remains serial.
+
+Node 24 verification passed 1,885 tests with 109 environment-dependent skips,
+production build, sequential typecheck, worker syntax and diff checks. Ten real
+HTTP runtime tests cover progress after a held recommendation, all reply-flag
+combinations, per-queue serialization/cooldowns, completion-order heartbeat
+snapshots, startup/idle/active shutdown and a held periodic heartbeat before
+final stop. The old serial source failed the targeted missing-progress assertion;
+the new source passed. Two dispatch-classification tests and the existing queue
+selector test also passed. Tests use sanitized environments, fake credentials,
+ephemeral loopback servers and joined/killed child cleanup, with no primary
+business queue or provider. Independent Astra source and runtime-evidence review
+found no remaining blocker.
