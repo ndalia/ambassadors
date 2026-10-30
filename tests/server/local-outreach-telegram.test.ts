@@ -52,6 +52,11 @@ async function pauseFixture(options: NonNullable<Parameters<typeof fixture>[5]> 
   return { f, data };
 }
 
+async function freshFixture(options: NonNullable<Parameters<typeof fixture>[5]> = {}) {
+  const value = await pauseFixture(options);
+  return { f: value.f, data: value.f.api.sendPhoto.mock.calls[0]![3].flat().find(button => button.text === 'Get fresh recommendations')!.callback_data };
+}
+
 function pauseCallback(f: ReturnType<typeof fixture>, data: string, options: {
   callbackId?: string; updateId?: number; messageId?: number; chat?: number; sender?: number; isBot?: boolean; omitBot?: boolean; type?: string; omitType?: boolean;
 } = {}) {
@@ -87,14 +92,14 @@ describe('Telegram customer recommendation pause', () => {
     expect(preview.productCards!.flatMap(card => card.buttons).some(button => button.actionName === 'pause_recommendations')).toBe(false);
   });
 
-  it('issues code10 for thirty days independently of a short session and keeps other callbacks session-bound', async () => {
+  it('issues code10 for thirty days independently of a short session and keeps shopping callbacks session-bound', async () => {
     const { f, data } = await pauseFixture({ principalExpiresAt: now + 30_000 });
     const packet = Buffer.from(data.slice(3), 'base64url');
     expect(packet).toHaveLength(31); expect(packet[17]).toBe(10); expect(packet[18]).toBe(10);
     expect(Buffer.byteLength(data)).toBeLessThanOrEqual(64);
     const registered = [...f.productCallbacks.values()].map(row => row.binding);
     expect(registered.find(row => row.actionName === 'pause_recommendations')!.expiresAt).toBe(new Date(now + 30 * 86400000).toISOString());
-    expect(registered.filter(row => row.actionName !== 'pause_recommendations').every(row => Date.parse(row.expiresAt as string) <= now + 30_000)).toBe(true);
+    expect(registered.filter(row => !['pause_recommendations', 'request_fresh_recommendations'].includes(row.actionName as string)).every(row => Date.parse(row.expiresAt as string) <= now + 30_000)).toBe(true);
     expect(f.callbacks.every(row => Date.parse(row.expiresAt) <= now + 30_000)).toBe(true);
   });
 
@@ -198,6 +203,109 @@ describe('Telegram customer recommendation pause', () => {
   });
 });
 
+describe('Telegram explicit fresh recommendation requests', () => {
+  it('issues only the first linked-card replacement as code11 without a feedback revision or shopping session expiry', async () => {
+    const { f, data } = await freshFixture({ principalExpiresAt: now + 30_000 });
+    const bytes = Buffer.from(data.slice(3), 'base64url'); expect(bytes[17]).toBe(11); expect(bytes[18]).toBe(11);
+    expect(Buffer.byteLength(data)).toBeLessThanOrEqual(64);
+    const entries = [...f.productCallbacks.values()].map(row => row.binding);
+    const fresh = entries.filter(row => row.actionName === 'request_fresh_recommendations');
+    expect(fresh).toHaveLength(1); expect(fresh[0]).toMatchObject({ sourceComponentId: 'fresh-recommendations-0', expiresAt: new Date(now + 30 * 86400000).toISOString() });
+    expect(fresh[0]).not.toHaveProperty('expectedFeedbackRevision');
+    expect(entries.filter(row => row.actionName === 'show_updated_picks')).toHaveLength(2);
+    expect(f.api.sendPhoto.mock.calls.every(call => call[3].length <= 4 && call[3].flat().length <= 7)).toBe(true);
+  });
+
+  it('keeps shared-demo cards on the legacy one-hour refresh action', async () => {
+    const f = fixture(task, true); const preview = await f.service.getPreview(request('GET'), taskId);
+    expect(preview.productCards!.flatMap(card => card.buttons).some(button => button.actionName === 'request_fresh_recommendations')).toBe(false);
+    await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'fresh-shared-legacy' });
+    expect([...f.productCallbacks.values()].filter(row => row.binding.actionName === 'show_updated_picks').every(row => Date.parse(row.binding.expiresAt as string) <= now + 3600000)).toBe(true);
+  });
+
+  it('queues a day-two request from exact source evidence without a shopping principal, task, model or immediate send', async () => {
+    const { f, data } = await freshFixture(); f.setTime(now + 2 * 86400000); f.setTask({ ...task, stale: true, version: 99 });
+    vi.clearAllMocks();
+    f.resolvePrincipal.mockRejectedValue(new Error('No shopping principal.')); f.getTask.mockRejectedValue(new Error('No freshness read.'));
+    f.getReasoning.mockRejectedValue(new Error('No model.')); f.getOptionalReasoning.mockRejectedValue(new Error('No model.'));
+    f.getCustomerContext.mockRejectedValue(new Error('SQL owns current policy.')); f.resolveContact.mockRejectedValue(new Error('No generic contact resolver.'));
+    expect((await pauseCallback(f, data)).actionsProcessed).toBe(1);
+    expect(f.requestFresh).toHaveBeenCalledOnce(); expect(f.resolveFresh).toHaveBeenCalledOnce(); expect(f.resolvePause).not.toHaveBeenCalled();
+    expect(f.resolvePrincipal).not.toHaveBeenCalled(); expect(f.getTask).not.toHaveBeenCalled(); expect(f.getReasoning).not.toHaveBeenCalled();
+    expect(f.getCustomerContext).not.toHaveBeenCalled(); expect(f.resolveContact).not.toHaveBeenCalled();
+    expect(f.store.resolveCallback).not.toHaveBeenCalled(); expect(f.store.resolveProductCallback).not.toHaveBeenCalled();
+    expect(f.api.sendPhoto).not.toHaveBeenCalled(); expect(f.api.sendMessage).not.toHaveBeenCalled(); expect(f.applyFeedback).not.toHaveBeenCalled(); expect(f.applyPause).not.toHaveBeenCalled();
+    expect(f.api.answerCallbackQuery).toHaveBeenLastCalledWith(expect.anything(), 'pause-callback', expect.stringContaining('Fresh recommendations requested'));
+  });
+
+  it.each([30 * 86400000, 30 * 86400000 + 1])('rejects request handles at or after the thirty-day deadline: %s', async age => {
+    const { f, data } = await freshFixture(); f.setTime(now + age);
+    expect((await pauseCallback(f, data)).actionsProcessed).toBe(0); expect(f.requestFresh).not.toHaveBeenCalled();
+  });
+
+  it.each([{ omitType: true }, { type: 'group' }, { omitBot: true }, { isBot: true }, { sender: 111 }, { chat: Number.MAX_SAFE_INTEGER + 1 }])('requires exact safe private nonbot identity before resolving a fresh request: %j', async evidence => {
+    const { f, data } = await freshFixture(); expect((await pauseCallback(f, data, evidence)).actionsProcessed).toBe(0);
+    expect(f.resolveFresh).not.toHaveBeenCalled(); expect(f.requestFresh).not.toHaveBeenCalled();
+  });
+
+  it('verifies the signed packet before consumption even if a resolver mock returns the original binding for a tampered MAC', async () => {
+    const { f, data } = await freshFixture();
+    const original = await f.resolveFresh({ handleHash: createHash('sha256').update(data).digest('hex') });
+    f.resolveFresh.mockResolvedValue(original); const bytes = Buffer.from(data.slice(3), 'base64url'); bytes[30] ^= 1;
+    expect((await pauseCallback(f, 'a2.' + bytes.toString('base64url'))).actionsProcessed).toBe(0); expect(f.requestFresh).not.toHaveBeenCalled();
+  });
+
+  it.each(['message', 'source', 'feedback revision', 'child', 'contact', 'purpose'])('rejects a mismatched fresh %s binding', async field => {
+    const { f, data } = await freshFixture();
+    const original = await f.resolveFresh({ handleHash: createHash('sha256').update(data).digest('hex') }); const binding = { ...original };
+    if (field === 'message') binding.messageId = '9999';
+    if (field === 'source') binding.sourceComponentId = 'fresh-recommendations-1';
+    if (field === 'feedback revision') binding.expectedFeedbackRevision = 8;
+    if (field === 'child') delete binding.childReceiptId;
+    if (field === 'contact') binding.contactRevision = 2;
+    if (field === 'purpose') binding.contactPurpose = 'transactional';
+    f.resolveFresh.mockResolvedValue(binding);
+    expect((await pauseCallback(f, data)).actionsProcessed).toBe(0); expect(f.requestFresh).not.toHaveBeenCalled();
+  });
+
+  it('recovers the original command status on handle replay without queueing or sending another request', async () => {
+    const { f, data } = await freshFixture(); await pauseCallback(f, data);
+    const command = [...f.freshCommands.values()][0]; command.state = 'needs_attention'; command.reasonCode = 'PROVIDER_OUTCOME_UNKNOWN';
+    expect((await pauseCallback(f, data, { callbackId: 'repeat-fresh', updateId: 71 })).actionsProcessed).toBe(1);
+    expect(f.freshCommands.size).toBe(1);
+    expect(f.api.answerCallbackQuery).toHaveBeenLastCalledWith(expect.anything(), 'repeat-fresh', expect.stringContaining('status: needs_attention'));
+    expect(f.api.sendMessage).toHaveBeenCalledOnce(); expect(f.api.sendPhoto).toHaveBeenCalledTimes(3);
+  });
+
+  it('acknowledges another unresolved request without consuming this handle or doing provider work', async () => {
+    const { f, data } = await freshFixture(); f.setFreshInProgress(true); vi.clearAllMocks();
+    expect((await pauseCallback(f, data)).actionsProcessed).toBe(1); expect(f.freshCommands.size).toBe(0);
+    expect(f.api.answerCallbackQuery).toHaveBeenLastCalledWith(expect.anything(), 'pause-callback', expect.stringContaining('already in progress'));
+    expect(f.api.sendMessage).not.toHaveBeenCalled(); expect(f.api.sendPhoto).not.toHaveBeenCalled();
+  });
+
+  it('does not undo a saved request when its acknowledgement is lost', async () => {
+    const { f, data } = await freshFixture(); f.api.answerCallbackQuery.mockRejectedValueOnce(new Error('Lost ack.'));
+    expect((await pauseCallback(f, data)).actionsProcessed).toBe(1); expect(f.freshCommands.size).toBe(1);
+    expect((await pauseCallback(f, data, { callbackId: 'fresh-after-lost-ack', updateId: 71 })).actionsProcessed).toBe(1);
+    expect(f.freshCommands.size).toBe(1);
+  });
+
+  it('uses the dedicated live policy/contact denial without falling through to shopping', async () => {
+    const { f, data } = await freshFixture(); f.setPauseAllowed(false);
+    expect((await pauseCallback(f, data)).actionsProcessed).toBe(0); expect(f.requestFresh).not.toHaveBeenCalled();
+    expect(f.store.resolveCallback).not.toHaveBeenCalled(); expect(f.store.resolveProductCallback).not.toHaveBeenCalled();
+  });
+
+  it('guides an expired legacy refresh to the new action without claiming a specific stale cause', async () => {
+    const f = fixture(task, true); await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'legacy-expired-guide' });
+    const data = f.api.sendPhoto.mock.calls[0]![3][2][1].callback_data; f.setTime(now + 2 * 86400000);
+    expect((await pauseCallback(f, data)).actionsProcessed).toBe(0); expect(f.requestFresh).not.toHaveBeenCalled(); expect(f.applyFeedback).not.toHaveBeenCalled();
+    expect(f.api.answerCallbackQuery).toHaveBeenLastCalledWith(expect.anything(), 'pause-callback',
+      'This button is unavailable. Use Get fresh recommendations on a supported card, or open Ambassadors.');
+  });
+});
+
 function fixture(startTask: any = task, withShopping = false, initialMessagePreference: 'proactive' | 'transactional' | 'none' = 'proactive', modelKey = true, afterEffect?: () => Promise<void>,
   pauseOptions: { linked?: boolean; verifiedAt?: string; candidateCount?: number; principalExpiresAt?: number; configured?: boolean } = {}) {
   let activeTask: any = startTask;
@@ -298,6 +406,22 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
     pauseReceipts.set(input.handleHash, receipt);
     return receipt;
   });
+  const resolveFresh = vi.fn(async (input: { handleHash: string }) => resolvePause.getMockImplementation()!(input));
+  let freshInProgress = false;
+  const freshCommands = new Map<string, Record<string, unknown>>();
+  const requestFresh = vi.fn(async (input: { handleHash: string }) => {
+    const source = productCallbacks.get(input.handleHash)!;
+    const previous = freshCommands.get(input.handleHash);
+    if (previous) return { outcome: 'already_requested', customerId: 'maya', childReceiptId: source.childId, command: previous };
+    if (freshInProgress) return { outcome: 'request_in_progress', customerId: 'maya', childReceiptId: source.childId, command: null };
+    const command = { id: '55555555-5555-4555-8555-555555555555', customerId: 'maya', sourceTaskId: taskId,
+      sourceProductId: source.binding.productId, sourceReceiptId: source.childId, feedbackRevision: 8, brainRevision: 12,
+      state: 'queued', step: 'queued', version: 0, reasonCode: null, taskId: null, taskVersion: null,
+      reasoningReceiptId: null, deliveryReceiptId: null, createdAt: new Date(clock).toISOString(), updatedAt: new Date(clock).toISOString(),
+      origin: 'fresh_request', expiresAt: new Date(clock + 15 * 60 * 1000).toISOString(), disposition: null };
+    freshCommands.set(input.handleHash, command);
+    return { outcome: 'requested', customerId: 'maya', childReceiptId: source.childId, command };
+  });
   const api = {
     sendMessage: vi.fn(async (_config: Config, _text: string, _keyboard: Keyboard) => ({ messageId: String(++messageCount) })),
     sendPhoto: vi.fn(async (_config: Config, _photoUrl: string, _caption: string, _keyboard: Keyboard) => ({ messageId: String(++messageCount) })),
@@ -345,9 +469,11 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
       state: 'selected' as const, purchaseApprovalRequired: true as const, createdAt: new Date(now).toISOString() })) as never,
     advanceTask: advanceTask as never, cancelTask: cancelTask as never, store, api, afterEffect, applyFeedback,
     resolvePause, applyPause: applyPause as never,
+    resolveFresh, requestFresh: requestFresh as never,
   });
   return { service, store, api, advanceTask, cancelTask, callbacks, productCallbacks, childRows, applyFeedback,
     resolvePause, applyPause, pauseReceipts, resolvePrincipal, getTask, getOptionalReasoning, getReasoning, resolveContact,
+    resolveFresh, requestFresh, freshCommands, setFreshInProgress(value: boolean) { freshInProgress = value; },
     setTime(value: number) { clock = value; }, setPauseAllowed(value: boolean) { pauseAllowed = value; },
     get rows() { return rows; }, setTask(value: any) { activeTask = value; },
     setMessagePreference(value: 'proactive' | 'transactional' | 'none') { messagePreference = value; }, getCustomerContext };

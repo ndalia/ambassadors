@@ -139,7 +139,7 @@ export type LocalTelegramPreview = {
 };
 
 export type TelegramFeedbackActionName = 'feedback_more_like_this' | 'feedback_not_for_me' | 'feedback_clear' | 'show_updated_picks';
-export type ShoppingActionName = 'explain_product' | 'choose_product' | 'more_options' | TelegramFeedbackActionName | 'pause_recommendations';
+export type ShoppingActionName = 'explain_product' | 'choose_product' | 'more_options' | TelegramFeedbackActionName | 'pause_recommendations' | 'request_fresh_recommendations';
 export type TelegramProductCard = {
   productId: ID;
   productName: string;
@@ -263,6 +263,10 @@ export type RecommendationFeedbackWorkspace = {
   feedback: { productId: ID; productName: string; value: RecommendationFeedbackValue; updatedAt: string }[];
 };
 
+export type TelegramRecommendationRequestDisposition = {
+  id: ID; commandId: ID; customerId: ID; actorId: 'manager_demo';
+  originalReasonCode: string | null; originalStep: WorkflowJobStep; originalVersion: number; createdAt: string;
+};
 export type TelegramFeedbackRefreshCommand = {
   id: ID; customerId: ID; sourceTaskId: ID; sourceProductId: ID; sourceReceiptId: ID;
   feedbackRevision: number; brainRevision: number;
@@ -270,8 +274,13 @@ export type TelegramFeedbackRefreshCommand = {
   reasonCode: string | null; taskId: ID | null; taskVersion: number | null;
   reasoningReceiptId: ID | null; deliveryReceiptId: ID | null;
   createdAt: string; updatedAt: string;
+  origin?: 'feedback_refresh' | 'fresh_request'; expiresAt?: string;
+  disposition?: TelegramRecommendationRequestDisposition | null;
 };
 export type TelegramFeedbackRefreshList = { customerId: ID; commands: TelegramFeedbackRefreshCommand[] };
+export type TelegramFeedbackRefreshRelease = {
+  command: TelegramFeedbackRefreshCommand; disposition: TelegramRecommendationRequestDisposition;
+};
 
 export type CustomerExperienceReason = 'CONSENT_REQUIRED' | 'PROMOTIONS_DISABLED' | 'CONTACT_UNAVAILABLE' | 'CONTACT_CHANGED'
   | 'STALE_RECOMMENDATION' | 'TRANSPORT_DISABLED' | 'REQUEST_EXPIRED' | 'PROVIDER_OUTCOME_UNKNOWN'

@@ -868,3 +868,60 @@ Screenshots were saved. Manager/Alex and the viewport were restored and the
 temporary tab closed. All 35 normalized fingerprints and historical proof stayed
 unchanged through API and UI checks. No positive primary delay, live Telegram
 delivery, model request, cloud Zap, public tunnel or hosted rollout was initiated.
+
+PR #86 merged normally as 3545769, and the original checkout returned to that
+main revision with health 200. GitHub CI job 123844662773 did not start because
+of the account payment/spending restriction; local checks above executed.
+
+After separate explicit human approval, the actual local adapter accepted one
+delay for Alex's existing Utility Trouser merchant fact, using stable event
+`c38-alex-shipment-delay-20261029-v1`. The existing worker recorded one accepted
+Telegram delivery, message 87, on attempt one. Exact-body HTTP replay returned
+the same event receipt and made no second reservation or accepted delivery.
+Counts increased by exactly one logical delay, delay event, notification,
+reservation, accepted evidence and ingest event. All 23 other protected table
+fingerprints and every historical row in the six affected tables were preserved.
+No order, product, preference, consent, recommendation or model state changed.
+The exact approved text was verified from the unchanged immutable source and
+deterministic sender; Telegram stores acceptance and message ID, not echoed text
+or a read receipt. This was one local endpoint/provider check, not a cloud Zap
+or hosted rollout.
+
+## Cycle 39 — fresh recommendations after shopping controls expire
+
+Separate a customer's request for a new edit from the expired shopping session.
+The first card for a verified linked customer replaces its short refresh control
+with a 30-day request-only control. Admission captures current context and a new
+fixed 15-minute processing window; intake never runs a model or sends cards.
+Existing shopping/feedback controls and shared-demo behavior remain unchanged.
+
+One immutable consumed handle identifies one request across later context changes
+and repeated callback delivery. A customer can have one unresolved new-origin
+request across handles, while a blocked unused handle remains available later.
+Legacy short refresh requests keep their separate revision-based deduplication.
+This is a bounded admission rule for this path, not an account spending limit.
+
+Managers can explicitly release an uncertain new-origin request without retrying
+or sending. The disposition preserves the original uncertainty, fences future
+processing and frees the admission slot. Late accepted evidence remains visible.
+It does not renew the consumed button or issue replacement cards. A customer with
+no unused control can reply to an accepted message for operator review and an
+explicit new experience. Staff history shows origin, deadline and disposition.
+
+Node 24 verification passed 1,853 tests with 109 environment-dependent skips,
+production build, sequential typecheck and diff check. The complete suite ran
+with two workers after the initial unrestricted runner stalled. Independent
+Astra review approved the UI, TypeScript and combined persistence design. Its
+one release-isolation finding was repaired with a READ COMMITTED guard after
+historical receipt replay and independently source-reviewed.
+
+Canonical disposable verification passed ten two-connection races and a separate
+old-snapshot check that commits accepted proof in another connection before
+denying fresh release. Exact committed manager replay still works under that
+older isolation. A true pre-C39 upgrade used the shopping/feedback SQL from
+3545769, preserved old command fields and exact callback JSON, and allowed legacy
+and fresh-origin requests with the same source and context revisions to coexist.
+Real task/reasoning/accepted-child proof established late acceptance after
+disposition, expiry and policy withdrawal without new task/model work. Reinstall,
+private grants, source expiry, registration limits and canonical reset rollback
+passed. The disposable database was removed; these checks used zero providers.
