@@ -7,6 +7,7 @@ import { AutomationInvestigations } from '@/components/AutomationInvestigations'
 import { WorkflowRunInspector } from '@/components/WorkflowRunInspector';
 import { CustomerExperienceControl } from '@/components/CustomerExperienceControl';
 import { WorkerHealthPanel } from '@/components/WorkerHealthPanel';
+import { WorkflowProposalReviews } from '@/components/WorkflowProposalReviews';
 import { PageTitle } from '@/components/PageTitle';
 import { useDemoSession } from '@/components/DemoSessionProvider';
 import { createIdempotencyKey, errorMessage, getWorkflowWorkspace, getShipmentRecoveryPreview, updateWorkflowDefinition } from '@/lib/api-client';
@@ -15,7 +16,13 @@ import type { ShipmentRecoveryPreview, WorkflowId, WorkflowWorkspace } from '@/c
 
 export default function WorkflowsPage() {
   const { persona, workspaceRole, selectedCustomerId, customers } = useDemoSession();
-  const [workspace, setWorkspace] = useState<WorkflowWorkspace | null>(null);
+  const scope = persona + ':' + workspaceRole;
+  const scopeGeneration = useRef({ scope, generation: 0 });
+  if (scopeGeneration.current.scope !== scope) scopeGeneration.current = { scope, generation: scopeGeneration.current.generation + 1 };
+  const generation = scopeGeneration.current.generation;
+  const workspaceRequest = useRef(0);
+  const [workspaceState, setWorkspace] = useState<{ generation: number; data: WorkflowWorkspace } | null>(null);
+  const workspace = workspaceState?.generation === generation ? workspaceState.data : null;
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState<WorkflowId | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -28,15 +35,20 @@ export default function WorkflowsPage() {
   const supportRequest = useRef(0);
   const selectedCustomer = customers.find((customer) => customer.id === selectedCustomerId);
   const canApply = workspaceRole === 'manager';
+  useEffect(() => { setSaving(null); setError(null); setNotice(null); }, [generation]);
   const refresh = useCallback(async () => {
     if (!persona) return;
-    try { setWorkspace((await getWorkflowWorkspace()).data); setError(null); }
-    catch (reason) { setError(errorMessage(reason)); }
-  }, [persona]);
+    const request = ++workspaceRequest.current;
+    try {
+      const result = await getWorkflowWorkspace();
+      if (scopeGeneration.current.generation !== generation || request !== workspaceRequest.current) return;
+      setWorkspace({ generation, data: result.data }); setError(null);
+    } catch (reason) { if (scopeGeneration.current.generation === generation && request === workspaceRequest.current) setError(errorMessage(reason)); }
+  }, [persona, generation]);
   useEffect(() => {
     void refresh();
     const interval = window.setInterval(() => { if (!document.hidden && !saving) void refresh(); }, 5000);
-    return () => window.clearInterval(interval);
+    return () => { workspaceRequest.current++; window.clearInterval(interval); };
   }, [refresh, saving]);
 
 
@@ -60,11 +72,13 @@ export default function WorkflowsPage() {
     setSaving(id); setError(null); setNotice(null);
     try {
       const result = await updateWorkflowDefinition(id, { expectedRevision, enabled, idempotencyKey });
-      setWorkspace((current) => current ? { ...current, workflows: current.workflows.map((workflow) => workflow.id === id ? result.data : workflow) } : current);
+      if (scopeGeneration.current.generation !== generation) return;
+      workspaceRequest.current++;
+      setWorkspace((current) => current?.generation === generation ? { ...current, data: { ...current.data, workflows: current.data.workflows.map((workflow) => workflow.id === id ? result.data : workflow) } } : current);
       setNotice(result.data.name + (result.data.enabled ? ' is active.' : ' is paused.'));
       await refresh();
-    } catch (reason) { setError(errorMessage(reason)); }
-    finally { setSaving(null); }
+    } catch (reason) { if (scopeGeneration.current.generation === generation) setError(errorMessage(reason)); }
+    finally { if (scopeGeneration.current.generation === generation) setSaving(null); }
   }
 
   return <>
@@ -97,7 +111,7 @@ export default function WorkflowsPage() {
       </article>)}</section>
         <aside className="workflow-activity"><div className="eyebrow">LAST {workspace.signals.periodHours} HOURS</div><h2>Recorded activity</h2><dl><div><dt>Completed purchases</dt><dd>{workspace.signals.completedPurchases}</dd></div><div><dt>Confirmations accepted</dt><dd>{workspace.signals.confirmationsAccepted}</dd></div><div><dt>Follow-ups accepted</dt><dd>{workspace.signals.followupsAccepted}</dd></div><div><dt>Failed messages</dt><dd>{workspace.signals.failedDeliveries}</dd></div></dl><div className="workflow-contact-counts"><strong>Customer preferences</strong><div><span>Recommendations and updates</span><b>{workspace.signals.proactiveCustomers}</b></div><div><span>Order updates only</span><b>{workspace.signals.transactionalCustomers}</b></div><div><span>No messages</span><b>{workspace.signals.optedOutCustomers}</b></div></div><p>Message acceptance is recorded from the provider. It does not confirm delivery or reading.</p></aside>
       </div>
-      <section className="workflow-proposals"><div className="section-heading"><div><div className="eyebrow">EVIDENCE-BASED CHANGES</div><h2>Proposed improvements</h2></div>{!canApply && <span className="muted-small">Manager review required to apply</span>}</div>{workspace.proposals.length ? <div className="workflow-proposal-grid">{workspace.proposals.map((proposal) => <article key={proposal.id}><h3>{proposal.title}</h3><p>{proposal.rationale}</p><div className="workflow-evidence">{proposal.evidence.map((evidence) => <div key={evidence.label}><strong>{evidence.count}</strong><span>{evidence.label}</span></div>)}</div>{canApply && <button className="button button-primary" type="button" disabled={Boolean(saving)} onClick={() => void apply(proposal.workflowId, proposal.expectedRevision, proposal.enabled)}>{saving === proposal.workflowId ? 'Applying…' : 'Apply proposed change'}<ArrowRight size={14} /></button>}</article>)}</div> : <p className="workflow-empty">No changes are proposed from the current activity.</p>}</section>
+      <WorkflowProposalReviews key={generation} workspace={workspace} canApply={canApply} saving={saving} onApply={apply} onRefresh={refresh} />
     </>}
 
   </>;

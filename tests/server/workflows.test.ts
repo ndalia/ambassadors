@@ -6,7 +6,7 @@ vi.mock('../../src/server/agents/customer-agent', () => ({ bootstrap: mocks.boot
 vi.mock('../../src/server/agents/task-reasoning', () => ({ generateTaskReasoning: mocks.generate }));
 vi.mock('../../src/server/notifications/local-outreach-telegram', () => ({ createLocalOutreachTelegramService: () => ({ send: mocks.send }) }));
 vi.mock('../../src/server/notifications/telegram-contacts', () => ({ resolveTelegramContact: mocks.resolveContact }));
-import { proposeWorkflowChanges, runPromotionWorkflow, sendPurchaseConfirmation, updateWorkflow } from '../../src/server/workflows';
+import { proposeWorkflowChanges, getWorkflowWorkspace, decideWorkflowProposal, runPromotionWorkflow, sendPurchaseConfirmation, updateWorkflow } from '../../src/server/workflows';
 import type { WorkflowDefinition, WorkflowWorkspace } from '../../src/contracts';
 const principal = { actorId: 'maya', customerId: 'maya', role: 'customer' as const, orgId: 'northline' as const, expiresAt: Date.now() + 60000 };
 const run = { id: 'workflow-receipt', workflowId: 'purchase_confirmation', orderId: 'canonical-order-id', status: 'sending', newlyReserved: true,
@@ -93,8 +93,94 @@ describe('persisted event workflows', () => {
     else {
       expect(proposals).toHaveLength(1);
       expect(proposals[0]).toMatchObject({ workflowId, enabled: true, expectedRevision: 2 });
-      expect(proposals[0].evidence).toContainEqual({ label: 'Completed purchases in the last 24 hours', count: completedPurchases });
-      expect(proposals[0].evidence).toContainEqual({ label: 'Customers permitting this message type', count: proactiveCustomers + (workflowId === 'purchase_confirmation' ? transactionalCustomers : 0) });
+      expect(proposals[0].evidence).toContainEqual({ label: 'Canonical purchases completed in the last 24 hours', count: completedPurchases });
+      expect(proposals[0].evidence).toContainEqual({ label: 'Currently consented customers permitting this message category', count: proactiveCustomers + (workflowId === 'purchase_confirmation' ? transactionalCustomers : 0) });
+    }
+  });
+  it('suppresses the exact returned revision using matching decisions even when independent recent history is full',async()=>{
+    const definition={...followup,enabled:false};
+    const decision={id:'11111111-1111-4111-8111-111111111111',proposalId:'personalized_followup-enable-r2',workflowId:'personalized_followup',expectedRevision:2,decision:'kept_paused',actorId:'manager_demo',scope:'organization',createdAt:'2026-10-29T00:00:00Z',evidence:{asOf:'2026-10-29T00:00:00Z',periodHours:24,completedPurchases:3,permittingCustomers:2}};
+    const history=Array.from({length:20},(_,index)=>({...decision,id:`00000000-0000-4000-8000-${String(index+1).padStart(12,'0')}`,proposalId:`purchase_confirmation-enable-r${index+10}`,workflowId:'purchase_confirmation',expectedRevision:index+10}));
+    mocks.rpc.mockImplementation(async(name:string)=>name.endsWith('_list')?[definition]:name.endsWith('_signals')?{...signals,completedPurchases:3,proactiveCustomers:2}:{asOf:'2026-10-29T00:00:00Z',matching:[decision],history});
+    const workspace=await getWorkflowWorkspace();expect(workspace.proposals).toEqual([]);
+    expect(workspace.proposalDecisions).toMatchObject({matching:[decision],history});
+    expect(mocks.rpc).toHaveBeenCalledWith('ambassadors_local_workflow_proposal_decisions',{p_org:'northline',p_revisions:[{id:'personalized_followup',revision:2}]});
+  });
+  const savedDecision={id:'11111111-1111-4111-8111-111111111111',proposalId:'personalized_followup-enable-r2',workflowId:'personalized_followup',expectedRevision:2,decision:'kept_paused',actorId:'manager_demo',scope:'organization',createdAt:'2026-10-29T00:00:00Z',evidence:{asOf:'2026-10-29T00:00:00Z',periodHours:24,completedPurchases:3,permittingCustomers:2}};
+  function workspaceMocks(decisions:unknown, definitions:unknown=[{...followup,enabled:false}]){
+    mocks.rpc.mockImplementation(async(name:string)=>name==='ambassadors_local_workflow_list'?definitions:name==='ambassadors_local_workflow_signals'?{...signals,completedPurchases:3,proactiveCustomers:2}:decisions);
+  }
+  it('reads decision metadata only after both initial snapshots and binds their exact revisions',async()=>{
+    let release!:(value:WorkflowWorkspace['signals'])=>void;
+    const pending=new Promise<WorkflowWorkspace['signals']>(resolve=>{release=resolve;});
+    mocks.rpc.mockImplementation(async(name:string)=>name.endsWith('_list')?[{...followup,enabled:false}]:name.endsWith('_signals')?pending:{asOf:savedDecision.createdAt,matching:[savedDecision],history:[]});
+    const workspace=getWorkflowWorkspace();await Promise.resolve();await Promise.resolve();
+    expect(mocks.rpc).toHaveBeenCalledTimes(2);
+    release({...signals,completedPurchases:3,proactiveCustomers:2});
+    expect((await workspace).proposals).toEqual([]);
+    expect(mocks.rpc).toHaveBeenLastCalledWith('ambassadors_local_workflow_proposal_decisions',{p_org:'northline',p_revisions:[{id:'personalized_followup',revision:2}]});
+  });
+  it('retains old-revision matching after a live rule advances and allows a new revision suggestion',async()=>{
+    let liveRevision=2;
+    mocks.rpc.mockImplementation(async(name:string)=>{
+      if(name.endsWith('_list'))return [{...followup,enabled:false,revision:liveRevision}];
+      if(name.endsWith('_signals'))return {...signals,completedPurchases:3,proactiveCustomers:2};
+      const matching=liveRevision===2?[savedDecision]:[];liveRevision=3;
+      return {asOf:savedDecision.createdAt,matching,history:[savedDecision]};
+    });
+    expect((await getWorkflowWorkspace()).proposals).toEqual([]);
+    const next=await getWorkflowWorkspace();expect(next.proposals).toMatchObject([{id:'personalized_followup-enable-r3',expectedRevision:3}]);
+    expect(mocks.rpc.mock.calls.filter(([name])=>name==='ambassadors_local_workflow_list')).toHaveLength(2);
+  });
+  it('uses exact history identities while leaving future revision proposals visible',async()=>{
+    workspaceMocks({asOf:savedDecision.createdAt,matching:[],history:[savedDecision]});expect((await getWorkflowWorkspace()).proposals).toEqual([]);
+    workspaceMocks({asOf:savedDecision.createdAt,matching:[],history:[{...savedDecision,proposalId:'personalized_followup-enable-r1',expectedRevision:1}]});
+    expect((await getWorkflowWorkspace()).proposals).toMatchObject([{id:savedDecision.proposalId}]);
+  });
+  it('rejects malformed or cross-bound decision projections instead of showing unsuppressed proposals',async()=>{
+    const base={asOf:savedDecision.createdAt,matching:[savedDecision],history:[savedDecision]};
+    for(const invalid of [
+      {...base,matching:[{...savedDecision,expectedRevision:3,proposalId:'personalized_followup-enable-r3'}]},
+      {...base,matching:[{...savedDecision,workflowId:'purchase_confirmation',proposalId:'purchase_confirmation-enable-r2'}]},
+      {...base,matching:[{...savedDecision,proposalId:'wrong-proposal'}]},
+      {...base,matching:[savedDecision,savedDecision]}, {...base,matching:[savedDecision,savedDecision,savedDecision]},
+      {...base,history:[savedDecision,savedDecision]},{...base,history:Array(21).fill(savedDecision)},
+      {...base,history:[{...savedDecision,id:'22222222-2222-4222-8222-222222222222'}]},
+      {...base,history:[{...savedDecision,evidence:{...savedDecision.evidence,completedPurchases:4}}]},
+      {...base,matching:[{...savedDecision,actorId:'operator_demo'}]},
+      {...base,matching:[{...savedDecision,scope:'customer'}]},
+      {...base,matching:[{...savedDecision,evidence:{...savedDecision.evidence,completedPurchases:-1}}]},
+      {...base,matching:[{...savedDecision,evidence:{...savedDecision.evidence,periodHours:12}}]},
+      {...base,matching:[{...savedDecision,evidence:{...savedDecision.evidence,customerId:'maya'}}]},
+      {...base,matching:[{...savedDecision,contactId:'private'}]},
+    ]){workspaceMocks(invalid);await expect(getWorkflowWorkspace()).rejects.toMatchObject({code:'INTERNAL_ERROR'});}
+    expect(mocks.fetch).not.toHaveBeenCalled();expect(mocks.generate).not.toHaveBeenCalled();
+  });
+  it('validates the exact closed revision list before reading decisions and fails closed if the new RPC is unavailable',async()=>{
+    for(const definitions of [[{...followup,id:'unknown'}],[{...followup,revision:0}],[{...followup,revision:2_147_483_648}],[followup,followup],[followup,followup,followup]]){
+      workspaceMocks({asOf:savedDecision.createdAt,matching:[],history:[]},definitions);mocks.rpc.mockClear();
+      await expect(getWorkflowWorkspace()).rejects.toMatchObject({code:'INTERNAL_ERROR'});expect(mocks.rpc).toHaveBeenCalledTimes(2);
+    }
+    mocks.rpc.mockImplementation(async(name:string)=>{if(name.endsWith('_list'))return [{...followup,enabled:false}];if(name.endsWith('_signals'))return {...signals,completedPurchases:3,proactiveCustomers:2};throw new Error('decision RPC unavailable');});
+    await expect(getWorkflowWorkspace()).rejects.toThrow('decision RPC unavailable');
+  });
+  it('records an exact Manager decision without changing activation or invoking providers',async()=>{
+    mocks.rpc.mockResolvedValue(savedDecision);const manager={...principal,actorId:'manager_demo',role:'manager' as const};
+    const input={expectedRevision:2,idempotencyKey:'workflow-keep-paused-personalized_followup-r2'};
+    expect(await decideWorkflowProposal(manager,'personalized_followup',input)).toEqual(savedDecision);
+    expect(await decideWorkflowProposal(manager,'personalized_followup',input)).toEqual(savedDecision);
+    expect(mocks.rpc).toHaveBeenCalledWith('ambassadors_local_workflow_proposal_decide',{p_org:'northline',p_actor:'manager_demo',p_id:'personalized_followup',p_expected_revision:2,p_key:input.idempotencyKey});
+    expect(mocks.rpc.mock.calls.every(([name])=>name==='ambassadors_local_workflow_proposal_decide')).toBe(true);
+    for(const mock of [mocks.fetch,mocks.bootstrap,mocks.create,mocks.generate,mocks.send])expect(mock).not.toHaveBeenCalled();
+  });
+  it('enforces exact Manager organization and validates immutable decision receipt bindings',async()=>{
+    const input={expectedRevision:2,idempotencyKey:'workflow-keep-paused-002'};
+    for(const actor of [{...principal,actorId:'operator_demo',role:'operator' as const},{...principal,actorId:'manager_demo',role:'manager' as const,orgId:'foreign' as never},{...principal,actorId:'other_manager',role:'manager' as const}]){
+      await expect(decideWorkflowProposal(actor,'personalized_followup',input)).rejects.toMatchObject({code:'UNAUTHORIZED'});
+    }
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    for(const receipt of [{...savedDecision,expectedRevision:3,proposalId:'personalized_followup-enable-r3'},{...savedDecision,workflowId:'purchase_confirmation',proposalId:'purchase_confirmation-enable-r2'},{...savedDecision,actorId:'operator_demo'},{...savedDecision,decision:'enabled'}]){
+      mocks.rpc.mockResolvedValueOnce(receipt);await expect(decideWorkflowProposal({...principal,actorId:'manager_demo',role:'manager'},'personalized_followup',input)).rejects.toMatchObject({code:'INTERNAL_ERROR'});
     }
   });
   it('preserves explicit manager pause and activation controls', async () => {

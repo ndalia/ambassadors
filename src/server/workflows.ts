@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
-import type { LocalTelegramReceipt, TelegramContactPurpose, WorkflowDefinition, WorkflowId, WorkflowProposal, WorkflowWorkspace, WorkflowRunResult } from '../contracts';
+import { z } from 'zod';
+import type { LocalTelegramReceipt, TelegramContactPurpose, WorkflowDefinition, WorkflowId, WorkflowProposal, WorkflowProposalDecision, WorkflowWorkspace, WorkflowRunResult } from '../contracts';
 import type { Principal } from './auth';
 import { ORG_ID, rpc } from './db';
 import { AppError } from './errors';
 import { resolveTelegramContact } from './notifications/telegram-contacts';
+import { idempotencyKey } from './validation';
 
 type WorkflowRun = { id: string; workflowId: WorkflowId; orderId: string; status: 'sending' | 'accepted' | 'failed' | 'unknown' | 'skipped';
   reason?: string; result?: LocalTelegramReceipt; newlyReserved: boolean; customerName: string; productName: string; productId: string; quantity: number; totalCents: number;
@@ -11,15 +13,28 @@ type WorkflowRun = { id: string; workflowId: WorkflowId; orderId: string; status
 export type WorkflowOutcome = { status: 'accepted' | 'skipped' | 'failed'; reason?: string; receiptId?: string };
 type ExpectedContact = { contactId: string; contactRevision: number; contactPurpose?: TelegramContactPurpose };
 
+const proposalWorkflowId = z.enum(['purchase_confirmation', 'personalized_followup']);
+const revision = z.number().int().positive().max(2_147_483_647);
+const timestamp = z.string().datetime({ offset: true });
+const count = z.number().int().nonnegative().safe();
+export const workflowProposalDecisionInput = z.object({ expectedRevision: revision, idempotencyKey }).strict();
+const proposalDecision = z.object({ id: z.uuid(), proposalId: z.string().min(1).max(120), workflowId: proposalWorkflowId,
+  expectedRevision: revision, decision: z.literal('kept_paused'), actorId: z.literal('manager_demo'), scope: z.literal('organization'), createdAt: timestamp,
+  evidence: z.object({ asOf: timestamp, periodHours: z.literal(24), completedPurchases: count, permittingCustomers: count }).strict(),
+}).strict().refine(value => value.proposalId === `${value.workflowId}-enable-r${value.expectedRevision}`);
+const proposalDecisions = z.object({ asOf: timestamp, matching: z.array(proposalDecision).max(2), history: z.array(proposalDecision).max(20) }).strict();
+const workflowRevisions = z.array(z.object({ id: proposalWorkflowId, revision }).strict()).max(2)
+  .refine(value => new Set(value.map(entry => entry.id)).size === value.length);
+
 export function proposeWorkflowChanges(workflows: WorkflowDefinition[], signals: WorkflowWorkspace['signals']): WorkflowProposal[] {
   const proposals: WorkflowProposal[] = [];
   for (const workflow of workflows) {
     if (!workflow.enabled && signals.completedPurchases > 0 && (workflow.id === 'purchase_confirmation'
       ? signals.proactiveCustomers + signals.transactionalCustomers > 0 : signals.proactiveCustomers > 0)) {
       proposals.push({ id: `${workflow.id}-enable-r${workflow.revision}`, workflowId: workflow.id, title: `Enable ${workflow.name.toLowerCase()}`,
-        rationale: 'Completed purchases provide an actual trigger, and eligible customers permit this contact policy.', expectedRevision: workflow.revision, enabled: true,
-        evidence: [{ label: 'Completed purchases in the last 24 hours', count: signals.completedPurchases },
-          { label: 'Customers permitting this message type', count: workflow.id === 'purchase_confirmation' ? signals.proactiveCustomers + signals.transactionalCustomers : signals.proactiveCustomers }] });
+        rationale: 'Canonical purchases were completed in the last 24 hours. Separately, currently consented customers permit this message category through their messaging preferences.', expectedRevision: workflow.revision, enabled: true,
+        evidence: [{ label: 'Canonical purchases completed in the last 24 hours', count: signals.completedPurchases },
+          { label: 'Currently consented customers permitting this message category', count: workflow.id === 'purchase_confirmation' ? signals.proactiveCustomers + signals.transactionalCustomers : signals.proactiveCustomers }] });
     }
   }
   return proposals;
@@ -30,13 +45,40 @@ export async function getWorkflowWorkspace(): Promise<WorkflowWorkspace> {
     rpc<WorkflowDefinition[]>('ambassadors_local_workflow_list', { p_org: ORG_ID }),
     rpc<WorkflowWorkspace['signals']>('ambassadors_local_workflow_signals', { p_org: ORG_ID }),
   ]);
-  return { workflows, signals, proposals: proposeWorkflowChanges(workflows, signals) };
+  const revisions = workflowRevisions.safeParse(Array.isArray(workflows) ? workflows.map(workflow => ({ id: workflow.id, revision: workflow.revision })) : null);
+  if (!revisions.success) throw new AppError('INTERNAL_ERROR', 'The workflow revisions could not be verified.');
+  const parsed = proposalDecisions.safeParse(await rpc('ambassadors_local_workflow_proposal_decisions', { p_org: ORG_ID, p_revisions: revisions.data }));
+  if (!parsed.success) throw new AppError('INTERNAL_ERROR', 'The workflow proposal decisions could not be verified.');
+  const decisions = parsed.data;
+  for (const entries of [decisions.matching, decisions.history]) {
+    if (new Set(entries.map(entry => entry.id)).size !== entries.length || new Set(entries.map(entry => entry.proposalId)).size !== entries.length) {
+      throw new AppError('INTERNAL_ERROR', 'The workflow proposal decision identities could not be verified.');
+    }
+  }
+  if (decisions.matching.some(entry => !revisions.data.some(rule => rule.id === entry.workflowId && rule.revision === entry.expectedRevision))
+    || decisions.matching.some(entry => decisions.history.some(historical => (historical.id === entry.id || historical.proposalId === entry.proposalId) && JSON.stringify(historical) !== JSON.stringify(entry)))) {
+    throw new AppError('INTERNAL_ERROR', 'The workflow proposal decision scope could not be verified.');
+  }
+  const decided = new Set([...decisions.matching, ...decisions.history].map(entry => entry.proposalId));
+  return { workflows, signals, proposals: proposeWorkflowChanges(workflows, signals).filter(proposal => !decided.has(proposal.id)), proposalDecisions: decisions };
 }
 
 export async function updateWorkflow(principal: Principal, id: WorkflowId, input: { expectedRevision: number; enabled: boolean; idempotencyKey: string }) {
   if (principal.role !== 'manager' || principal.actorId !== 'manager_demo' || principal.orgId !== ORG_ID) throw new AppError('UNAUTHORIZED', 'A manager must approve workflow changes.');
   return rpc<WorkflowDefinition>('ambassadors_local_workflow_update', { p_org: ORG_ID, p_actor: principal.actorId, p_id: id,
     p_expected_revision: input.expectedRevision, p_enabled: input.enabled, p_key: input.idempotencyKey });
+}
+
+export async function decideWorkflowProposal(principal: Principal, id: WorkflowId, input: z.infer<typeof workflowProposalDecisionInput>): Promise<WorkflowProposalDecision> {
+  if (!principal || principal.role !== 'manager' || principal.actorId !== 'manager_demo' || principal.orgId !== ORG_ID) throw new AppError('UNAUTHORIZED', 'A Manager must record workflow proposal decisions.');
+  const workflow = proposalWorkflowId.parse(id);
+  const parsed = workflowProposalDecisionInput.parse(input);
+  const result = proposalDecision.safeParse(await rpc('ambassadors_local_workflow_proposal_decide', { p_org: ORG_ID, p_actor: principal.actorId,
+    p_id: workflow, p_expected_revision: parsed.expectedRevision, p_key: parsed.idempotencyKey }));
+  if (!result.success || result.data.workflowId !== workflow || result.data.expectedRevision !== parsed.expectedRevision) {
+    throw new AppError('INTERNAL_ERROR', 'The workflow proposal decision receipt could not be verified.');
+  }
+  return result.data;
 }
 
 export async function reservePurchaseWorkflow(principal: Principal, receiptId: string, workflowId: WorkflowId, expectedContact?: ExpectedContact): Promise<WorkflowRun> {

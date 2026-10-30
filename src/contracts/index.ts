@@ -366,6 +366,18 @@ export type WorkflowProposal = {
   enabled: boolean;
   evidence: { label: string; count: number }[];
 };
+export type WorkflowProposalDecision = {
+  id: ID;
+  proposalId: string;
+  workflowId: WorkflowId;
+  expectedRevision: number;
+  decision: 'kept_paused';
+  actorId: 'manager_demo';
+  scope: 'organization';
+  createdAt: string;
+  evidence: { asOf: string; periodHours: 24; completedPurchases: number; permittingCustomers: number };
+};
+export type WorkflowProposalDecisions = { asOf: string; matching: WorkflowProposalDecision[]; history: WorkflowProposalDecision[] };
 export type WorkflowWorkspace = {
   workflows: WorkflowDefinition[];
   signals: {
@@ -379,6 +391,7 @@ export type WorkflowWorkspace = {
     failedDeliveries: number;
   };
   proposals: WorkflowProposal[];
+  proposalDecisions?: WorkflowProposalDecisions;
 };
 export type WorkflowRunResult = {
   workflowId: 'promotion_recommendations';
