@@ -114,6 +114,57 @@ it('reports only a selected completed order with evidence, then explicitly propo
   expect(JSON.parse(writes[1][1].body)).not.toHaveProperty('priceCents');
 });
 
+it('defaults to an Ambassadors checkout after imported purchases and reports only the eligible source', async () => {
+  session.persona = 'operator_demo'; session.workspaceRole = 'operator';
+  const order = { productName: 'Original Navy Trousers', totalCents: 9000, purchasedAt: '2026-10-28T20:00:00Z' };
+  const fetchMock = vi.fn().mockImplementation(async (path: string, init?: RequestInit) => {
+    if (init?.method === 'POST') return okResponse(recoveryDetail);
+    if (path.endsWith('/context')) return okResponse({ customer: { id: 'maya' }, purchaseHistory: [{ ...order, orderId: 'merchant-order', source: 'merchant_reported' }, { ...order, orderId: 'unknown-order', source: 'future_source' }, { ...order, orderId: 'original-order', source: 'ambassadors_checkout' }] });
+    return okResponse({ cases: [] });
+  }); vi.stubGlobal('fetch', fetchMock);
+  await act(async () => root.render(createElement(RecoveryCasePanel)));
+  const select = container.querySelector<HTMLSelectElement>('select')!;
+  expect(select.value).toBe('original-order'); expect(Array.from(select.options).map((option) => option.value)).toEqual(['original-order']);
+  await enterNotes('Customer reported a verified shipment delay.'); await click('Report shipment delay');
+  const writes = fetchMock.mock.calls.filter((call) => call[1]?.method === 'POST'); expect(writes).toHaveLength(1); expect(JSON.parse(writes[0][1].body).orderId).toBe('original-order');
+});
+
+it('blocks a forged imported-order selection even when the form is submitted directly', async () => {
+  session.persona = 'operator_demo'; session.workspaceRole = 'operator';
+  const order = { productName: 'Original Navy Trousers', totalCents: 9000, purchasedAt: '2026-10-28T20:00:00Z' };
+  const fetchMock = vi.fn().mockImplementation(async (path: string) => path.endsWith('/context') ? okResponse({ customer: { id: 'maya' }, purchaseHistory: [{ ...order, orderId: 'merchant-order', source: 'merchant_reported' }, { ...order, orderId: 'original-order', source: 'ambassadors_checkout' }] }) : okResponse({ cases: [] })); vi.stubGlobal('fetch', fetchMock);
+  await act(async () => root.render(createElement(RecoveryCasePanel))); await enterNotes('Customer reported a verified shipment delay.');
+  await act(async () => { const select = container.querySelector<HTMLSelectElement>('select')!; const option = document.createElement('option'); option.value = 'merchant-order'; option.textContent = 'Forged imported order'; select.appendChild(option); select.value = 'merchant-order'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(button('Report shipment delay').disabled).toBe(true);
+  await act(async () => container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  expect(fetchMock.mock.calls.every((call) => call[1].method === 'GET')).toBe(true);
+});
+
+it.each(['removed', 'merchant_reported'] as const)('resets a selected order after refresh makes its source %s', async (change) => {
+  session.persona = 'operator_demo'; session.workspaceRole = 'operator';
+  const first = { orderId: 'original-order', productName: 'Original Navy Trousers', totalCents: 9000, purchasedAt: '2026-10-28T20:00:00Z', source: 'ambassadors_checkout' };
+  const second = { ...first, orderId: 'second-order', productName: 'Second checkout' };
+  let history = [first, second];
+  const fetchMock = vi.fn().mockImplementation(async (path: string, init?: RequestInit) => init?.method === 'POST' ? okResponse(recoveryDetail) : path.endsWith('/context') ? okResponse({ customer: { id: 'maya' }, purchaseHistory: history }) : okResponse({ cases: [] })); vi.stubGlobal('fetch', fetchMock);
+  await act(async () => root.render(createElement(RecoveryCasePanel)));
+  await act(async () => { const select = container.querySelector<HTMLSelectElement>('select')!; select.value = 'second-order'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(container.querySelector<HTMLSelectElement>('select')!.value).toBe('second-order');
+  history = change === 'removed' ? [first] : [first, { ...second, source: 'merchant_reported' }]; await click('Refresh cases');
+  const select = container.querySelector<HTMLSelectElement>('select')!; expect(select.value).toBe('original-order'); expect(Array.from(select.options).map((option) => option.value)).toEqual(['original-order']);
+  await enterNotes('Customer reported a verified shipment delay.'); await click('Report shipment delay');
+  const writes = fetchMock.mock.calls.filter((call) => call[1]?.method === 'POST'); expect(writes).toHaveLength(1); expect(JSON.parse(writes[0][1].body).orderId).toBe('original-order');
+});
+
+it.each(['operator', 'manager'] as const)('keeps existing cases inspectable for %s when imported history has no eligible order', async (role) => {
+  session.persona = role + '_demo'; session.workspaceRole = role;
+  const fetchMock = vi.fn().mockImplementation(async (path: string) => path.endsWith('/context') ? okResponse({ customer: { id: 'maya' }, purchaseHistory: [{ orderId: 'merchant-order', productName: 'Imported purchase', totalCents: 9000, purchasedAt: '2026-10-28T20:00:00Z', source: 'merchant_reported' }] }) : path.endsWith('/' + recoveryDetail.recoveryCase.id) ? okResponse(recoveryDetail) : okResponse({ cases: [recoveryDetail.recoveryCase] })); vi.stubGlobal('fetch', fetchMock);
+  await act(async () => root.render(createElement(RecoveryCasePanel)));
+  expect(container.querySelector('form')).toBeNull(); expect(container.querySelector('select')).toBeNull(); expect(Array.from(container.querySelectorAll('button')).some((node) => node.textContent === 'Report shipment delay')).toBe(false);
+  if (role === 'operator') expect(container.textContent).toContain('Imported purchases are not yet supported for recovery offers.');
+  await click(recoveryDetail.recoveryCase.order.productName + ' · ' + recoveryDetail.recoveryCase.state);
+  expect(container.textContent).toContain(recoveryDetail.recoveryCase.delayEvidence); expect(fetchMock.mock.calls.every((call) => call[1].method === 'GET')).toBe(true);
+});
+
 it('records manager approval and revocation only after explicit separate decisions with the current offer version', async () => {
   let record = recoveryDetail.recoveryCase;
   const fetchMock = vi.fn().mockImplementation(async (path: string, init?: RequestInit) => {

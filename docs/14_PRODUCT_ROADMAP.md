@@ -775,3 +775,32 @@ No new live delay report, Telegram delivery, model request, purchase or customer
 grant was initiated. Positive delay delivery and reply behavior is established
 by the canonical disposable and controlled transport checks; no phone interaction
 or hosted rollout is claimed for this cycle.
+
+PR #84 merged normally as 4ffdd95. The original checkout returned to main at that
+revision, the temporary proof branch was ancestry-checked and removed, and local
+health returned 200. The 29 normalized table fingerprints stayed unchanged after
+that final synchronization. GitHub CI job 123824001550 did not start because of
+the account payment/spending restriction; local verification above executed.
+
+## Cycle 37 — offer only supported recovery order sources
+
+Blended customer history includes merchant purchase-fact UUIDs as well as
+canonical checkout orders. The recovery panel previously offered both, although
+the server correctly requires canonical order/action-receipt/run evidence. This
+could make the default choice fail only after an Operator submitted a delay.
+
+Filter selection, rendering and submission consistently to explicit checkout
+history and legacy source-omitted records. Imported merchant history stays in
+customer context and cannot authorize recovery offers. No server authority or
+wire contract change is needed. The shared filter now governs initial/retained
+selection, rendered choices, disabled state and the mutation guard. Unknown
+source values fail closed; legacy source-omitted checkout history is preserved.
+Merchant-only history shows no report form, while retained cases stay readable.
+
+Mounted regressions reproduced the unfiltered picker/submission behavior before
+the change. Green checks cover a merchant-first history with canonical default
+and submission, forged select values, source changes/removal during refresh,
+merchant-only history in both staff roles and existing legacy/scoping behavior.
+The focused UI suite passed 15 tests. Combined Node 24 verification passed 1,677
+tests with 109 environment-dependent skips, production build and sequential
+typecheck. No server, SQL, destination, messaging policy or provider path changed.
