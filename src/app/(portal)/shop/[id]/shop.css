@@ -10,3 +10,5 @@
 .shop-previous-orders{margin:0 0 35px;padding:23px;border:1px solid #d7c6a3;border-radius:8px;background:#f6f1e5}.shop-previous-orders h2{font-family:Georgia,"Times New Roman",serif;font-size:27px;font-weight:400;margin:12px 0}.shop-previous-orders p{font-size:12px;line-height:1.7;color:#8d7b5c}.shop-previous-orders>div:not(.shop-eyebrow){display:flex;align-items:center;justify-content:space-between;gap:16px;font-size:12px;flex-wrap:wrap}
 
 .shop-previous-orders .shop-saved-request{display:block;padding:18px 0;border-top:1px solid #d5c8ae}.shop-saved-request strong{display:block;font-size:14px;overflow-wrap:anywhere}.shop-saved-request p{font-size:12px;line-height:1.7;overflow-wrap:anywhere;max-width:720px}.shop-saved-request small{font-size:10px;color:#877b65}.shop-saved-request .shop-text-button{margin-top:6px}
+
+.shop-empty-edit{grid-column:1/-1;padding:28px;border:1px solid #e3dccd;border-radius:8px;background:#f6f2e8}.shop-empty-edit h3{margin:0 0 12px;font-family:Georgia,"Times New Roman",serif;font-size:25px;font-weight:400}.shop-empty-edit p{max-width:660px;margin:0;color:#817769;font-size:13px;line-height:1.8}

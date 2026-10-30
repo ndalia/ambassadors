@@ -41,7 +41,7 @@ export async function processNextTelegramFeedbackRefresh(): Promise<{ processed:
   };
   const guard = async () => acceptClaim(await rpc('ambassadors_local_telegram_feedback_refresh_guard', binding));
   const checkpoint = async (data: Record<string, unknown>) => acceptClaim(await rpc('ambassadors_local_telegram_feedback_refresh_checkpoint', { ...binding, p_checkpoint: data }));
-  const finish = async (state: 'accepted' | 'needs_attention' | 'failed', reason: string | null) => rpc<{ state: string }>('ambassadors_local_telegram_feedback_refresh_finish', { ...binding, p_state: state, p_reason: reason });
+  const finish = async (state: 'accepted' | 'needs_attention' | 'failed' | 'skipped', reason: string | null) => rpc<{ state: string }>('ambassadors_local_telegram_feedback_refresh_finish', { ...binding, p_state: state, p_reason: reason });
   const transportGuard = async () => {
     await guard();
     const contact = await resolveTelegramContact(claim.command.customerId, 'proactive', { contactId: claim.contactId, revision: claim.contactRevision });
@@ -59,10 +59,22 @@ export async function processNextTelegramFeedbackRefresh(): Promise<{ processed:
       await guard();
       task = await agents.advanceTask(principal, task.id, { expectedVersion: task.version, idempotencyKey: `${claim.taskKey}-advance-${task.version}` });
     }
-    if (task.state !== 'input_required' || task.stale || task.checkpoint?.step !== 'proposals_ready') throw new AppError('CONFLICT', 'A current proposals checkpoint is required.');
+    if (task.customerId !== claim.command.customerId || task.kind !== 'prepare_recommendations' || task.state !== 'input_required' || task.stale || task.checkpoint?.step !== 'proposals_ready') throw new AppError('CONFLICT', 'A current proposals checkpoint is required.');
     if (claim.checkpoint.taskId && (claim.checkpoint.taskId !== task.id || claim.checkpoint.taskVersion !== task.version)) throw new AppError('CONFLICT', 'The saved task changed.');
     await checkpoint({ taskId: task.id, taskVersion: task.version });
+    if (claim.checkpoint.taskId !== task.id || claim.checkpoint.taskVersion !== task.version) throw new AppError('CONFLICT', 'The saved task changed.');
     let reasoning = await getOptionalTaskReasoning(principal, task.id);
+    const proposals = task.checkpoint?.proposals;
+    if (reasoning === null && proposals?.requiresCustomerApproval === true && proposals.simulated === true
+      && Array.isArray(proposals.proposals) && proposals.proposals.length === 0) {
+      await guard();
+      if (claim.checkpoint.taskId !== task.id || claim.checkpoint.taskVersion !== task.version) throw new AppError('CONFLICT', 'The saved task changed.');
+      if (!claim.checkpoint.modelStarted && !claim.checkpoint.deliveryStarted && claim.checkpoint.reasoningReceiptId === undefined
+        && claim.checkpoint.deliveryReceiptId === undefined && claim.checkpoint.requiredProductIds === undefined
+        && claim.command.reasoningReceiptId == null && claim.command.deliveryReceiptId == null) {
+        return { processed: true, state: (await finish('skipped', 'NO_RECOMMENDATIONS')).state };
+      }
+    }
     if (!reasoning && claim.checkpoint.modelStarted) return { processed: true, state: (await finish('needs_attention', 'PROVIDER_OUTCOME_UNKNOWN')).state };
     if (!reasoning) {
       if (!process.env.OPENAI_API_KEY?.trim()) throw new AppError('NOT_CONFIGURED', 'OpenAI configuration is required.');

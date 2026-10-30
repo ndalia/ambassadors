@@ -1301,3 +1301,21 @@ no pending suggestion or activation record. Desktop document/body widths were
 Manager/Alex/default viewport were restored and the owned tab closed. Private
 configuration and retained files were preserved. No customer message, purchase,
 new application-model request or hosted rollout was initiated for this upgrade.
+
+## Cycle 46 — legitimate empty edits do not become delivery uncertainty
+
+Valid feedback, budget, stock and purchase exclusions can leave no eligible
+recommendations. A current explicit empty canonical proposals checkpoint now
+finishes skipped/NO_RECOMMENDATIONS before model setup, reservation or delivery.
+The finish RPC validates that outcome atomically after accepted-proof precedence,
+customer locking and a fresh policy/task read. Prior started work or evidence
+cannot be downgraded from uncertainty; missing/malformed proposals are not empty.
+Historical uncertain commands are not rewritten or retried.
+
+The storefront explains a verified empty personal edit and retains Saved choices,
+Clear and Explore all pieces. Loading, failed, stale, mismatched and wrong-customer
+reads do not display that explanation. Refresh history labels only the exact saved
+skipped/NO_RECOMMENDATIONS combination. A new press on an already-used request
+control can explain the saved empty result through the existing acknowledgment;
+exact callback replay and consumed-handle authority remain unchanged. No vote or
+eligibility rule is automatically cleared, and no extra message is sent.

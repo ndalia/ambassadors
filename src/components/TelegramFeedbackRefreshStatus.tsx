@@ -18,6 +18,7 @@ export function telegramRefreshCopy(command: TelegramFeedbackRefreshCommand): { 
   if (command.disposition) return { label: 'Released for a new request', detail: 'Future processing of this request is closed. Earlier messages may still be confirmed.' };
   if (command.state === 'needs_attention') return { label: 'Needs attention', detail: 'The complete refreshed card set is not confirmed. Review the recorded outcome before another send.' };
   if (command.state === 'failed') return { label: 'Refresh failed', detail: 'The complete refreshed card set is not confirmed. Earlier processing or partial messages may be recorded.' };
+  if (command.state === 'skipped' && command.reasonCode === 'NO_RECOMMENDATIONS') return { label: 'No eligible picks right now', detail: 'Review the customer’s web edit, saved choices, and current preferences alongside catalog eligibility. No refreshed card set was sent for this request.' };
   if (command.state === 'skipped') return { label: 'Refresh skipped', detail: 'The request did not complete a refreshed card set.' };
   if (command.state === 'cancelled') return { label: 'Refresh cancelled', detail: 'The request did not complete a refreshed card set.' };
   return { label: 'Status not confirmed', detail: 'A complete refreshed card set has not been verified.' };

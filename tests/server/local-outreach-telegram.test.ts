@@ -277,6 +277,32 @@ describe('Telegram explicit fresh recommendation requests', () => {
     expect(f.api.sendMessage).toHaveBeenCalledOnce(); expect(f.api.sendPhoto).toHaveBeenCalledTimes(3);
   });
 
+  it('explains the saved empty result on a new press without renewing the handle, command or sending a message',async()=>{
+    const {f,data}=await freshFixture();await pauseCallback(f,data);
+    const command=[...f.freshCommands.values()][0];command.state='skipped';command.reasonCode='NO_RECOMMENDATIONS';
+    vi.clearAllMocks();
+    expect((await pauseCallback(f,data,{callbackId:'fresh-empty-saved',updateId:71})).actionsProcessed).toBe(1);
+    expect(f.freshCommands.size).toBe(1);expect(f.requestFresh).toHaveBeenCalledOnce();
+    expect(f.api.answerCallbackQuery).toHaveBeenLastCalledWith(expect.anything(),'fresh-empty-saved','No eligible picks in this saved edit. Open Ambassadors on the web to review or edit your saved choices.');
+    for(const mock of [f.api.sendMessage,f.api.sendPhoto,f.getTask,f.resolvePrincipal,f.getReasoning,f.getOptionalReasoning])expect(mock).not.toHaveBeenCalled();
+  });
+  it.each([['skipped','POLICY_BLOCKED'],['needs_attention','NO_RECOMMENDATIONS'],['accepted','NO_RECOMMENDATIONS'],['failed','NO_RECOMMENDATIONS']])('keeps existing acknowledgment for status %s / reason %s',async(state,reason)=>{
+    const {f,data}=await freshFixture();await pauseCallback(f,data);const command=[...f.freshCommands.values()][0];command.state=state;command.reasonCode=reason;
+    vi.clearAllMocks();await pauseCallback(f,data,{callbackId:'fresh-other-saved',updateId:71});
+    expect(f.api.answerCallbackQuery).toHaveBeenLastCalledWith(expect.anything(),'fresh-other-saved',`This request was already recorded (status: ${state}). It will not create another request.`);
+    expect(f.freshCommands.size).toBe(1);expect(f.api.sendMessage).not.toHaveBeenCalled();expect(f.api.sendPhoto).not.toHaveBeenCalled();
+  });
+  it('preserves original stored callback replay before a distinct new press explains the saved empty outcome',async()=>{
+    const {f,data}=await freshFixture();await pauseCallback(f,data);
+    const stored=structuredClone(await f.requestFresh.mock.results[0]!.value);
+    const command=[...f.freshCommands.values()][0];command.state='skipped';command.reasonCode='NO_RECOMMENDATIONS';
+    f.requestFresh.mockResolvedValueOnce(stored);vi.clearAllMocks();
+    await pauseCallback(f,data);
+    expect(f.api.answerCallbackQuery).toHaveBeenLastCalledWith(expect.anything(),'pause-callback','Fresh recommendations requested. Delivery follows your current preferences.');
+    await pauseCallback(f,data,{callbackId:'fresh-empty-after-replay',updateId:71});
+    expect(f.api.answerCallbackQuery).toHaveBeenLastCalledWith(expect.anything(),'fresh-empty-after-replay',expect.stringContaining('No eligible picks in this saved edit.'));
+    expect(f.freshCommands.size).toBe(1);expect(f.api.sendMessage).not.toHaveBeenCalled();expect(f.api.sendPhoto).not.toHaveBeenCalled();
+  });
   it('acknowledges another unresolved request without consuming this handle or doing provider work', async () => {
     const { f, data } = await freshFixture(); f.setFreshInProgress(true); vi.clearAllMocks();
     expect((await pauseCallback(f, data)).actionsProcessed).toBe(1); expect(f.freshCommands.size).toBe(0);

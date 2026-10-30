@@ -984,6 +984,8 @@ async function processCallback(config: TelegramConfig, query: NonNullable<Telegr
         const status = result.command?.state;
         await answer(result.outcome === 'requested' ? 'Fresh recommendations requested. Delivery follows your current preferences.'
           : result.outcome === 'request_in_progress' ? 'A recommendation request is already in progress. Check Ambassadors for its status.'
+          : status === 'skipped' && result.command?.reasonCode === 'NO_RECOMMENDATIONS'
+            ? 'No eligible picks in this saved edit. Open Ambassadors on the web to review or edit your saved choices.'
           : `This request was already recorded (status: ${status}). It will not create another request.`);
         return true;
       }
