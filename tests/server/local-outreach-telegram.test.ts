@@ -45,9 +45,165 @@ const fixtureContact = async (customer: string, purpose: 'transactional' | 'proa
   botDigest: createHash('sha256').update(env.TELEGRAM_BOT_TOKEN!).digest('hex'), chatId: env.TELEGRAM_CHAT_ID!, recipientLabel: '…4321',
 });
 
-function fixture(startTask: any = task, withShopping = false, initialMessagePreference: 'proactive' | 'transactional' | 'none' = 'proactive', modelKey = true, afterEffect?: () => Promise<void>) {
+async function pauseFixture(options: NonNullable<Parameters<typeof fixture>[5]> = {}) {
+  const f = fixture(task, true, 'proactive', true, undefined, { linked: true, ...options });
+  await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-pause-fixture' });
+  const data = f.api.sendPhoto.mock.calls[0]![3].flat().find(button => button.text === 'Pause recommendations')!.callback_data;
+  return { f, data };
+}
+
+function pauseCallback(f: ReturnType<typeof fixture>, data: string, options: {
+  callbackId?: string; updateId?: number; messageId?: number; chat?: number; sender?: number; isBot?: boolean; omitBot?: boolean; type?: string; omitType?: boolean;
+} = {}) {
+  f.api.getUpdates.mockResolvedValueOnce([{ update_id: options.updateId ?? 70, callback_query: {
+    id: options.callbackId ?? 'pause-callback', data, from: { id: options.sender ?? options.chat ?? 987654321,
+      ...(!options.omitBot ? { is_bot: options.isBot ?? false } : {}) },
+    message: { message_id: options.messageId ?? 9002, chat: { id: options.chat ?? 987654321,
+      ...(!options.omitType ? { type: options.type ?? 'private' } : {}) } },
+  } }]);
+  return f.service.pollCallbacks();
+}
+
+describe('Telegram customer recommendation pause', () => {
+  it.each([1, 2, 3, 5])('renders one first-card pause for a verified linked contact with %s candidates', async candidateCount => {
+    const f = fixture(task, true, 'proactive', true, undefined, { linked: true, candidateCount });
+    const preview = await f.service.getPreview(request('GET'), taskId);
+    const cards = preview.productCards!;
+    expect(cards.flatMap(card => card.buttons).filter(button => button.actionName === 'pause_recommendations'))
+      .toEqual([{ label: 'Pause recommendations', actionName: 'pause_recommendations', sourceComponentId: 'pause-recommendations-0' }]);
+    expect(cards[0].keyboardRows!.at(-1)).toEqual(['pause_recommendations']);
+    expect(cards.every(card => card.buttons.length <= 7 && card.keyboardRows!.length <= 4)).toBe(true);
+    expect(preview.shoppingA2uiMessages![1].updateComponents.components.length).toBeLessThanOrEqual(48);
+    expect(cards.slice(1).every(card => card.buttons.every(button => button.actionName !== 'pause_recommendations'))).toBe(true);
+  });
+
+  it.each([
+    { linked: false }, { linked: true, verifiedAt: '' }, { linked: true, verifiedAt: 'invalid' },
+    { linked: true, verifiedAt: new Date(now + 1000).toISOString() }, { linked: true, configured: false },
+  ])('keeps unsupported or unverified previews usable without a pause: %j', async options => {
+    const f = fixture(task, true, 'proactive', true, undefined, options);
+    const preview = await f.service.getPreview(request('GET'), taskId);
+    expect(preview.productCards).toHaveLength(3);
+    expect(preview.productCards!.flatMap(card => card.buttons).some(button => button.actionName === 'pause_recommendations')).toBe(false);
+  });
+
+  it('issues code10 for thirty days independently of a short session and keeps other callbacks session-bound', async () => {
+    const { f, data } = await pauseFixture({ principalExpiresAt: now + 30_000 });
+    const packet = Buffer.from(data.slice(3), 'base64url');
+    expect(packet).toHaveLength(31); expect(packet[17]).toBe(10); expect(packet[18]).toBe(10);
+    expect(Buffer.byteLength(data)).toBeLessThanOrEqual(64);
+    const registered = [...f.productCallbacks.values()].map(row => row.binding);
+    expect(registered.find(row => row.actionName === 'pause_recommendations')!.expiresAt).toBe(new Date(now + 30 * 86400000).toISOString());
+    expect(registered.filter(row => row.actionName !== 'pause_recommendations').every(row => Date.parse(row.expiresAt as string) <= now + 30_000)).toBe(true);
+    expect(f.callbacks.every(row => Date.parse(row.expiresAt) <= now + 30_000)).toBe(true);
+  });
+
+  it.each(['proactive', 'transactional', 'none'] as const)('processes a day-two pause with current preference %s without generic authority or freshness', async preference => {
+    const { f, data } = await pauseFixture();
+    f.setTime(now + 2 * 86400000); f.setMessagePreference(preference);
+    f.setTask({ ...task, version: 99, stale: true, state: 'canceled' });
+    vi.clearAllMocks();
+    f.resolvePrincipal.mockRejectedValue(new Error('No browser principal may be created.'));
+    f.getTask.mockRejectedValue(new Error('No task freshness read may run.'));
+    f.getReasoning.mockRejectedValue(new Error('No model read may run.'));
+    f.getOptionalReasoning.mockRejectedValue(new Error('No model read may run.'));
+    f.getCustomerContext.mockRejectedValue(new Error('No proactive gate may run.'));
+    f.resolveContact.mockRejectedValue(new Error('No generic contact resolver may run.'));
+    expect((await pauseCallback(f, data)).actionsProcessed).toBe(1);
+    expect(f.applyPause).toHaveBeenCalledOnce();
+    expect(f.resolvePrincipal).not.toHaveBeenCalled(); expect(f.getTask).not.toHaveBeenCalled(); expect(f.getReasoning).not.toHaveBeenCalled();
+    expect(f.getCustomerContext).not.toHaveBeenCalled(); expect(f.resolveContact).not.toHaveBeenCalled();
+    expect(f.store.resolveCallback).not.toHaveBeenCalled(); expect(f.store.resolveProductCallback).not.toHaveBeenCalled();
+    expect(f.advanceTask).not.toHaveBeenCalled(); expect(f.cancelTask).not.toHaveBeenCalled(); expect(f.applyFeedback).not.toHaveBeenCalled();
+    expect(f.api.sendMessage).not.toHaveBeenCalled(); expect(f.api.sendPhoto).not.toHaveBeenCalled();
+    expect(f.api.answerCallbackQuery).toHaveBeenLastCalledWith(expect.anything(), 'pause-callback',
+      expect.stringContaining(preference === 'none' ? 'messages remain off' : 'Recommendations paused'));
+    expect([...f.pauseReceipts.values()][0]).toMatchObject({ previousPreference: preference,
+      preference: preference === 'proactive' ? 'transactional' : preference, changed: preference === 'proactive' });
+  });
+
+  it.each([30 * 86400000, 30 * 86400000 + 1000])('rejects pause at or after its signed deadline: %s', async age => {
+    const { f, data } = await pauseFixture(); f.setTime(now + age);
+    expect((await pauseCallback(f, data)).actionsProcessed).toBe(0); expect(f.applyPause).not.toHaveBeenCalled();
+  });
+
+  it('continues to reject expired ordinary callbacks on day two', async () => {
+    const { f } = await pauseFixture();
+    const data = f.api.sendPhoto.mock.calls[0]![3][0][0].callback_data;
+    f.setTime(now + 2 * 86400000);
+    expect((await pauseCallback(f, data)).actionsProcessed).toBe(0);
+    expect(f.applyPause).not.toHaveBeenCalled(); expect(f.resolvePause).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { omitType: true }, { type: 'group' }, { omitBot: true }, { isBot: true }, { sender: 111 },
+    { chat: Number.MAX_SAFE_INTEGER + 1 }, { chat: 0 }, { messageId: 0 }, { updateId: -1 },
+  ])('rejects missing or unsafe private sender evidence before pause resolution: %j', async evidence => {
+    const { f, data } = await pauseFixture();
+    expect((await pauseCallback(f, data, evidence)).actionsProcessed).toBe(0);
+    expect(f.resolvePause).not.toHaveBeenCalled(); expect(f.applyPause).not.toHaveBeenCalled();
+  });
+
+  it('rejects a changed MAC even if a transport mock returns the original registered binding', async () => {
+    const { f, data } = await pauseFixture();
+    const original = await f.resolvePause({ handleHash: createHash('sha256').update(data).digest('hex') });
+    f.resolvePause.mockResolvedValue(original);
+    const bytes = Buffer.from(data.slice(3), 'base64url'); bytes[30] ^= 1;
+    expect((await pauseCallback(f, 'a2.' + bytes.toString('base64url'))).actionsProcessed).toBe(0);
+    expect(f.applyPause).not.toHaveBeenCalled();
+  });
+
+  it.each(['message', 'contact revision', 'contact purpose', 'source', 'child', 'action', 'feedback revision'])('rejects a mismatched %s binding before apply', async field => {
+    const { f, data } = await pauseFixture();
+    const original = await f.resolvePause({ handleHash: createHash('sha256').update(data).digest('hex') });
+    const binding = { ...original };
+    if (field === 'message') binding.messageId = '9003';
+    if (field === 'contact revision') binding.contactRevision = 2;
+    if (field === 'contact purpose') binding.contactPurpose = 'transactional';
+    if (field === 'source') binding.sourceComponentId = 'pause-recommendations-1';
+    if (field === 'child') delete binding.childReceiptId;
+    if (field === 'action') binding.actionName = 'choose_product';
+    if (field === 'feedback revision') binding.expectedFeedbackRevision = 0;
+    f.resolvePause.mockResolvedValue(binding);
+    expect((await pauseCallback(f, data)).actionsProcessed).toBe(0); expect(f.applyPause).not.toHaveBeenCalled();
+  });
+
+  it('uses the dedicated live-contact denial without falling through to generic resolution', async () => {
+    const { f, data } = await pauseFixture(); f.setPauseAllowed(false);
+    expect((await pauseCallback(f, data)).actionsProcessed).toBe(0);
+    expect(f.applyPause).not.toHaveBeenCalled(); expect(f.store.resolveCallback).not.toHaveBeenCalled(); expect(f.store.resolveProductCallback).not.toHaveBeenCalled();
+  });
+
+  it('acknowledges a historical handle replay without claiming a renewed pause or overwriting re-enable', async () => {
+    const { f, data } = await pauseFixture();
+    expect((await pauseCallback(f, data)).actionsProcessed).toBe(1);
+    const original = structuredClone([...f.pauseReceipts.values()][0]);
+    f.setMessagePreference('proactive');
+    expect((await pauseCallback(f, data, { callbackId: 'later-callback', updateId: 71 })).actionsProcessed).toBe(1);
+    expect([...f.pauseReceipts.values()][0]).toEqual(original);
+    expect(await f.getCustomerContext()).toEqual({ messagePreference: 'proactive' });
+    expect(f.api.answerCallbackQuery).toHaveBeenLastCalledWith(expect.anything(), 'later-callback',
+      'This pause request was already processed. Check Ambassadors for your current preference.');
+  });
+
+  it('keeps a saved pause when acknowledgement fails and recovers its receipt on retry', async () => {
+    const { f, data } = await pauseFixture();
+    f.api.answerCallbackQuery.mockRejectedValueOnce(new Error('Acknowledgement lost.'));
+    expect((await pauseCallback(f, data)).actionsProcessed).toBe(1);
+    expect(await f.getCustomerContext()).toEqual({ messagePreference: 'transactional' });
+    expect(f.pauseReceipts.size).toBe(1);
+    expect((await pauseCallback(f, data, { callbackId: 'retry-after-lost-ack', updateId: 71 })).actionsProcessed).toBe(1);
+    expect(f.pauseReceipts.size).toBe(1);
+    expect(f.api.answerCallbackQuery).toHaveBeenLastCalledWith(expect.anything(), 'retry-after-lost-ack', expect.stringContaining('already processed'));
+  });
+});
+
+function fixture(startTask: any = task, withShopping = false, initialMessagePreference: 'proactive' | 'transactional' | 'none' = 'proactive', modelKey = true, afterEffect?: () => Promise<void>,
+  pauseOptions: { linked?: boolean; verifiedAt?: string; candidateCount?: number; principalExpiresAt?: number; configured?: boolean } = {}) {
   let activeTask: any = startTask;
   let messagePreference = initialMessagePreference;
+  let clock = now;
+  let pauseAllowed = true;
   const rows = new Map<string, Record<string, unknown>>();
   const childRows = new Map<string, Record<string, unknown>>();
   const callbacks: Callback[] = [];
@@ -122,6 +278,26 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
     getOffset: vi.fn(async () => 0),
     setOffset: vi.fn(async (_digest: string, offset: number) => offset),
   };
+  const resolvePause = vi.fn(async (input: { handleHash: string }): Promise<Record<string, unknown>> => {
+    const item = productCallbacks.get(input.handleHash);
+    const row = item && childRows.get(item.childId);
+    if (!pauseAllowed || !item || !row || row.status !== 'accepted' || !row.messageId) throw new AppError('NOT_FOUND', 'Pause source is unavailable.');
+    return { ...item.binding, messageId: row.messageId };
+  });
+  const pauseReceipts = new Map<string, Record<string, unknown>>();
+  const applyPause = vi.fn(async (input: { handleHash: string }) => {
+    const old = pauseReceipts.get(input.handleHash);
+    if (old) return { ...old, replayed: true };
+    const source = productCallbacks.get(input.handleHash)!;
+    const previousPreference = messagePreference;
+    if (messagePreference === 'proactive') messagePreference = 'transactional';
+    const changed = previousPreference !== messagePreference;
+    const receipt = { id: '44444444-4444-4444-8444-444444444444', customerId: 'maya', childReceiptId: source.childId,
+      previousPreference, preference: messagePreference, changed, replayed: false,
+      previousContextRevision: 3, contextRevision: changed ? 4 : 3, appliedAt: new Date(clock).toISOString() };
+    pauseReceipts.set(input.handleHash, receipt);
+    return receipt;
+  });
   const api = {
     sendMessage: vi.fn(async (_config: Config, _text: string, _keyboard: Keyboard) => ({ messageId: String(++messageCount) })),
     sendPhoto: vi.fn(async (_config: Config, _photoUrl: string, _caption: string, _keyboard: Keyboard) => ({ messageId: String(++messageCount) })),
@@ -141,28 +317,38 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
   });
   const catalog = shoppingCandidates.map(candidate => ({ product: { id: candidate.productId, name: catalogNames[candidate.productId],
     priceCents: candidate.priceCents }, onlineQty: 5, storeQty: 0 }));
+  const candidates = shoppingCandidates.slice(0, pauseOptions.candidateCount ?? shoppingCandidates.length);
   const reasoning = { status: 'ready', taskVersion: startTask.version,
     result: { summary: 'These match the customer profile.', topProductId: shoppingCandidates[0]!.productId,
-      message: 'Maya, these five picks match the styles and colors you saved.', candidateRationales: shoppingCandidates,
+      message: 'Maya, these five picks match the styles and colors you saved.', candidateRationales: candidates,
       metadata: { model: 'gpt-5.4-mini', responseId: 'resp_mock', inputTokens: 100, outputTokens: 80 } } };
   const getCustomerContext = vi.fn(async () => ({ messagePreference }));
+  const getTask = vi.fn(async () => activeTask);
+  const resolvePrincipal = vi.fn(async () => ({ ...principal, expiresAt: pauseOptions.principalExpiresAt ?? principal.expiresAt }));
+  const getOptionalReasoning = vi.fn(async () => withShopping ? reasoning : null);
+  const getReasoning = vi.fn(async () => reasoning);
+  const resolveContact = vi.fn(async (customer: string, purpose: 'transactional' | 'proactive') => ({ ...await fixtureContact(customer, purpose),
+    ...(pauseOptions.linked ? { mode: 'customer_linked' as const, verifiedAt: pauseOptions.verifiedAt ?? new Date(now).toISOString() } : {}) }));
   const service = createLocalOutreachTelegramService({
-    env: () => ({ ...env, ...(withShopping && modelKey ? { OPENAI_API_KEY: 'test-key-present' } : {}) }), now: () => now, assertLocalRequest: vi.fn(), assertSameOrigin: vi.fn(),
-    resolvePrincipal: async () => principal, getTask: async () => activeTask, getDraft: async () => draft,
-    getOptionalReasoning: (async () => withShopping ? reasoning : null) as never,
-    getReasoning: (async () => reasoning) as never,
+    env: () => ({ ...env, ...(pauseOptions.configured === false ? { TELEGRAM_BOT_TOKEN: '' } : {}), ...(withShopping && modelKey ? { OPENAI_API_KEY: 'test-key-present' } : {}) }), now: () => clock, assertLocalRequest: vi.fn(), assertSameOrigin: vi.fn(),
+    resolvePrincipal, getTask, getDraft: async () => draft,
+    getOptionalReasoning: getOptionalReasoning as never,
+    getReasoning: getReasoning as never,
     getCustomerContext: getCustomerContext as never,
     getRecommendationFeedback: (async () => ({ customerId: 'maya', revision: 0, feedback: [] })) as never,
     getCustomer: (async () => ({ id: 'maya', name: 'Maya', consented: true, budgetCents: 15000 })) as never,
     getInventory: (async () => catalog) as never,
-    resolveContact: fixtureContact,
+    resolveContact,
     recordSelection: (async (_principal: unknown, id: string, input: { expectedVersion: number; productId: string }) => ({ id: 'selection-1',
       taskId: id, taskVersion: input.expectedVersion, customerId: 'maya', productId: input.productId,
       priceCents: shoppingCandidates.find(item => item.productId === input.productId)!.priceCents,
       state: 'selected' as const, purchaseApprovalRequired: true as const, createdAt: new Date(now).toISOString() })) as never,
     advanceTask: advanceTask as never, cancelTask: cancelTask as never, store, api, afterEffect, applyFeedback,
+    resolvePause, applyPause: applyPause as never,
   });
   return { service, store, api, advanceTask, cancelTask, callbacks, productCallbacks, childRows, applyFeedback,
+    resolvePause, applyPause, pauseReceipts, resolvePrincipal, getTask, getOptionalReasoning, getReasoning, resolveContact,
+    setTime(value: number) { clock = value; }, setPauseAllowed(value: boolean) { pauseAllowed = value; },
     get rows() { return rows; }, setTask(value: any) { activeTask = value; },
     setMessagePreference(value: 'proactive' | 'transactional' | 'none') { messagePreference = value; }, getCustomerContext };
 }

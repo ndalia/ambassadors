@@ -30,7 +30,7 @@ afterEach(async () => { await act(async () => root.unmount()); container.remove(
 it.each(['success', 'failure'] as const)('keeps the later manual customer selection after an earlier delayed lookup %s', async (outcome) => {
   let finishLookup: (value: Response) => void = () => {};
   vi.stubGlobal('fetch', vi.fn().mockImplementation(async (path: string) => {
-    if (path === '/api/v1/demo/session') return ok({ actorId: 'operator_demo', role: 'operator', expiresAt: '2026-10-30T00:00:00Z', simulated: true });
+    if (path === '/api/v1/demo/session') return ok({ actorId: 'operator_demo', role: 'operator', expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(), simulated: true });
     if (path === '/api/v1/customers') return ok([maya, alex]);
     if (path === '/api/v1/customers/linked-customer') return new Promise<Response>((resolve) => { finishLookup = resolve; });
     throw new Error('Unexpected request ' + path);

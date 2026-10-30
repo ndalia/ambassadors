@@ -11,6 +11,8 @@ const labels = ['Why this', 'Choose this', 'More like this', 'Not for me', 'Clea
 const card: TelegramProductCard = { productId: 'olive-jacket', productName: 'Olive Trail Jacket', priceCents: 9800, rationale: 'Olive matches your saved preferences.', imageUrl: 'https://images.example.test/jacket.jpg', imageAlt: 'Olive trail jacket', feedbackRevision: 3, feedbackValue: 'more_like_this', buttons: names.map((actionName, index) => ({ actionName, label: labels[index], sourceComponentId: 'control-' + index })), keyboardRows: [names.slice(0, 2), names.slice(2, 4), names.slice(4, 6), names.slice(6)] };
 const task = (customerId = 'maya', id = 'task-maya'): CustomerAgentTaskView => ({ id, customerId, agentId: 'agent', kind: 'prepare_recommendations', state: 'input_required', version: 2, checkpoint: { step: 'proposals_ready', brainRevision: 1 }, createdAt: '', updatedAt: '' });
 const preview = (customerId = 'maya', id = 'task-maya'): LocalTelegramPreview => ({ taskId: id, customerId, expectedVersion: 2, message: 'Your personal edit for ' + customerId, buttons: [], a2uiMessages: [] as never, productCards: [card] });
+const pauseButton: TelegramProductCard['buttons'][number] = { actionName: 'pause_recommendations', label: 'Pause recommendations', sourceComponentId: 'pause-recommendations-0' };
+const pauseCard: TelegramProductCard = { ...card, buttons: [...card.buttons.slice(0, 6), pauseButton], keyboardRows: [...card.keyboardRows!.slice(0, 3), ['pause_recommendations']] };
 const ok = (data: unknown) => new Response(JSON.stringify({ ok: true, data }), { headers: { 'Content-Type': 'application/json' } });
 const fetchMock = vi.fn(); const onBusyChange = vi.fn(); let root: Root; let container: HTMLDivElement;
 async function render(customerId = 'maya', sessionScope = 'operator_demo') { await act(async () => root.render(createElement(TelegramDeliveryPanel, { task: task(customerId, 'task-' + customerId), customerScope: customerId, customerName: customerId, sessionScope, disabled: false, onBusyChange }))); }
@@ -27,6 +29,23 @@ it('keeps old card compatibility and rejects mismatched scope, duplicate control
   expect(telegramCardRows({ ...card, feedbackRevision: undefined, keyboardRows: undefined, buttons: card.buttons.slice(0, 2) })).toHaveLength(2);
   expect(() => telegramCardRows({ ...card, keyboardRows: [names] })).toThrow('layout'); expect(() => telegramCardRows({ ...card, buttons: [card.buttons[0], card.buttons[0]] })).toThrow('controls'); expect(() => telegramCardRows({ ...card, feedbackRevision: undefined })).toThrow('revision');
   expect(() => verifyTelegramPreview({ ...preview(), taskId: 'different-task' }, task())).toThrow('task changed');
+});
+it('renders one first-card promotion pause as a read-only control within the existing row limits', async () => {
+  const current = { ...preview(), productCards: [pauseCard, { ...card, productId: 'linen-shirt' }, { ...card, productId: 'trail-bag' }] };
+  expect(verifyTelegramPreview(current, task())).toBe(current);
+  expect(telegramCardRows(pauseCard).map((row) => row.map((button) => button.label))).toEqual([labels.slice(0, 2), labels.slice(2, 4), labels.slice(4, 6), ['Pause recommendations']]);
+  fetchMock.mockResolvedValue(ok(current)); await render();
+  const cards = container.querySelector('[aria-label="Telegram product card preview"]')!;
+  expect(cards.textContent?.match(/Pause recommendations/g)).toHaveLength(1); expect(cards.querySelectorAll('button')).toHaveLength(0); expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+it('rejects misplaced, duplicate, forged-source and overflowing promotion-pause controls', () => {
+  expect(() => verifyTelegramPreview({ ...preview(), productCards: [card, { ...pauseCard, productId: 'linen-shirt' }] }, task())).toThrow('preview');
+  expect(() => verifyTelegramPreview({ ...preview(), productCards: [pauseCard, { ...pauseCard, productId: 'linen-shirt' }] }, task())).toThrow('preview');
+  expect(() => telegramCardRows({ ...pauseCard, buttons: [...pauseCard.buttons.slice(0, 6), { ...pauseButton, sourceComponentId: 'pause-recommendations-1' }] })).toThrow('controls');
+  expect(() => telegramCardRows({ ...pauseCard, buttons: [...pauseCard.buttons, pauseButton] })).toThrow('controls');
+  expect(() => telegramCardRows({ ...pauseCard, buttons: [...card.buttons, pauseButton] })).toThrow('controls');
+  expect(() => telegramCardRows({ ...pauseCard, buttons: [...pauseCard.buttons.slice(0, 5), card.buttons[6], pauseButton], keyboardRows: [names.slice(0, 2), names.slice(2, 4), ['feedback_clear', 'more_options'], ['pause_recommendations']] })).toThrow('layout');
+  expect(() => telegramCardRows({ ...pauseCard, keyboardRows: [['explain_product'], ['choose_product'], ['feedback_more_like_this', 'feedback_not_for_me'], ['feedback_clear', 'show_updated_picks'], ['pause_recommendations']] })).toThrow('layout');
 });
 it('never paints a late customer or persona preview into the new scope', async () => {
   let finish!: (response: Response) => void;

@@ -73,4 +73,23 @@ describe('shopping A2UI surface', () => {
     expect(validateShoppingAction(vote, current).message.action.name).toBe('feedback_clear');
     expect(() => validateShoppingAction({ ...vote, message: { ...vote.message, action: { ...vote.message.action, context: { ...vote.message.action.context, expectedFeedbackRevision: 8 } } } }, current)).toThrowError(AppError);
   });
+
+  it.each([1, 2, 3])('adds one Telegram pause control on the first of %s visible cards within component bounds', count => {
+    const current = { ...input, products: products.slice(0, count), hasMore: count === 3, feedbackRevision: 7, pauseRecommendations: true };
+    const components = buildShoppingSurface(current)[1].updateComponents.components;
+    const pauses = components.filter(component => component.component === 'Button' && component.action.event.name === 'pause_recommendations');
+    expect(pauses).toEqual([expect.objectContaining({ id: 'pause-recommendations-0', action: { event: {
+      name: 'pause_recommendations', context: { taskId, expectedVersion: 4, productId: 'denim-01' },
+    } } })]);
+    expect(components.length).toBeLessThanOrEqual(48);
+    expect(components.find(component => component.id === 'pause-recommendations-0-label')).toMatchObject({ text: 'Pause recommendations' });
+  });
+
+  it('rejects a pause-plus-More single-card layout and never accepts pause through generic web actions', () => {
+    expect(() => buildShoppingSurface({ ...input, products: [products[0]], pauseRecommendations: true })).toThrowError(AppError);
+    const pause = action('explain_product', 'denim-01', 'pause-recommendations-0');
+    const value = { ...pause, message: { ...pause.message, action: { ...pause.message.action, name: 'pause_recommendations' } } };
+    const current = { ...input, pauseRecommendations: true };
+    expect(() => validateShoppingAction(value, current)).toThrowError(AppError);
+  });
 });
