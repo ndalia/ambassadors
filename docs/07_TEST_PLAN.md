@@ -283,3 +283,24 @@ disposition metadata. Fence old polls and late selected-source/persona responses
 fetch canonical projection after mutation rather than replacing it with a
 historical command receipt. Keep acknowledgment and release journals separate.
 Show an absent older-server blocked count as unavailable, never zero.
+
+## Independent workflow dispatch (C41)
+
+Spawn the real worker against an isolated HTTP server with fake credentials and
+an explicit sanitized environment. Hold recommendation dispatch open and require
+new customer-reply and merchant requests after that hold starts. The old serial
+source must fail for missing progress rather than an external setup error.
+
+Exercise all reply-flag combinations, one observed in-flight dispatch per queue,
+four/five aggregate bounds, independent two-second idle/error cooldowns and
+immediate processed continuation. Complete requests out of order and verify the
+coherent completion-sequence/last-dispatch heartbeat snapshot. Keep existing
+timeout and finite error classification tests.
+
+Stop during the initial heartbeat, cooldowns and several active requests. Verify
+no subsequent dispatch, abort all held requests and interrupt cooldown waits. Hold
+a periodic heartbeat through shutdown; the final stopped request follows its
+completion and no periodic request follows. Unexpected loop failure must stop
+sibling loops and preserve unsuccessful exit for supervision. All subprocess
+tests must join/kill children and close server connections in finally cleanup.
+Do not infer server/provider concurrency bounds from client abort observations.

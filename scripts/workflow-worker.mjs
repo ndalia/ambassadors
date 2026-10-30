@@ -35,35 +35,56 @@ async function heartbeat(isStopped = false) {
       body: JSON.stringify(payload), signal: AbortSignal.timeout(5_000) });
   } catch { /* Missing observations become stale; they never establish business success. */ }
 }
-await heartbeat();
-const heartbeatTimer = setInterval(() => { void heartbeat(); }, 15_000);
-let nextQueue = 0;
 let stopped = false;
-let activeController;
+let heartbeatTimer;
+let heartbeatInFlight;
+const activeControllers = new Set();
 const stop = () => {
   stopped = true;
   clearInterval(heartbeatTimer);
-  activeController?.abort();
+  for (const controller of activeControllers) controller.abort();
 };
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
 
-while (!stopped) {
-  const controller = new AbortController();
-  activeController = controller;
-  let processed = false;
-  const selectedUrl = queues[nextQueue];
-  nextQueue = (nextQueue + 1) % queues.length;
-  const queue = selectedUrl.searchParams.get('queue') || 'purchase_workflow';
-  const observation = await observeDispatch(selectedUrl, token, controller);
-  if (activeController === controller) activeController = undefined;
-  if (!stopped) {
-    processed = observation.outcome === 'processed';
-    lastDispatch = { queue, ...observation };
-    dispatchSequence++;
-  }
-  if (!stopped && !processed) await wait(2_000);
+function reportHeartbeat(isStopped = false) {
+  if (heartbeatInFlight || (stopped && !isStopped)) return heartbeatInFlight;
+  heartbeatInFlight = heartbeat(isStopped).finally(() => { heartbeatInFlight = undefined; });
+  return heartbeatInFlight;
 }
 
-clearInterval(heartbeatTimer);
-await heartbeat(true);
+async function runQueue(selectedUrl) {
+  const queue = selectedUrl.searchParams.get('queue') || 'purchase_workflow';
+  while (!stopped) {
+    const controller = new AbortController();
+    activeControllers.add(controller);
+    try {
+      const observation = await observeDispatch(selectedUrl, token, controller);
+      if (stopped) break;
+      lastDispatch = { queue, ...observation };
+      dispatchSequence++;
+      if (observation.outcome !== 'processed') {
+        try { await wait(2_000, undefined, { signal: controller.signal }); }
+        catch (error) { if (!stopped) throw error; }
+      }
+    } finally {
+      activeControllers.delete(controller);
+    }
+  }
+}
+
+try {
+  await reportHeartbeat();
+  if (!stopped) {
+    heartbeatTimer = setInterval(() => { void reportHeartbeat(); }, 15_000);
+    await Promise.all(queues.map(selectedUrl => runQueue(selectedUrl).catch(() => {
+      process.exitCode = 1;
+      console.error('Workflow worker dispatch loop failed.');
+      stop();
+    })));
+  }
+} finally {
+  stop();
+  await heartbeatInFlight;
+  await reportHeartbeat(true);
+}
