@@ -9,7 +9,7 @@ import { PageTitle } from './PageTitle';
 import styles from './CustomerReplyQueue.module.css';
 
 type Filter = 'unresolved' | CustomerReply['status'] | 'all';
-const sourceNames: Record<CustomerReply['source']['kind'], string> = { recommendation: 'Personal recommendation', product_card: 'Product card', order_confirmation: 'Order confirmation', recovery_offer: 'Shipment recovery offer', shipment_delay_update: 'Shipment delay update', operator_reply: 'Operator response', merchant_order_confirmation: 'Merchant purchase confirmation' };
+const sourceNames: Record<CustomerReply['source']['kind'], string> = { recommendation: 'Personal recommendation', product_card: 'Product card', order_confirmation: 'Order confirmation', recovery_offer: 'Shipment recovery offer', shipment_delay_update: 'Shipment delay update', operator_reply: 'Operator response', merchant_order_confirmation: 'Merchant purchase confirmation', merchant_shipment_delay_update: 'Merchant shipment update' };
 const labels: Record<Filter, string> = { unresolved: 'Unresolved', open: 'Open', reviewed: 'Reviewed', resolved: 'Resolved', all: 'All replies' };
 export function CustomerReplyQueue() {
   const { persona, workspaceRole } = useDemoSession();

@@ -72,12 +72,14 @@ describe('automation reviews',()=>{
       m.rpc.mockResolvedValueOnce(invalid);expect((await detail(req(path),route)).status).toBe(500);
     }
   });
-  it('accepts transactional delay jobs under purchase-workflow review authority',async()=>{
+  it('accepts transactional delay jobs under their canonical or merchant queue review authority',async()=>{
     const delay={...item,sourceKind:'purchase_workflow',workflowId:'shipment_delay_update'};
     const route={params:Promise.resolve({sourceKind:'purchase_workflow',sourceId})};
     m.rpc.mockResolvedValueOnce(delay);
     expect((await detail(req(`/api/v1/automation-reviews/purchase_workflow/${sourceId}`),route)).status).toBe(200);
     m.rpc.mockResolvedValueOnce({...delay,sourceKind:'merchant_notification'});
+    expect((await detail(req(endpoint),params)).status).toBe(200);
+    m.rpc.mockResolvedValueOnce({...delay,sourceKind:'merchant_notification',workflowId:'shipment_recovery_offer'});
     expect((await detail(req(endpoint),params)).status).toBe(500);
   });
 });

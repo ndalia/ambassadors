@@ -206,14 +206,30 @@ export type ZapierOrderEventReceipt = {
   purchaseFactId: ID | null; notificationIds: ID[]; occurredAt: string; receivedAt: string;
 };
 export type MerchantOrderNotification = {
-  id: ID; customerId: ID; purchaseFactId: ID; workflowId: 'purchase_confirmation' | 'personalized_followup';
+  id: ID; customerId: ID; purchaseFactId: ID; workflowId: 'purchase_confirmation' | 'personalized_followup' | 'shipment_delay_update';
+  sourceDelayId?: ID | null;
   state: WorkflowJobState; step: WorkflowJobStep; version: number; attempt: number; reasonCode: string | null;
   taskId: ID | null; taskVersion: number | null; reasoningReceiptId: ID | null; deliveryReceiptId: ID | null;
   createdAt: string; updatedAt: string;
 };
+export type MerchantShipmentDelay = {
+  id: ID; customerId: ID; purchaseFactId: ID; externalOrderId: string; productName: string;
+  occurredAt: string; receivedAt: string; expiresAt: string; notificationId: ID;
+};
+export type ZapierShipmentDelayEventReceipt = {
+  id: ID; eventId: string; externalOrderId: string; customerId: ID; purchaseFactId: ID;
+  status: 'recorded' | 'duplicate_delay' | 'conflict';
+  reason: 'DELAY_SCOPE_CHANGED' | 'EVENT_TIME_IN_FUTURE' | 'DELAY_BEFORE_PURCHASE' | null;
+  delayId: ID | null; notificationId: ID | null; occurredAt: string; receivedAt: string; expiresAt: string | null;
+};
+export type ZapierShipmentDelaySource = {
+  enabled: boolean; configured: boolean; endpoint: string;
+  delays: MerchantShipmentDelay[]; receipts: ZapierShipmentDelayEventReceipt[];
+};
 export type ZapierOrderSource = {
   customerId: ID; enabled: boolean; configured: boolean; endpoint: string;
   purchases: MerchantOrderFact[]; receipts: ZapierOrderEventReceipt[]; notifications: MerchantOrderNotification[];
+  shipmentDelays?: ZapierShipmentDelaySource;
 };
 
 export type CustomerContextView = {
@@ -423,7 +439,7 @@ export type CustomerReply = {
   customerId: ID;
   customerName: string;
   text: string;
-  source: { kind: 'recommendation' | 'product_card' | 'order_confirmation' | 'recovery_offer' | 'operator_reply' | 'merchant_order_confirmation' | 'shipment_delay_update'; id: ID; referenceId: ID | null };
+  source: { kind: 'recommendation' | 'product_card' | 'order_confirmation' | 'recovery_offer' | 'operator_reply' | 'merchant_order_confirmation' | 'shipment_delay_update' | 'merchant_shipment_delay_update'; id: ID; referenceId: ID | null };
   status: 'open' | 'reviewed' | 'resolved';
   version: number;
   receivedAt: string;

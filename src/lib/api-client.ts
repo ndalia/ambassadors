@@ -291,6 +291,10 @@ export async function getZapierMerchantOrders(customerId: string) {
   const result = await request<import('../contracts').ZapierOrderSource>('/customers/' + encodeURIComponent(customerId) + '/merchant-orders');
   const source = result.data;
   if (source.customerId !== customerId || !Array.isArray(source.purchases) || !Array.isArray(source.receipts) || !Array.isArray(source.notifications) || [...source.purchases, ...source.receipts, ...source.notifications].some((entry) => entry.customerId !== customerId)) throw new ApiError('INVALID_RESPONSE', 'Merchant purchase records do not match this customer.');
+  const shipment = source.shipmentDelays;
+  if (shipment !== undefined && (!shipment || !Array.isArray(shipment.delays) || !Array.isArray(shipment.receipts)
+    || shipment.delays.length > 20 || shipment.receipts.length > 20
+    || [...shipment.delays, ...shipment.receipts].some((entry) => !entry || entry.customerId !== customerId))) throw new ApiError('INVALID_RESPONSE', 'Merchant shipment records do not match this customer.');
   return result;
 }
 export const getZapierCustomerSource = (customerId: string) => request<import('../contracts').ZapierCustomerSource>('/integrations/zapier?customerId=' + encodeURIComponent(customerId));

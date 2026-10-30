@@ -804,3 +804,67 @@ merchant-only history in both staff roles and existing legacy/scoping behavior.
 The focused UI suite passed 15 tests. Combined Node 24 verification passed 1,677
 tests with 109 environment-dependent skips, production build and sequential
 typecheck. No server, SQL, destination, messaging policy or provider path changed.
+
+PR #85 merged normally as c5ef57d, and the original main checkout/health matched.
+Actual Operator browsing selected Alex's canonical Utility Overshirt order by
+default and listed only that order and the Quilted Vest. Both displayed IDs were
+verified against completed orders with matching canonical action receipts. The
+merchant Utility Trouser fact was absent from the picker. Manager/Alex and the
+viewport were restored, the temporary tab closed and a screenshot saved. All 29
+normalized table fingerprints remained unchanged; no report/send was initiated.
+GitHub CI job 123826807422 did not start due to the account payment/spending
+restriction; local checks above ran successfully.
+
+## Cycle 38 — merchant-reported shipment delays through Zapier
+
+Add a separate delay-event adapter for an already imported merchant order. It
+derives customer/item authority from the immutable purchase fact, persists one
+logical delay and one transactional notification decision, and supports accepted
+message replies in the existing operator inbox. It creates no canonical order,
+run, action receipt, inventory movement, consent, discount or recovery case.
+
+The approved first slice uses one delay per purchase fact and a fixed 24-hour
+deadline from the original delay timestamp. Replays and new duplicate event IDs
+cannot renew it. Unknown purchase facts can retry after purchase ingestion;
+future/before-purchase conflicts and valid stale history remain explicit.
+Existing purchase receipt shapes and two-notification limits stay unchanged.
+Combined Node 24 verification passed 1,764 tests with 109 environment-dependent
+skips, production build, sequential typecheck and diff check. Independent Astra
+reviews approved the frozen TypeScript/UI and complete SQL integration.
+
+Canonical disposable verification passed eight blocking two-connection races,
+missing-fact retry, event/deadline immutability, atomic rollback, stale and policy
+decisions, original-owner late acceptance, unknown-outcome protection, accepted
+reply/operator threading, list bounds, private grants and canonical reset.
+A true upgrade started with exact pre-C38 SQL from c5ef57d and an old-format
+confirmation reservation/acceptance: the new install preserved its hash,
+evidence, delivery proof, exact purchase replay and actual incoming reply source.
+Reinstall creates no historical delay. The disposable database was removed;
+no primary data or provider was used by these checks.
+
+Guarded local rollout selected source 8d22282 while worker effects were paused
+after atomic checks of both durable queues. Affected SQL installed twice. All 35
+table counts/fingerprints stayed unchanged, normalizing only the new nullable
+merchant notification source_delay_id column (NULL on every historical row).
+Canonical commerce definitions and exact historical acceptance/reference/reply
+projections also stayed unchanged: three accepted merchant notifications still
+prove acceptance, and two old confirmation reply sources remain valid.
+
+The new RPC is service-only. Its unknown-fact path returned NULL inside an actual
+READ ONLY transaction. Only the previously absent capability flag was appended
+to the private environment file, preserving mode 0600 and all other content.
+Next dev loaded it without a launcher restart or credential extraction. Actual
+HTTP denied missing Bearer (403), extra customer input (400) and browser Origin
+(403); an authenticated unique unknown order returned 409 with retryable
+PURCHASE_FACT_REQUIRED. No accepted event, delay or notification was created.
+The original worker configuration was restored after the data checks.
+
+Actual staff browsing showed the enabled capability, separate shipment section,
+original accepted confirmation and skipped promotional follow-up. Manager setup
+contained exactly eventId/kind/externalOrderId/occurredAt; Operators saw the data
+without setup controls. Desktop document/body widths were 1280px; mobile remained
+375px with both collapsed and expanded setup (shipment/sample width 263px).
+Screenshots were saved. Manager/Alex and the viewport were restored and the
+temporary tab closed. All 35 normalized fingerprints and historical proof stayed
+unchanged through API and UI checks. No positive primary delay, live Telegram
+delivery, model request, cloud Zap, public tunnel or hosted rollout was initiated.

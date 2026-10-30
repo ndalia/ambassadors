@@ -203,3 +203,31 @@ order empty state while retained cases remain inspectable. A forged/stale select
 value or refresh changing the selected order's source cannot post that fact UUID.
 Keep existing role and late-customer-response guards; the server's canonical
 order/action-receipt/run requirements remain unchanged.
+
+## Merchant shipment-delay ingress (C38)
+
+Use the actual authenticated route with strict four-field input and canonical
+disposable storage. Unknown purchase facts return retryable 409 with no writes;
+recording order.completed allows the same original delay payload to succeed.
+Race purchase arrival and competing delay events through separate connections.
+Exact replay, second-ID duplicate and changed timestamp must preserve one logical
+delay/decision/deadline. Cover future, before-purchase and valid stale events,
+millisecond normalization, altered replay and atomic audit failure rollback.
+
+The new plain merchant notice permits transactional preferences, blocks none or
+withdrawn consent, and remains bound to the original contact/bot. Exercise flags,
+relink, preference changes, READ COMMITTED guards, reservation ownership, restart,
+late acceptance after lease/deadline changes, and unknown outcomes without resend.
+No canonical commerce, inventory, consent, memory, task/model or brain/feedback
+revision may change. Purchase-event replay must still return only its original
+two notification IDs after a delay exists. Verify private grants, reset and
+reinstall without backfill.
+
+Accepted merchant delay replies use the reservation/logical-delay source, exact
+bot/chat/message/contact and existing operator thread. Test cross-source and
+customer denials, ambiguous/unaccepted messages and wrapper state independence.
+Mounted staff views must distinguish delay receipts from purchase outcomes,
+handle independently bounded missing/orphan records honestly, preserve known
+acceptance when ingestion is off, reject cross-customer nested source data, and
+expose only the four-field setup example to Managers. No live cloud Zap, public
+tunnel or Telegram delivery is needed for these checks.
