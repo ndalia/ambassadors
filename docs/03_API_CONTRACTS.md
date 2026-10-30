@@ -2487,3 +2487,56 @@ and the expanded heartbeat allowlist, then restarts only the verified supervised
 worker onto lane scheduling. Pause effects and verify idle queues and unchanged
 business receipts around the upgrade; preserve the existing launcher and private
 configuration. Upgrade/reinstall must retain active leases and historical proof.
+
+## C43 ADR: latest completed observations per dispatch identity
+
+Integrator-approved additive local extension. The current single `lastDispatch`
+can hide a repeated error when another lane completes idle before the heartbeat.
+Retain at most nine latest completed observations per process, using the existing
+closed `WorkerDispatchId` identities. This is neither a dispatch event log nor a
+retention bound for the existing process history.
+
+Modern heartbeat bodies add required `observations`, an array of exact
+`{queue,sequence,outcome,errorCode}` objects. Completion sequences reuse the global
+`dispatchSequence`: unique positive safe integers, with maximum equal to that
+counter and its entry matching `lastDispatch` after removing sequence. Zero
+requires an empty array and null last dispatch. IDs are unique, at most nine, and
+outcome/error combinations retain their existing finite validation. Snapshot
+entries when constructing the heartbeat; shutdown-aborted requests create no
+completion. A held first request therefore has no observation.
+
+Use separately named `ambassadors_local_worker_heartbeat_v2` with six required
+arguments (`p_process,p_sequence,p_stopped,p_dispatch_sequence,p_dispatch,
+p_observations`) and `ambassadors_local_worker_health_v2()`. Preserve the old
+five-argument heartbeat, its lack of defaults, and the exact old health JSON shape.
+The API accepts a strict union of legacy and modern bodies, routing each to its
+own RPC without dropping observations. Install SQL before the compatible API,
+then restart the supervised worker with a fresh process UUID.
+
+A nullable persisted observations column distinguishes legacy null from modern
+empty-array support. A process UUID cannot change formats. Canonicalize entries
+by queue before replay comparison. Row serialization retains stopped finality.
+Exact current-heartbeat replay changes no timestamps. A newer heartbeat may
+advance liveness while preserving all completion timestamps. Omission, regression
+or equal-sequence mutation is rejected. Every new or changed entry must exceed
+the previously persisted global completion counter; unchanged entries retain their
+exact payload and server-observed time.
+
+Staff health retains all existing fields and five raw queue aggregates, adding
+`selectedProcess` (nullable; optional in the TypeScript DTO for older API readers):
+`{id,stopped,lastSeenAt,dispatchSequence,observationMode,observations}`. Mode is
+`legacy` with null observations or `per_dispatch` with an array of completed
+entries plus server `observedAt`. Select one process by existing
+`last_seen_at desc,id` ordering; its last dispatch and metadata share that scope.
+Never combine observations across process boots. Aggregate activeProcesses and
+reporting status retain their original meaning: another process can be active
+while the selected newest process is stopped. Display that process's own status
+separately.
+
+Only completed identities are listed. Missing identities establish neither idle
+nor failure; older entries do not describe currently in-flight requests. Legacy
+workers retain explicitly labeled single-observation visibility. A failed read
+labels retained data historical. Dispatch processed still means claimed/handled,
+not delivery or fulfillment success. No message, URL, token, response body or raw
+exception is accepted in the observations. This slice changes no queue policy,
+provider action, consent, commerce authority, alerting or scheduling.

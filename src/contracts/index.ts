@@ -621,6 +621,14 @@ export type WorkerHealth = {
   activeProcesses: number;
   heartbeatTtlSeconds: 45;
   lastDispatch: { queue: WorkerDispatchId; outcome: 'idle' | 'processed' | 'error'; errorCode: 'HTTP_ERROR' | 'TIMEOUT' | 'INVALID_RESPONSE' | 'TRANSPORT_ERROR' | null; observedAt: string } | null;
+  selectedProcess?: {
+    id: string;
+    stopped: boolean;
+    lastSeenAt: string;
+    dispatchSequence: number;
+    observationMode: 'legacy' | 'per_dispatch';
+    observations: Array<{ queue: WorkerDispatchId; sequence: number; outcome: 'idle' | 'processed' | 'error'; errorCode: 'HTTP_ERROR' | 'TIMEOUT' | 'INVALID_RESPONSE' | 'TRANSPORT_ERROR' | null; observedAt: string }> | null;
+  } | null;
   queues: Array<{ id: WorkerQueueId; enabled: boolean; queued: number; running: number; expiredLeases: number; needsAttention: number; oldestQueuedAt: string | null }>;
 };
 

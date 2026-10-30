@@ -25,8 +25,10 @@ const heartbeatUrl = new URL('/api/internal/workflows/heartbeat', origin);
 let sequence = 0;
 let dispatchSequence = 0;
 let lastDispatch = null;
+const completedObservations = new Map();
 async function heartbeat(isStopped = false) {
-  const payload = { processId, sequence: ++sequence, stopped: isStopped, dispatchSequence, lastDispatch };
+  const observations = [...completedObservations.values()].sort((a, b) => a.queue.localeCompare(b.queue)).map(entry => ({ ...entry }));
+  const payload = { processId, sequence: ++sequence, stopped: isStopped, dispatchSequence, lastDispatch, observations };
   try {
     await fetch(heartbeatUrl, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify(payload), signal: AbortSignal.timeout(5_000) });
@@ -60,6 +62,7 @@ async function runQueue(selectedUrl) {
       if (stopped) break;
       lastDispatch = { queue, ...observation };
       dispatchSequence++;
+      completedObservations.set(queue, { ...lastDispatch, sequence: dispatchSequence });
       if (observation.outcome !== 'processed') {
         try { await wait(2_000, undefined, { signal: controller.signal }); }
         catch (error) { if (!stopped) throw error; }

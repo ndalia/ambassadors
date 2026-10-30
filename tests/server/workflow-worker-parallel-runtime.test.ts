@@ -203,3 +203,46 @@ it('joins an initial heartbeat on stop without starting any business queue', asy
     expect(f.heartbeats[1]).toMatchObject({ stopped: true, sequence: 2, dispatchSequence: 0, lastDispatch: null });
   } finally { await f.close(); }
 }, 6000);
+
+it('retains an error beside later idle, snapshots completions immutably, and starts a new process empty', async () => {
+  const f = await fixture(() => {});
+  let previousProcessId: string;
+  try {
+    expect(await until(() => f.requests.length === 7)).toBe(true);
+    expect(f.heartbeats[0]).toMatchObject({dispatchSequence:0,lastDispatch:null,observations:[]});
+    const failed = f.requests.find(request => request.queue === 'purchase_recommendation')!;
+    failed.response.writeHead(503).end('private transport response must never enter observations');
+    expect(await until(() => f.requests.filter(request => request.queue === 'purchase_recommendation').length === 2)).toBe(true);
+    respond(f.requests.find(request => request.queue === 'merchant_transactional')!, false);
+    expect(await until(() => f.requests.filter(request => request.queue === 'merchant_transactional').length === 2)).toBe(true);
+    expect(await until(() => f.heartbeats.length === 2, 18000)).toBe(true);
+    f.assertHealthy();
+    const periodic = f.heartbeats[1];
+    const expected = [
+      {queue:'merchant_transactional',sequence:2,outcome:'idle',errorCode:null},
+      {queue:'purchase_recommendation',sequence:1,outcome:'error',errorCode:'HTTP_ERROR'},
+    ];
+    expect(periodic).toMatchObject({dispatchSequence:2,lastDispatch:{queue:'merchant_transactional',outcome:'idle',errorCode:null},observations:expected});
+    expect(periodic.observations).toEqual(expected);
+    expect(periodic.observations.some((entry:any) => entry.queue === 'manual_experience')).toBe(false);
+    expect(f.requests.find(request => request.queue === 'manual_experience')!.response.writableEnded).toBe(false);
+    const savedSnapshot = JSON.stringify(periodic);
+    previousProcessId = periodic.processId;
+    await f.stop();
+    const stopped = f.heartbeats.at(-1);
+    expect(stopped).toMatchObject({stopped:true,dispatchSequence:2,observations:expected});
+    expect(stopped.lastDispatch).toEqual(periodic.lastDispatch);
+    expect(stopped.sequence).toBe(periodic.sequence + 1);
+    expect(JSON.stringify(periodic)).toBe(savedSnapshot);
+    expect(JSON.stringify(f.heartbeats)).not.toContain('private transport response');
+    expect(f.heartbeats).toHaveLength(3);
+  } finally { await f.close(); }
+  const restarted = await fixture(() => {});
+  try {
+    expect(await until(() => restarted.requests.length === 7)).toBe(true);
+    expect(restarted.heartbeats[0]).toMatchObject({sequence:1,dispatchSequence:0,lastDispatch:null,observations:[]});
+    expect(restarted.heartbeats[0].processId).not.toBe(previousProcessId!);
+    await restarted.stop();
+    expect(restarted.heartbeats.at(-1)).toMatchObject({stopped:true,dispatchSequence:0,lastDispatch:null,observations:[]});
+  } finally { await restarted.close(); }
+}, 26000);

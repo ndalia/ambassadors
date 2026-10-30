@@ -3,10 +3,19 @@
 .facts { display: flex; flex-wrap: wrap; gap: 16px 28px; margin: 18px 0; }
 .facts dt { font-size: 11px; color: var(--text-secondary, #62676a); }
 .facts dd { margin: 5px 0 0; font-size: 13px; }
-.dispatch { padding: 12px 0; border-top: 1px solid var(--border, #e5e5e2); }
+.facts > div { min-width: 0; overflow-wrap: anywhere; }
+.dispatch { min-width: 0; overflow-wrap: anywhere; padding: 12px 0; border-top: 1px solid var(--border, #e5e5e2); }
 .dispatch strong { font-size: 13px; }
 .dispatch p { margin: 6px 0; }
 .dispatch small { font-size: 12px; }
+.processId { margin-left: 8px; font-family: monospace; font-weight: 400; }
+.observations { padding: 0; margin: 12px 0; list-style: none; }
+.observations li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.65fr) minmax(0, 1.25fr); gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--border, #e5e5e2); font-size: 12px; line-height: 1.5; }
+.observations li > span { min-width: 0; overflow-wrap: anywhere; }
+.observations li > span:last-child { color: var(--text-secondary, #62676a); }
+@media (max-width: 640px) {
+  .observations li { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
 .tableScroll { overflow-x: auto; max-width: 100%; }
 .tableScroll:focus-visible { outline: 2px solid #315c45; outline-offset: 3px; }
 .tableScroll table { width: 100%; min-width: 760px; border-collapse: collapse; font-size: 12px; text-align: left; }

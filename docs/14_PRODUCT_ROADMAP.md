@@ -1122,3 +1122,52 @@ contained horizontal queue-table scroll region. Screenshots were saved, then
 Manager/Alex and the viewport restored and the temporary tab closed. All 43 data
 snapshots and acceptance projections remained unchanged. No primary provider,
 model, purchase or other business action was initiated by these checks.
+
+## Cycle 43 — completed observations for each dispatch lane
+
+The worker now retains the latest completed client observation for every dispatch
+identity in its current process. An idle lane no longer hides another lane's
+error before a heartbeat is saved. A held first request remains unobserved, and a
+new process starts with an empty list. No additional queue processing or provider
+action is introduced.
+
+The existing Workflows health panel shows the selected process's own status and
+server-observed completion times separately from aggregate active processes.
+Five raw queue rows remain unchanged. Legacy workers have explicitly labeled
+single-observation visibility. Failed reads retain historical data with current
+visibility marked unavailable.
+
+The compatible SQL-first upgrade preserves the original five-argument heartbeat
+and old health response. Modern observations use distinct v2 RPCs, immutable
+per-process format, bounded closed identities, global sequence fences, row locks,
+and timestamps that exact replay cannot refresh. Process history retention is
+unchanged; the bound applies to the latest entries within each process.
+
+Verification: Node 24 full suite passed 1,943 tests with 109 environment skips;
+production build, sequential typecheck, syntax and diff checks passed. The later
+added real HTTP-child retention/restart case passed in the focused 27-test run.
+UI coverage includes error plus idle, legacy/empty/restart visibility, exact TTL
+boundary, stopped newest process with another active, and historical failed reads.
+The canonical disposable verifier installed pinned pre-C43 health from 2616402,
+then upgraded twice, preserving legacy replay/JSON and all business rows. It
+verified existing-lane error replacement, unchanged other-lane timestamps, exact
+replay, strict malformed/retroactive/mode rejection, three real held-row races,
+nine identities with five raw queues, service-only ACLs, no default overloads,
+reinstall and reset rollback. The disposable database was dropped. Astra approved
+immutable source 74c6b107, tests 529e0ddc and verifier 156e588d after two verifier
+evidence gaps were repaired and rerun.
+
+Local rollout installed SQL twice while claims were paused and the old worker
+continued reporting through v1. The compatible API/UI recognized that legacy
+process. Only the verified supervised workflow worker was then stopped; its
+existing launcher replaced PID 8516 with 54062 under parent 19420. New process
+boot d6e866d5-5938-49d2-a28f-2684a7bb3a8b reports seven coherent per-dispatch entries
+and one active process. The original enabled configuration was restored. All 43
+protected business table counts/fingerprints, core commerce/request authority,
+and historical delivery projections stayed unchanged. No new customer message,
+provider/model action, purchase or hosted rollout was performed.
+
+Actual Manager and Operator Workflows views showed the observations. Desktop
+body/document widths were 1280px with a 946px panel; phone widths were 375px with
+a 339px panel, seven wrapped rows and no page overflow. Screenshots were saved.
+Manager/Alex and the default viewport were restored; the owned tab was closed.
