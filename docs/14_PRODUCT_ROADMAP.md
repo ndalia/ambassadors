@@ -1231,3 +1231,73 @@ Screenshots were saved. Manager/Alex and the default viewport were restored, and
 the owned tab was closed. Private configuration and retained files were preserved.
 No live decision, purchase, provider/model call, customer message or hosted rollout
 was performed.
+
+## Cycle 45 — attributed proposal activation with exact-intent recovery
+
+Applying a workflow suggestion now has a separate Manager command and immutable
+activation receipt. The receipt records the source proposal, before/after rule
+revision, Manager and fresh aggregate evidence. Manual rule controls and C44
+keep-paused decisions retain their existing contracts; a kept-paused suggestion
+cannot be activated through the attributed proposal path.
+
+Every valid domain result is terminal and saved under its exact request key,
+including RULE_CHANGED, KEPT_PAUSED and INSUFFICIENT_EVIDENCE refusals. This fences
+a delayed original request that reaches storage after its retry was refused.
+A later explicit intent can use a new key, while the original still replays its
+saved refusal. Existing mutation receipts provide command storage; the new private
+activation table supplies source-revision uniqueness and historical attribution.
+A successful new command changes the rule once and saves receipt/event atomically;
+the action itself enqueues no job and invokes no provider.
+
+Pending intent recovery persists before submission, survives disappearing cards
+and reloads, and requires exact-key command proof. Enabled settings or another
+activation receipt cannot resolve a different intent. Null reads and HTTP failures
+stay unknown. Recovery controls remain outside proposal cards; verified terminal
+outcomes permit clearing only their matching pending request. Capacity/storage
+failure blocks replacement requests rather than evicting unresolved ones.
+Historical receipts never overwrite current settings. Enabling applies current
+policy that existing guards can consult for already queued work as well as later
+purchases; no future-only effect is promised.
+
+Verification: Node 24 clean full rerun passed 2,039 tests with 109 environment
+skips in 37.64 seconds. Production build, sequential typecheck, JavaScript syntax
+and diff checks passed. Focused UI coverage contains 30 activation and 19 C44 cases;
+58 focused backend tests passed. A final intent-specific refusal-copy correction
+passed the same 30 activation UI tests. Astra approved source 449e34fd, tests
+fc6a4548, SQL 6d20de5d, verifier d83aef7b, harness e6ecd1e6 and copy a84d300c.
+
+The initial full run stalled inside the preexisting boot-test mocked SQL child,
+before the unchanged workflow-job installer. After checking the owned process
+chain and fixture path, only that mocked child was stopped. The runner completed
+with 2,038 passes and the one expected interrupted boot-order failure. The fixture
+launcher now has a 30-second forced timeout and explicit spawn error/signal/status
+diagnostics. Its 8 isolated tests passed; the subsequent clean full suite passed.
+This bounds failure reporting and does not claim to fix the unreproduced stdin
+stall. App and real worker processes were untouched.
+
+The independently rerun canonical disposable verifier pinned baseline 5d92ef3,
+preserved old function definitions and C44 wire/results, and passed seven actual
+held-lock races. It verifies uncommitted outcomes stay unknown, a saved refusal
+fences late same-key requests even after new evidence or another key's activation,
+source matching outside the latest-20 history, READ ONLY outcome/projection reads,
+atomic command/audit rollback, service-only ACLs, protected business rows, reinstall
+and reset rollback. The disposable database was dropped; controlled tests made
+zero provider or application-model calls.
+
+Primary rollout installed only the additive SQL twice before API/UI selection.
+All 93 preexisting table fingerprints (excluding active heartbeat rows) and every
+existing function definition remained unchanged; the new activation table stayed
+empty. Actual Manager and Operator workspace reads returned empty activation
+matching/history projections with unchanged active rule revisions. Both roles'
+exact-key outcome reads returned command:null and created no mutation receipt.
+Worker PID 54062, parent 19420 and boot d6e866d5-5938-49d2-a28f-2684a7bb3a8b stayed
+fresh and enabled, with seven idle observations and five empty queue aggregates.
+No process restart or actual activation was performed.
+
+Actual Manager and Operator browser views displayed activation history and the
+read-only refresh remained available. Existing active rules correctly produced
+no pending suggestion or activation record. Desktop document/body widths were
+1280px; phone widths stayed 375px with a 339px section. Screenshots were saved.
+Manager/Alex/default viewport were restored and the owned tab closed. Private
+configuration and retained files were preserved. No customer message, purchase,
+new application-model request or hosted rollout was initiated for this upgrade.

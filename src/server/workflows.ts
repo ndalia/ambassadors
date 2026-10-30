@@ -6,6 +6,7 @@ import { ORG_ID, rpc } from './db';
 import { AppError } from './errors';
 import { resolveTelegramContact } from './notifications/telegram-contacts';
 import { idempotencyKey } from './validation';
+import { getWorkflowProposalActivations } from './workflow-proposal-activations';
 
 type WorkflowRun = { id: string; workflowId: WorkflowId; orderId: string; status: 'sending' | 'accepted' | 'failed' | 'unknown' | 'skipped';
   reason?: string; result?: LocalTelegramReceipt; newlyReserved: boolean; customerName: string; productName: string; productId: string; quantity: number; totalCents: number;
@@ -47,7 +48,11 @@ export async function getWorkflowWorkspace(): Promise<WorkflowWorkspace> {
   ]);
   const revisions = workflowRevisions.safeParse(Array.isArray(workflows) ? workflows.map(workflow => ({ id: workflow.id, revision: workflow.revision })) : null);
   if (!revisions.success) throw new AppError('INTERNAL_ERROR', 'The workflow revisions could not be verified.');
-  const parsed = proposalDecisions.safeParse(await rpc('ambassadors_local_workflow_proposal_decisions', { p_org: ORG_ID, p_revisions: revisions.data }));
+  const [decisionData, activations] = await Promise.all([
+    rpc('ambassadors_local_workflow_proposal_decisions', { p_org: ORG_ID, p_revisions: revisions.data }),
+    getWorkflowProposalActivations(revisions.data),
+  ]);
+  const parsed = proposalDecisions.safeParse(decisionData);
   if (!parsed.success) throw new AppError('INTERNAL_ERROR', 'The workflow proposal decisions could not be verified.');
   const decisions = parsed.data;
   for (const entries of [decisions.matching, decisions.history]) {
@@ -59,8 +64,8 @@ export async function getWorkflowWorkspace(): Promise<WorkflowWorkspace> {
     || decisions.matching.some(entry => decisions.history.some(historical => (historical.id === entry.id || historical.proposalId === entry.proposalId) && JSON.stringify(historical) !== JSON.stringify(entry)))) {
     throw new AppError('INTERNAL_ERROR', 'The workflow proposal decision scope could not be verified.');
   }
-  const decided = new Set([...decisions.matching, ...decisions.history].map(entry => entry.proposalId));
-  return { workflows, signals, proposals: proposeWorkflowChanges(workflows, signals).filter(proposal => !decided.has(proposal.id)), proposalDecisions: decisions };
+  const decided = new Set([...decisions.matching, ...decisions.history, ...activations.matching, ...activations.history].map(entry => entry.proposalId));
+  return { workflows, signals, proposals: proposeWorkflowChanges(workflows, signals).filter(proposal => !decided.has(proposal.id)), proposalDecisions: decisions, proposalActivations: activations };
 }
 
 export async function updateWorkflow(principal: Principal, id: WorkflowId, input: { expectedRevision: number; enabled: boolean; idempotencyKey: string }) {

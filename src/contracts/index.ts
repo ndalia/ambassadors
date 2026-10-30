@@ -378,6 +378,31 @@ export type WorkflowProposalDecision = {
   evidence: { asOf: string; periodHours: 24; completedPurchases: number; permittingCustomers: number };
 };
 export type WorkflowProposalDecisions = { asOf: string; matching: WorkflowProposalDecision[]; history: WorkflowProposalDecision[] };
+export type WorkflowProposalActivation = {
+  id: ID;
+  proposalId: string;
+  workflowId: WorkflowId;
+  expectedRevision: number;
+  action: 'activated';
+  actorId: 'manager_demo';
+  scope: 'organization';
+  createdAt: string;
+  before: { enabled: false; revision: number };
+  after: { enabled: true; revision: number };
+  evidence: { asOf: string; periodHours: 24; completedPurchases: number; permittingCustomers: number };
+};
+export type WorkflowProposalActivationCommand = {
+  id: ID;
+  proposalId: string;
+  workflowId: WorkflowId;
+  expectedRevision: number;
+  idempotencyKey: string;
+  actorId: 'manager_demo';
+  scope: 'organization';
+  createdAt: string;
+} & ({ status: 'activated'; reasonCode: null; activation: WorkflowProposalActivation }
+  | { status: 'not_applied'; reasonCode: 'RULE_CHANGED' | 'KEPT_PAUSED' | 'INSUFFICIENT_EVIDENCE'; activation: null });
+export type WorkflowProposalActivations = { asOf: string; matching: WorkflowProposalActivation[]; history: WorkflowProposalActivation[] };
 export type WorkflowWorkspace = {
   workflows: WorkflowDefinition[];
   signals: {
@@ -392,6 +417,7 @@ export type WorkflowWorkspace = {
   };
   proposals: WorkflowProposal[];
   proposalDecisions?: WorkflowProposalDecisions;
+  proposalActivations?: WorkflowProposalActivations;
 };
 export type WorkflowRunResult = {
   workflowId: 'promotion_recommendations';

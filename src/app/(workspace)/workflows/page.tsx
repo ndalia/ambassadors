@@ -111,7 +111,7 @@ export default function WorkflowsPage() {
       </article>)}</section>
         <aside className="workflow-activity"><div className="eyebrow">LAST {workspace.signals.periodHours} HOURS</div><h2>Recorded activity</h2><dl><div><dt>Completed purchases</dt><dd>{workspace.signals.completedPurchases}</dd></div><div><dt>Confirmations accepted</dt><dd>{workspace.signals.confirmationsAccepted}</dd></div><div><dt>Follow-ups accepted</dt><dd>{workspace.signals.followupsAccepted}</dd></div><div><dt>Failed messages</dt><dd>{workspace.signals.failedDeliveries}</dd></div></dl><div className="workflow-contact-counts"><strong>Customer preferences</strong><div><span>Recommendations and updates</span><b>{workspace.signals.proactiveCustomers}</b></div><div><span>Order updates only</span><b>{workspace.signals.transactionalCustomers}</b></div><div><span>No messages</span><b>{workspace.signals.optedOutCustomers}</b></div></div><p>Message acceptance is recorded from the provider. It does not confirm delivery or reading.</p></aside>
       </div>
-      <WorkflowProposalReviews key={generation} workspace={workspace} canApply={canApply} saving={saving} onApply={apply} onRefresh={refresh} />
+      <WorkflowProposalReviews key={generation} workspace={workspace} canApply={canApply} saving={saving} onRefresh={refresh} />
     </>}
 
   </>;

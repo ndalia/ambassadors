@@ -26,9 +26,13 @@ else if(input.includes('to_regclass')) console.log(state.initialized?'t':'f');
 else if(input.includes('from pg_tables')) console.log(state.tables);
 `;
   for (const command of ['psql', 'postgrest']) { writeFileSync(join(directory, command), mock); chmodSync(join(directory, command), 0o755); }
-  const result = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env: { ...process.env, PATH: `${directory}${delimiter}${process.env.PATH}`, AMBASSADORS_POSTGREST_BIN: join(directory, 'postgrest'), BOOT_TRACE: trace, BOOT_SNAPSHOT: JSON.stringify(snapshot), PGHOST: 'production.invalid', PGHOSTADDR: '203.0.113.1', PGDATABASE: 'production' } });
+  const result = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL', env: { ...process.env, PATH: `${directory}${delimiter}${process.env.PATH}`, AMBASSADORS_POSTGREST_BIN: join(directory, 'postgrest'), BOOT_TRACE: trace, BOOT_SNAPSHOT: JSON.stringify(snapshot), PGHOST: 'production.invalid', PGHOSTADDR: '203.0.113.1', PGDATABASE: 'production' } });
   let calls: Array<{ input: string; host: string; database: string; hostAddress?: string }> = [];
   try { calls = readFileSync(trace, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)); } catch {}
+  const diagnostics = JSON.stringify({ args, error: result.error?.message ?? null, status: result.status, signal: result.signal, mockCalls: calls.length });
+  expect(result.error, diagnostics).toBeUndefined();
+  expect(result.signal, diagnostics).toBeNull();
+  expect(result.status, diagnostics).toBeTypeOf('number');
   return { result, calls };
 }
 

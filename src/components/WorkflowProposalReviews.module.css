@@ -17,3 +17,10 @@
   .actions button, .historyHeading button { max-width: 100%; }
   .receipts dl { flex-direction: column; }
 }
+
+.recovery { margin: 20px 0; padding: 18px 0; border-block: 1px solid var(--border, #e5e5e2); min-width: 0; }
+.recovery h3 { font-size: 15px; margin: 0 0 10px; }
+.recovery p { font-size: 13px; line-height: 1.6; }
+.recovery ul { padding: 0; margin: 0; list-style: none; }
+.recovery li { min-width: 0; padding: 12px 0; overflow-wrap: anywhere; }
+.recovery strong { font-size: 13px; }

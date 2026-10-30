@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ rpc: vi.fn(), fetch: vi.fn(), principal: vi.fn(), bootstrap: vi.fn(), create: vi.fn(), advance: vi.fn(), generate: vi.fn(), send: vi.fn(), resolveContact: vi.fn() }));
 vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', rpc: mocks.rpc }));
+vi.mock('../../src/server/workflow-proposal-activations', () => ({ getWorkflowProposalActivations: async () => ({ asOf: '2026-10-29T00:00:00Z', matching: [], history: [] }) }));
 vi.mock('../../src/server/agents/staff-agent', () => ({ staffCustomerPrincipal: mocks.principal }));
 vi.mock('../../src/server/agents/customer-agent', () => ({ bootstrap: mocks.bootstrap, createTask: mocks.create, advanceTask: mocks.advance }));
 vi.mock('../../src/server/agents/task-reasoning', () => ({ generateTaskReasoning: mocks.generate }));
