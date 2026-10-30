@@ -145,6 +145,7 @@ try {
   // These private Telegram tables are installed even when polling is disabled because durable job functions reference them.
   sql(readFileSync(`${root}/scripts/local-outreach-telegram.sql`, 'utf8'));
   sql(readFileSync(`${root}/scripts/local-telegram-shopping.sql`, 'utf8'));
+  sql(readFileSync(`${root}/scripts/local-telegram-preferences.sql`, 'utf8'));
   const durableWorkflowsEnabled = localEnv.AMBASSADORS_DURABLE_WORKFLOWS_ENABLED?.trim().toLowerCase() !== 'false';
   const recoveryOffersEnabled = localEnv.AMBASSADORS_RECOVERY_OFFERS_ENABLED?.trim().toLowerCase() !== 'false';
   sql(composeLocalCheckoutInstall(root));

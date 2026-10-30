@@ -139,7 +139,7 @@ export type LocalTelegramPreview = {
 };
 
 export type TelegramFeedbackActionName = 'feedback_more_like_this' | 'feedback_not_for_me' | 'feedback_clear' | 'show_updated_picks';
-export type ShoppingActionName = 'explain_product' | 'choose_product' | 'more_options' | TelegramFeedbackActionName;
+export type ShoppingActionName = 'explain_product' | 'choose_product' | 'more_options' | TelegramFeedbackActionName | 'pause_recommendations';
 export type TelegramProductCard = {
   productId: ID;
   productName: string;

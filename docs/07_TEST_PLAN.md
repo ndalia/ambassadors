@@ -133,3 +133,32 @@ settles. New customer/role delivery controls must remain blocked too, and the ol
 completion must not paint its receipt into the new scope.
 Cover Next.js's normalized localhost request URL with a configured 127.0.0.1
 browser Host, while denying a public request URL even with a forged loopback Host.
+
+## Customer Telegram promotion pause (C35)
+
+Verify one Pause recommendations control on the first visible card for an
+active verified customer-linked contact. Shared-demo and unavailable contacts
+must omit it. Three cards with feedback and More options must fit 48 components;
+each card remains within seven callbacks, four rows and two buttons per row.
+The generic shopping action endpoint must reject this Telegram-only action.
+
+Use a genuine registered signed handle and exact accepted child/message. Require
+private nonbot sender identity, current contact ID/revision/purpose, bot/chat
+binding and customer consent. Deny changed, expired, unaccepted and wrong-source
+evidence, including shared-demo contacts. Pause alone lasts 30 days; shopping
+controls retain the one-hour/session bound. Test day two, deadline boundaries,
+action/expiry MAC tampering and SQL registration limits independently.
+
+Canonical disposable SQL checks must prove proactive becomes transactional once,
+while transactional and none remain unchanged. Replays with different callback
+IDs recover the same immutable source receipt, including after storefront
+re-enable. Verify simultaneous presses, both storefront update orderings, contact
+replacement/revocation and rejection of older-snapshot isolation. Acknowledge
+failure must not repeat the saved write. Preserve profile fields, contact purpose,
+consent, memory grants, purchases and the canonical single preference-change event.
+
+Pause dispatch must finish before generic principal/task/model/send processing.
+Existing promotional guards must deny later work after pause, while transactional
+order updates remain eligible and none stays blocked. Do not claim that an
+already-accepted provider effect was retracted. Use mocked transports and a fresh
+disposable database; no phone delivery or new customer grant is needed.

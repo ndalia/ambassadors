@@ -2120,3 +2120,52 @@ remain loopback and the Host-derived origin must match configuration. A normaliz
 internal `localhost` URL may differ from the configured `127.0.0.1` spelling;
 optional browser Origin and fetch-site evidence still must be same-origin. A
 public URL with a forged loopback Host remains denied.
+
+## C35 ADR: customer-initiated Telegram promotion pause
+
+The integrator approves additive Telegram-only `pause_recommendations`, displayed
+as "Pause recommendations" on the first visible product card only when its
+server-resolved contact is currently verified `customer_linked`. Unsupported
+shared-demo cards omit it. The source component is `pause-recommendations-0`.
+More-options follow-up pages retain their existing controls; the original
+accepted first card remains the durable preference control.
+Keep existing task/product/feedback action authority unchanged; the new action
+is not accepted through a generic web shopping/task mutation endpoint.
+
+Only this one-way action gets an issuance-time-plus-30-day signed expiry. All
+other callbacks retain their existing one-hour/session bound. The fixed signed
+packet and MAC binding remain unchanged, and SQL independently caps registration
+by action. Replay never renews expiry. The longer pause window must never become
+a customer principal or reusable task/shopping authority.
+
+Dispatch pause before generic proactive-preference, task/brain/feedback freshness
+or principal-creation logic. Require exact accepted child-card/message evidence,
+signed registered handle, current bot/chat binding, explicit private nonbot sender
+equal to chat, current verified linked contact ID/revision/purpose and customer
+consent. Generic product resolution explicitly excludes pause. A dedicated
+service-only binding reader and atomic apply derive the customer from evidence;
+they accept no arbitrary target customer or preference.
+
+Map proactive to transactional; transactional and none remain unchanged. Never
+change consent, memory, contact purpose or purchases, and never enable order
+updates for a customer who chose none. Re-enable remains an explicit storefront
+choice. Serialize the handle and the canonical preference setter's exact advisory
+key before the customer row; validate the current contact under a compatible row
+lock, without task/agent locks. Fresh apply requires READ COMMITTED.
+
+Persist one immutable private receipt per bot/registered handle, including source
+child, before/after preference, context revisions, changed/no-op and first callback
+identity. Different Telegram callback IDs for the same handle recover the original
+receipt. Revalidate live source/contact/expiry before returning a receipt; an
+already-consumed handle never writes again, even after storefront re-enable.
+Acknowledgement distinguishes a saved new choice from an already-processed
+historical request. Ack failure does not undo or repeat the preference write.
+Reuse the canonical setter only for proactive-to-transactional, preserving its
+single preference event; private pause receipts provide channel/source provenance
+without altering the existing event contract or adding no-op change counters.
+
+Retain at most seven callbacks/four rows per card and 48 A2UI components. One
+additional first-card button fits normal one/two/three-card production sets.
+Explicitly reject the new pause-plus-More-options single-card combination rather
+than silently emitting an eight-callback layout; existing surfaces without pause
+keep their prior behavior. No live phone delivery is required for verification.

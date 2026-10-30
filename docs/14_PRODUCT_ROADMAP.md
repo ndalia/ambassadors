@@ -677,3 +677,40 @@ the HTTP and browser proof, including agent, consent, memory, task, mutation and
 provider evidence tables. No provider call, memory grant or new live customer
 workflow was initiated. This verifies the local implementation, not a hosted
 rollout or a new live Telegram delivery.
+
+## Cycle 35 — customer-controlled recommendations in Telegram
+
+Give a verified linked customer a direct Pause recommendations control on the
+first product card. The one-way choice preserves order updates, never enables
+messages for a customer who chose none, and leaves re-enabling to the storefront.
+Its source-bound receipt must survive duplicate presses and acknowledgement loss
+without overriding a later storefront choice. The preference control has its own
+30-day lifetime; ordinary shopping controls retain their current short expiry.
+
+Acceptance: exact accepted-card and private-contact proof, stale/revoked contact
+denial, unchanged consent/profile/memory/purchases, one canonical preference
+event, concurrent presses, storefront ordering, independent expiry bounds, safe
+component limits and no generic shopping authority. Combined Node 24 verification
+passed 1,611 tests with 109 environment-dependent skips, production build and
+typecheck. Two older selection-race fixtures had expired at midnight UTC during
+the first run; their session expiry now follows the test clock, with no change
+to production session validation.
+
+Canonical disposable verification passed reinstall, real service-only access,
+read-only source resolution, all three preference outcomes and replay after
+re-enable. Four two-connection checks demonstrated blocking and committed results
+for same-handle presses, both storefront orderings and contact revision change.
+Older-snapshot isolation is rejected. Registration checks independently cover
+30-day pause and one-hour ordinary bounds, source/contact/layout restrictions;
+the installer rejects Unix-socket targets. A rollback-only canonical reset proves
+customer-owned private receipts clear through their customer foreign key.
+No primary data reset, provider call or live phone delivery was used.
+Independent Astra source review cleared the implementation, including the
+dedicated permission-decreasing dispatch and unchanged generic shopping guards.
+The guarded storage installed twice in the existing loopback runtime. Counts and
+full fingerprints of 23 customer, catalog, order, task, contact and provider
+evidence tables stayed unchanged. A primary READ ONLY service-role check rejected
+a nonexistent source, confirmed anon/authenticated cannot execute either RPC,
+and confirmed service-role receipt UPDATE/DELETE are denied. The new receipt
+table remains empty. Existing delivered cards are unchanged; this cycle did not
+send a new Telegram card or verify a phone interaction with the new control.
