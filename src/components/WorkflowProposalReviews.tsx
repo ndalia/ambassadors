@@ -61,8 +61,8 @@ export function WorkflowProposalReviews({ workspace, canApply, saving, onApply, 
 
   return <section className={'workflow-proposals ' + styles.panel}>
     <div className="section-heading"><div><div className="eyebrow">ORGANIZATION · MANAGER REVIEW</div><h2>Proposed improvements</h2></div>{!canApply && <span className="muted-small">Manager review required to apply or keep paused</span>}</div>
-    <p className={styles.scope}>These suggestions cover the organization, independent of the selected customer. Evidence compares historical purchases in the last 24 hours with customers whose current preferences permit this workflow. These are separate cohorts, not a send-ready audience or measured workflow performance; contact readiness and delivery are not established.</p>
-    {workspace.proposalDecisions && <p className={styles.scope}>Keep paused records a review and hides the suggestion for that exact revision. It changes no workflow or job and sends no messages. You can still explicitly activate the workflow in its rule above. Retrying uses the same revision key.</p>}
+    <p className={styles.scope}>These suggestions apply across the organization, regardless of the selected customer. Evidence counts recent purchases and, separately, current consent and messaging preferences. These counts do not measure delivery or conversion.</p>
+    {workspace.proposalDecisions && <p className={styles.scope}>Keep paused hides this suggestion for this revision. Your workflow and queued jobs stay as they are. You can still activate the workflow above.</p>}
     {!workspace.proposalDecisions && <p className={styles.scope}>Saved proposal reviews are unavailable from this server.</p>}
     {proposals.length ? <div className="workflow-proposal-grid">{proposals.map(proposal => {
       const attempt = attempts[proposal.id];
@@ -70,11 +70,11 @@ export function WorkflowProposalReviews({ workspace, canApply, saving, onApply, 
         {canApply && <div className={styles.actions}><button className="button button-primary" type="button" disabled={Boolean(saving) || attempt?.busy} onClick={() => void onApply(proposal.workflowId, proposal.expectedRevision, proposal.enabled)}>{saving === proposal.workflowId ? 'Applying…' : 'Apply proposed change'}<ArrowRight size={14} /></button>
           {workspace.proposalDecisions && <button className="button button-secondary" type="button" disabled={Boolean(saving) || attempt?.busy} onClick={() => void keepPaused(proposal)}>{attempt?.busy ? 'Recording review…' : attempt?.error ? `Retry keep paused for revision ${proposal.expectedRevision}` : `Keep paused for revision ${proposal.expectedRevision}`}</button>}
         </div>}
-        {attempt?.error && <p className="error-banner" role="alert">Review is unconfirmed. {attempt.error} Retry this exact revision with the same key, or refresh saved reviews to check the canonical receipt.</p>}
+        {attempt?.error && <p className="error-banner" role="alert">Review is unconfirmed. {attempt.error} Try again or refresh saved reviews to recover the saved result.</p>}
       </article>;
     })}</div> : <p className="workflow-empty">No changes are proposed from the current activity.</p>}
     {workspace.proposalDecisions && <div className={styles.history}><div className={styles.historyHeading}><h3>Saved review receipts</h3><button className="button button-secondary" type="button" onClick={() => void onRefresh()}>Refresh saved reviews</button></div>
-      <p>Up to 20 immutable decisions. Each receipt describes the reviewed revision and its saved evidence, not the current workflow rule.</p>
+      <p>Latest 20 saved review receipts. Evidence reflects the time of each review. Current settings are shown in the workflow rules above.</p>
       {history.length ? <ol className={styles.receipts}>{history.map(receipt => <li key={receipt.id}><strong>{workflowNames[receipt.workflowId]} · kept paused for revision {receipt.expectedRevision}</strong><dl>
         <div><dt>Scope</dt><dd>Organization · Manager</dd></div><div><dt>Saved</dt><dd><time dateTime={receipt.createdAt}>{new Date(receipt.createdAt).toLocaleString()}</time></dd></div><div><dt>Evidence as of</dt><dd><time dateTime={receipt.evidence.asOf}>{new Date(receipt.evidence.asOf).toLocaleString()}</time></dd></div><div><dt>Historical purchases · 24 hours</dt><dd>{receipt.evidence.completedPurchases}</dd></div><div><dt>Current preferences at review · permitting customers</dt><dd>{receipt.evidence.permittingCustomers}</dd></div><div><dt>Receipt</dt><dd>{receipt.id}</dd></div>
       </dl></li>)}</ol> : <p>No saved review decisions.</p>}

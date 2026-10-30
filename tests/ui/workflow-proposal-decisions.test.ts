@@ -39,7 +39,7 @@ afterEach(async () => { await act(async () => root.unmount()); container.remove(
 
 it('records only a revision review with the stable key, preserves activation and scopes evidence to the organization', async () => {
   const fetchMock = vi.fn(async (_path: string, init: RequestInit) => init.method === 'POST' ? ok(receipt) : ok(workspace)); vi.stubGlobal('fetch', fetchMock); await render();
-  expect(proposals().textContent).toContain('independent of the selected customer'); expect(proposals().textContent).toContain('separate cohorts'); expect(proposals().textContent).toContain('not a send-ready audience or measured workflow performance');
+  expect(proposals().textContent).toContain('regardless of the selected customer'); expect(proposals().textContent).toContain('separately, current consent and messaging preferences'); expect(proposals().textContent).toContain('do not measure delivery or conversion');
   await click(button('Keep paused for revision 1'));
   const posts = fetchMock.mock.calls.filter(([, init]) => init.method === 'POST');
   expect(posts).toHaveLength(1); expect(posts[0][0]).toBe('/api/v1/workflows/purchase_confirmation/proposal-decisions');
@@ -115,7 +115,7 @@ it('keeps decisions independent between workflows and offers a later revision wi
   expect(posted).toBe(true); expect(keepButtons().map(node => node.textContent)).toEqual(['Keep paused for revision 2']);
   data = { ...workspace, workflows: workspace.workflows.map(rule => rule.id === 'purchase_confirmation' ? { ...rule, revision: 3, enabled: true } : rule), proposals: [{ ...workspace.proposals[0], id: 'purchase_confirmation-enable-r3', expectedRevision: 3 }, workspace.proposals[1]], proposalDecisions: { asOf, matching: [], history: [receipt] } };
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-  expect(button('Keep paused for revision 3')).toBeDefined(); expect(proposals().textContent).toContain('kept paused for revision 1'); expect(proposals().textContent).toContain('not the current workflow rule');
+  expect(button('Keep paused for revision 3')).toBeDefined(); expect(proposals().textContent).toContain('kept paused for revision 1'); expect(proposals().textContent).toContain('Current settings are shown in the workflow rules above');
   const times = Array.from(proposals().querySelectorAll('time')).map(node => node.dateTime); expect(times).toContain(receipt.createdAt); expect(times).toContain(receipt.evidence.asOf);
   expect(proposals().textContent).toContain('Historical purchases · 24 hours6'); expect(proposals().textContent).toContain('Current preferences at review · permitting customers3');
 });
