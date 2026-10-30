@@ -192,3 +192,14 @@ operator replies must retain the exact saved incoming thread and transactional
 policy. Verify new source/job labels, report provenance and unchanged role/action
 guards in mounted UI tests. Use mocked providers and a fresh disposable database;
 no real delay report, phone send or new customer grant is needed.
+
+## Recovery order source selection (C37)
+
+Mount the actual recovery panel with blended history whose first item is a
+merchant-reported purchase fact. Only explicit ambassadors_checkout and legacy
+source-omitted orders may appear, become the default, survive refresh selection
+or pass the report submission guard. Merchant-only history must show an eligible
+order empty state while retained cases remain inspectable. A forged/stale select
+value or refresh changing the selected order's source cannot post that fact UUID.
+Keep existing role and late-customer-response guards; the server's canonical
+order/action-receipt/run requirements remain unchanged.
