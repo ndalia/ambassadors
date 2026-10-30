@@ -840,5 +840,31 @@ A true upgrade started with exact pre-C38 SQL from c5ef57d and an old-format
 confirmation reservation/acceptance: the new install preserved its hash,
 evidence, delivery proof, exact purchase replay and actual incoming reply source.
 Reinstall creates no historical delay. The disposable database was removed;
-no primary data or provider was used by these checks. Guarded local rollout is
-pending.
+no primary data or provider was used by these checks.
+
+Guarded local rollout selected source 8d22282 while worker effects were paused
+after atomic checks of both durable queues. Affected SQL installed twice. All 35
+table counts/fingerprints stayed unchanged, normalizing only the new nullable
+merchant notification source_delay_id column (NULL on every historical row).
+Canonical commerce definitions and exact historical acceptance/reference/reply
+projections also stayed unchanged: three accepted merchant notifications still
+prove acceptance, and two old confirmation reply sources remain valid.
+
+The new RPC is service-only. Its unknown-fact path returned NULL inside an actual
+READ ONLY transaction. Only the previously absent capability flag was appended
+to the private environment file, preserving mode 0600 and all other content.
+Next dev loaded it without a launcher restart or credential extraction. Actual
+HTTP denied missing Bearer (403), extra customer input (400) and browser Origin
+(403); an authenticated unique unknown order returned 409 with retryable
+PURCHASE_FACT_REQUIRED. No accepted event, delay or notification was created.
+The original worker configuration was restored after the data checks.
+
+Actual staff browsing showed the enabled capability, separate shipment section,
+original accepted confirmation and skipped promotional follow-up. Manager setup
+contained exactly eventId/kind/externalOrderId/occurredAt; Operators saw the data
+without setup controls. Desktop document/body widths were 1280px; mobile remained
+375px with both collapsed and expanded setup (shipment/sample width 263px).
+Screenshots were saved. Manager/Alex and the viewport were restored and the
+temporary tab closed. All 35 normalized fingerprints and historical proof stayed
+unchanged through API and UI checks. No positive primary delay, live Telegram
+delivery, model request, cloud Zap, public tunnel or hosted rollout was initiated.
