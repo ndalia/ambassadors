@@ -925,3 +925,22 @@ Real task/reasoning/accepted-child proof established late acceptance after
 disposition, expiry and policy withdrawal without new task/model work. Reinstall,
 private grants, source expiry, registration limits and canonical reset rollback
 passed. The disposable database was removed; these checks used zero providers.
+
+Guarded primary rollout selected source ab6a185 with effects paused after checking
+all durable queues were terminal. The shopping and feedback installers ran twice.
+All 40 protected table counts/fingerprints stayed unchanged, normalizing only the
+new legacy-origin/source-handle columns. Existing merchant and refresh acceptance
+proof and canonical commerce definitions were unchanged. New consumed-handle and
+disposition tables stayed empty; existing commands remained legacy-origin. All
+three new RPCs are service-only. The original worker setting was restored, with
+no environment edit or process restart.
+
+Actual Manager and Operator browsing preserved Jordan's earlier accepted refresh,
+source product, request ID and original 15-minute deadline. The accepted legacy
+record offered no release action. Mounted tests establish the Manager-only new
+uncertain-request review and disposition behavior. Desktop document/body widths
+were 1280px with a 946px history panel; mobile stayed 375px with a 339px history
+panel and expanded record. Screenshots were saved. Manager/Alex and the viewport
+were restored, and the temporary tab closed. All 40 snapshots and acceptance
+projections stayed unchanged through these checks. No new card set, promotional
+message, model call, preference, consent or purchase was created by the rollout.
