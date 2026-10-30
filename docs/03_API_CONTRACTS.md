@@ -2540,3 +2540,67 @@ labels retained data historical. Dispatch processed still means claimed/handled,
 not delivery or fulfillment success. No message, URL, token, response body or raw
 exception is accepted in the observations. This slice changes no queue policy,
 provider action, consent, commerce authority, alerting or scheduling.
+
+## C44 ADR: persisted review of a workflow enable suggestion
+
+Integrator-approved additive local extension. A Manager can record **Keep paused
+for revision N** for a deterministic enable suggestion. This suppresses only that
+suggestion, not a future revision. It does not pause a rule, change its revision,
+modify queued work, send a message, or prevent later explicit activation. Existing
+workflow activation and its mutation contract remain unchanged.
+
+`POST /api/v1/workflows/:id/proposal-decisions` is Manager-only, mutation-protected
+and local-origin guarded, with no query parameters. The closed workflow ID is
+purchase_confirmation or personalized_followup. Its strict body contains only
+`{expectedRevision,idempotencyKey}`; revision is a positive PostgreSQL integer.
+The action, organization, actor, proposal identity, evidence and scope are derived
+server-side. The stable UI key is
+`workflow-keep-paused-${workflowId}-r${expectedRevision}`; recovery never substitutes
+a new key. Return `WorkflowProposalDecision` in the existing result envelope:
+`{id,proposalId,workflowId,expectedRevision,decision:'kept_paused',
+actorId:'manager_demo',scope:'organization',createdAt,
+evidence:{asOf,periodHours:24,completedPurchases,permittingCustomers}}`.
+
+The service-only `ambassadors_local_workflow_proposal_decide` accepts exactly org,
+actor, workflow ID, expected revision and key. Authorize first, then exact saved
+mutation replay before current-state checks. New work requires READ COMMITTED
+and the same rule-row lock used by activation. One immutable decision exists per
+organization/workflow/revision/action. Another key for that same saved decision
+returns its original receipt and saves key replay without another decision/event.
+A new decision requires a still-paused exact revision and the current deterministic
+proposal predicate. Derive the necessary purchase and permission aggregates in
+one fresh query after acquiring the rule lock, anchored with clock_timestamp so
+a lock wait cannot freeze the evidence window before the wait. Insert the decision,
+mutation receipt and one event atomically. Reinstall preserves receipts; the
+organization foreign key participates in the existing reset cascade.
+
+Evidence is organization-wide and observational. Completed canonical purchases
+in the last 24 hours and customers whose current consent/message preferences
+permit the category are separate populations. They need not overlap. Counts do
+not prove contact availability, recipient eligibility at dispatch, delivery,
+conversion improvement or a learned performance effect. Store no customer identity
+or arbitrary browser-supplied evidence in these decisions.
+
+The workspace response adds optional `proposalDecisions` for older readers; the
+new server always supplies `{asOf,matching,history}`. History contains the latest
+20 immutable receipts. Matching is independent of that history bound: after
+reading rules and signals, the server requests decisions for the exact rule
+revisions it read. The new service-only read RPC
+`ambassadors_local_workflow_proposal_decisions(p_org,p_revisions)` accepts at most
+two unique exact `{id,revision}` entries with closed workflow IDs and positive
+integer revisions. It returns matching full receipts even if those receipts have
+left history or the live rule has since advanced. Suppress proposals using exact
+identities from matching and history. Signals remain independent aggregate
+observations; POST always rechecks its locked rule and fresh evidence.
+
+The UI keeps proposal-decision state separate from activation. Verify receipt
+identity before confirming, retain locally confirmed exact decisions against late
+reads, fence refresh generations/role scopes, and distinguish a historical receipt
+from current rule state. A lost response stays unconfirmed until exact replay or
+canonical matching/history readback confirms it. Late failures cannot overwrite
+that recovered receipt. Operator views can read decisions; only Managers record
+them. Selecting a customer does not scope these organization-wide rules.
+
+Roll out the new SQL before API/UI selection. Verify decisions and races in a
+canonical disposable database; primary rollout adds no decision and changes no
+business row. No provider/model/purchase action is needed for this slice.

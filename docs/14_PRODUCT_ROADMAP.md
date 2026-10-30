@@ -1171,3 +1171,28 @@ Actual Manager and Operator Workflows views showed the observations. Desktop
 body/document widths were 1280px with a 946px panel; phone widths were 375px with
 a 339px panel, seven wrapped rows and no page overflow. Screenshots were saved.
 Manager/Alex and the default viewport were restored; the owned tab was closed.
+
+## Cycle 44 — workflow suggestions remember Manager review
+
+A Manager can keep an enable suggestion paused for its exact rule revision. The
+saved immutable decision suppresses that suggestion through polling and reloads;
+it changes no rule, revision or queued job, and later explicit activation remains
+available. A later revision can produce another suggestion. The existing Apply
+contract stays unchanged.
+
+The receipt captures organization-wide aggregate evidence after the rule lock:
+completed canonical purchases in 24 hours and, separately, current consent/message
+preferences permitting the category. These populations need not overlap, and the
+counts establish neither contact readiness nor measured workflow performance.
+History shows up to 20 saved receipts. Exact requested-revision matching remains
+independent of that limit, preventing older reviewed suggestions from resurfacing
+when the rule read and decision read observe different moments.
+
+The fixed-action Manager endpoint derives all authority, proposal identity and
+evidence server-side. Exact mutation replay precedes current conditions; new
+work uses READ COMMITTED and the activation rule lock. Unique decisions, immutable
+storage, atomic receipt/event persistence and stable UI retry keys preserve lost
+response recovery. Refresh/role fences and locally confirmed receipts protect
+against stale reads and late rejected requests. Primary rollout installs only
+new SQL capabilities before the compatible API/UI; no live decision or customer
+message is needed to verify the existing local data stays unchanged.

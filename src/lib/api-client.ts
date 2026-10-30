@@ -331,6 +331,7 @@ export const createCustomerContext = (input: import('../contracts').CustomerCont
 export const updateCustomerContext = (id: string, input: import('../contracts').CustomerContextInput & { expectedRevision: number }) => request<import('../contracts').CustomerContextView>('/customers/' + encodeURIComponent(id) + '/context', input, 'PUT');
 
 export const getWorkflowWorkspace = () => request<import('../contracts').WorkflowWorkspace>('/workflows');
+export const keepWorkflowProposalPaused = (id: import('../contracts').WorkflowId, input: { expectedRevision: number; idempotencyKey: string }) => request<import('../contracts').WorkflowProposalDecision>('/workflows/' + encodeURIComponent(id) + '/proposal-decisions', input);
 export const updateWorkflowDefinition = (id: import('../contracts').WorkflowId, input: { expectedRevision: number; enabled: boolean; idempotencyKey: string }) => request<import('../contracts').WorkflowDefinition>('/workflows/' + encodeURIComponent(id), input, 'PUT');
 export const enqueueCustomerExperience = (input: { customerId: string; idempotencyKey: string; expectedActorId: 'operator_demo' | 'manager_demo' }) => request<import('../contracts').CustomerExperience>('/customer-experiences', input);
 export const getCustomerExperiences = (customerId?: string) => request<import('../contracts').CustomerExperienceList>('/customer-experiences' + (customerId ? '?customerId=' + encodeURIComponent(customerId) : ''));

@@ -1,0 +1,19 @@
+.panel { min-width: 0; overflow-wrap: anywhere; }
+.scope, .history p { color: var(--text-secondary, #62676a); font-size: 13px; line-height: 1.6; }
+.actions, .historyHeading { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.actions button { white-space: normal; text-align: left; }
+.history { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border, #e5e5e2); }
+.historyHeading { justify-content: space-between; }
+.history h3 { margin: 0; font-size: 15px; }
+.receipts { padding: 0; margin: 16px 0 0; list-style: none; }
+.receipts li { padding: 16px 0; border-top: 1px solid var(--border, #e5e5e2); }
+.receipts strong { font-size: 13px; }
+.receipts dl { display: flex; flex-wrap: wrap; gap: 16px 24px; margin: 12px 0 0; }
+.receipts dl > div { min-width: 0; max-width: 100%; }
+.receipts dt { font-size: 11px; color: var(--text-secondary, #62676a); }
+.receipts dd { margin: 4px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .actions { align-items: stretch; flex-direction: column; }
+  .actions button, .historyHeading button { max-width: 100%; }
+  .receipts dl { flex-direction: column; }
+}
