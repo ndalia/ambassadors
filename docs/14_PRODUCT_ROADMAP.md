@@ -727,8 +727,8 @@ An Operator's first recorded shipment delay should create one factual order
 update, including for a customer who permits order updates only. Personalized
 discounted alternatives remain a separate manager-approved proactive workflow.
 The accepted notice should support a correctly attributed customer reply and
-human response through the existing inbox. The implementation is complete;
-guarded local rollout is pending.
+human response through the existing inbox. The implementation is installed in
+the local runtime.
 
 The approved design uses an atomic new-case trigger with no historical backfill,
 an immutable original report fact, an explicit transactional job kind, a plain
@@ -751,3 +751,27 @@ cancellation. Canonical reset clears the new private evidence. A negative contro
 reproduced the original guard rejecting its own newly reserved send; the fixed
 same-attempt guard sequence then passed. No agent task, model receipt or provider
 call was created by this verification, and the disposable database was removed.
+
+For local rollout, worker claims/effects were paused after an atomic no-active-job
+check, then the original checkout selected reviewed source 40dcc43. The canonical
+checkout bundle and affected workflow/reply/investigation SQL installed twice,
+and the original worker configuration was restored. Counts and fingerprints of
+29 relevant tables stayed unchanged, normalizing only the two newly added job
+columns (both NULL on all historical rows). Canonical commerce function bodies
+also stayed unchanged. No historical delay job or delivery receipt was created;
+primary READ ONLY checks confirmed both new RPCs are service-only.
+
+Actual Operator/Manager browsing verified the report explanation, disabled empty
+report and read-only Manager controls against retained data. Desktop was 1280px
+with a 946px report panel. Mobile exposed an existing hidden table label outside
+its scroll containing block: document width 599px at a 375px viewport. A single
+position:relative containment property repaired it; document/body are now 375px
+and the report panel is 339px. Production build and sequential typecheck passed
+again after that CSS-only change at f2698e2. Desktop/mobile screenshots were
+saved, Manager/Alex and the viewport restored, and the temporary tab closed.
+
+All 29 normalized table fingerprints remained unchanged through browser checks.
+No new live delay report, Telegram delivery, model request, purchase or customer
+grant was initiated. Positive delay delivery and reply behavior is established
+by the canonical disposable and controlled transport checks; no phone interaction
+or hosted rollout is claimed for this cycle.
