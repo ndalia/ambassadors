@@ -1050,3 +1050,75 @@ projections stayed unchanged. No SQL migration, environment edit, launcher/Next/
 Telegram restart, provider message, model call, purchase or new business action
 was used by the rollout. Runtime loaded-source and idle-supervision evidence is
 separate from the isolated held-request concurrency tests above.
+
+PR #89 merged normally as 37a6dfd. Original and managed checkouts returned to
+merged main; the temporary proof branch was ancestry-checked and removed without
+another worker restart. The new boot remained reporting and app health returned
+200. GitHub CI job 123875021289 did not start because of the account payment/
+spending restriction; local verification above executed.
+
+## Cycle 42 — transactional notices progress inside mixed families
+
+Canonical purchase and merchant work now have disjoint transactional and
+recommendation claim lanes. Confirmations and factual shipment-delay notices use
+transactional lanes; personalized follow-ups and canonical approved recovery
+offers use recommendation lanes. The worker replaces the two generic family
+loops with four fixed lane URLs, giving six loops or seven with replies enabled.
+Existing job IDs, receipt keys, source authority and generic interfaces remain.
+
+Every mutation-bearing claim scan is lane-scoped, including canonical contact
+cleanup and both recovery scans, while exact generic wrappers retain the former
+all-lane behavior and default lease. Processors reject wrong/changed workflow
+classifications before effects and pin source/customer/contact identity across
+guard/checkpoint responses. A valid rule-revision refresh remains current policy,
+not immutable provenance; Astra identified that distinction and the one-field
+binding repair has a reproduced red/green confirmation regression.
+
+Observation identities add the four explicit lanes while raw health remains five
+logical queue rows. UI labels distinguish order updates from recommendations and
+explain the aggregate counts. Last dispatch remains one completion observation.
+Client-request bounds are not provider-concurrency or spending limits, and work
+within one lane/shared transport can still affect latency.
+
+Node 24 verification passed 1,926 tests with 109 environment-dependent skips,
+production build, sequential typecheck, worker syntax and diff checks. Real HTTP
+tests held both recommendation lanes and required later same-family transactional
+requests, with all flag combinations, exact six/seven lane URLs and C41 lifecycle
+behavior preserved. Controlled UI tests cover nine dispatch identities and five
+unchanged raw rows. The old generic routes and strict auth/query boundaries pass.
+
+Canonical disposable verification installed the three owning SQL files from
+exact pre-C42 revision 37a6dfd before two upgrades, preserving all existing rows,
+active lease DTOs, source replays and accepted evidence. Seven workflow kinds and
+twenty opposite-state snapshots pass in both directions, including queued,
+unbound, expired and ambiguous work. Ten actual two-connection races cover held
+opposite lanes and generic/lane/same-lane duplicate prevention. Genuine delay and
+approved-offer proof reconciles before withdrawn policy; unknown reservations
+retain their original keys/evidence. Nine heartbeat identities preserve five raw
+rows. Private grants, service-role claims, reinstall and reset rollback pass; the
+disposable database was removed, with zero providers. Independent Astra review
+approved the final source, focused tests and canonical evidence.
+
+Guarded rollout selected compatible source bf28bff with effects paused and all
+five logical queues terminal. The three SQL owners installed twice without
+changing any of the 43 protected snapshots or historical acceptance projections.
+All four generic/lane claim interfaces are service-only; the two generic defaults
+and distinct signatures remain. Four rollback-only service-role lane calls
+returned empty results. The old generic worker stayed compatible until the SQL
+and heartbeat allowlist were ready.
+
+Only the verified idle workflow worker received SIGTERM. The existing launcher
+replaced it under the same parent and working directory, without reading either
+process environment. The old boot stopped and the new boot reported completed
+idle dispatches with one active process and exactly five empty logical queues.
+Bounded existing server-log status lines showed HTTP 200 for all four new lane
+selectors. App health returned 200. The original effect setting was restored
+after an independent data/authority/proof comparison passed.
+
+Actual Manager and Operator views displayed the live Checkout · recommendations
+identity and the five unchanged aggregate rows. Desktop document/body stayed
+1280px with a 946px health panel; mobile remained 375px with a 339px panel and a
+contained horizontal queue-table scroll region. Screenshots were saved, then
+Manager/Alex and the viewport restored and the temporary tab closed. All 43 data
+snapshots and acceptance projections remained unchanged. No primary provider,
+model, purchase or other business action was initiated by these checks.

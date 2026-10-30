@@ -4,7 +4,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import { setTimeout as wait } from 'node:timers/promises';
 import { expect, it } from 'vitest';
 
-const queueNames = ['purchase_workflow', 'customer_reply', 'recommendation_refresh', 'merchant_order', 'manual_experience'];
+const queueNames = ['purchase_transactional', 'purchase_recommendation', 'customer_reply', 'recommendation_refresh', 'merchant_transactional', 'merchant_recommendation', 'manual_experience'];
 type Request = { queue: string; response: ServerResponse; at: number };
 async function until(predicate: () => boolean, timeout = 2500) {
   const deadline = Date.now() + timeout;
@@ -69,25 +69,37 @@ function respond(request: Request, processed: boolean) {
   request.response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, data: { processed } }));
 }
 
-it('dispatches replies and merchant work while a recommendation request remains blocked', async () => {
+it('starts new transactional work while both recommendation lanes remain blocked', async () => {
+  const heldLanes = ['purchase_recommendation', 'merchant_recommendation'];
+  const transactionLanes = ['purchase_transactional', 'merchant_transactional'];
   const counts = new Map<string, number>();
+  const held = new Set<string>();
+  const firstTransactions: Request[] = [];
   const f = await fixture(request => {
     counts.set(request.queue, (counts.get(request.queue) || 0) + 1);
-    if (request.queue !== 'recommendation_refresh' && counts.get(request.queue) === 1) respond(request, true);
+    if (heldLanes.includes(request.queue)) held.add(request.queue);
+    else if (counts.get(request.queue) === 1) {
+      if (transactionLanes.includes(request.queue)) firstTransactions.push(request);
+      else respond(request, true);
+    }
+    if (held.size === 2) for (const transaction of firstTransactions) {
+      if (!transaction.response.writableEnded) respond(transaction, true);
+    }
   });
   try {
-    expect(await until(() => f.requests.some(request => request.queue === 'recommendation_refresh'))).toBe(true);
-    const heldIndex = f.requests.findIndex(request => request.queue === 'recommendation_refresh');
-    const progressed = await until(() => ['customer_reply', 'merchant_order'].every(queue => f.requests.some((request, index) => index > heldIndex && request.queue === queue)), 800);
+    expect(await until(() => held.size === 2)).toBe(true);
+    const heldIndex = Math.max(...heldLanes.map(queue => f.requests.findIndex(request => request.queue === queue)));
+    const progressed = await until(() => transactionLanes.every(queue => f.requests.some((request, index) => index > heldIndex && request.queue === queue)), 800);
     f.assertHealthy();
-    expect(f.requests.find(request => request.queue === 'recommendation_refresh')!.response.writableEnded).toBe(false);
-    expect(progressed, 'reply and merchant queues must progress before the held recommendation response is released').toBe(true);
+    for (const queue of heldLanes) expect(f.requests.find(request => request.queue === queue)!.response.writableEnded).toBe(false);
+    expect(progressed, 'both transactional lanes must start new calls before either held recommendation is released').toBe(true);
+    expect(f.requests.every(request => queueNames.includes(request.queue))).toBe(true);
     await f.stop();
   } finally { await f.close(); }
 }, 6000);
 
 it.each([
-  ['true', 'true', 5], ['false', 'true', 4], ['true', 'false', 4], ['false', 'false', 4],
+  ['true', 'true', 7], ['false', 'true', 6], ['true', 'false', 6], ['false', 'false', 6],
 ] as const)('runs one observed request per queue with reply flags %s/%s', async (operator, customer, expected) => {
   const active = new Map<string, number>();
   const peaks = new Map<string, number>();
@@ -103,7 +115,7 @@ it.each([
     expect(await until(() => f.requests.length === expected)).toBe(true);
     await wait(100);
     f.assertHealthy();
-    expect(new Set(f.requests.map(request => request.queue))).toEqual(new Set(queueNames.filter(queue => expected === 5 || queue !== 'customer_reply')));
+    expect(new Set(f.requests.map(request => request.queue))).toEqual(new Set(queueNames.filter(queue => expected === 7 || queue !== 'customer_reply')));
     expect([...peaks.values()]).toEqual(Array(expected).fill(1));
     expect(peakTotal).toBe(expected);
     expect(f.requests).toHaveLength(expected);
@@ -114,7 +126,7 @@ it.each([
 it('cools down idle and failed queues for two seconds while processed work continues immediately', async () => {
   const purchase: Request[] = [];
   const f = await fixture(request => {
-    if (request.queue !== 'purchase_workflow') return;
+    if (request.queue !== 'purchase_transactional') return;
     purchase.push(request);
     if (purchase.length === 1) respond(request, false);
     if (purchase.length === 2) request.response.writeHead(503).end('private provider detail must not cross heartbeat');
@@ -126,10 +138,10 @@ it('cools down idle and failed queues for two seconds while processed work conti
     expect(purchase[1].at - purchase[0].at).toBeGreaterThanOrEqual(1850);
     expect(purchase[2].at - purchase[1].at).toBeGreaterThanOrEqual(1850);
     expect(purchase[3].at - purchase[2].at).toBeLessThan(800);
-    expect(f.requests.filter(request => request.queue !== 'purchase_workflow')).toHaveLength(4);
-    expect(f.requests.filter(request => request.queue !== 'purchase_workflow').every(request => request.at < purchase[1].at)).toBe(true);
+    expect(f.requests.filter(request => request.queue !== 'purchase_transactional')).toHaveLength(6);
+    expect(f.requests.filter(request => request.queue !== 'purchase_transactional').every(request => request.at < purchase[1].at)).toBe(true);
     await f.stop();
-    expect(f.heartbeats.at(-1)).toMatchObject({ stopped: true, dispatchSequence: 3, lastDispatch: { queue: 'purchase_workflow', outcome: 'processed', errorCode: null } });
+    expect(f.heartbeats.at(-1)).toMatchObject({ stopped: true, dispatchSequence: 3, lastDispatch: { queue: 'purchase_transactional', outcome: 'processed', errorCode: null } });
     expect(JSON.stringify(f.heartbeats)).not.toContain('private provider');
   } finally { await f.close(); }
 }, 9000);
@@ -138,8 +150,8 @@ it('records dispatch completion order coherently and aborts every held queue on 
   let closed = 0;
   const f = await fixture(request => { request.response.once('close', () => { closed++; }); });
   try {
-    expect(await until(() => f.requests.length === 5)).toBe(true);
-    for (const queue of ['merchant_order', 'customer_reply', 'manual_experience']) {
+    expect(await until(() => f.requests.length === 7)).toBe(true);
+    for (const queue of ['merchant_transactional', 'customer_reply', 'manual_experience']) {
       respond(f.requests.find(request => request.queue === queue)!, true);
       expect(await until(() => f.requests.filter(request => request.queue === queue).length === 2)).toBe(true);
     }
@@ -159,15 +171,15 @@ it('records dispatch completion order coherently and aborts every held queue on 
 it('interrupts idle cooldowns promptly and does not dispatch again after SIGTERM', async () => {
   const f = await fixture(request => { respond(request, false); });
   try {
-    expect(await until(() => f.requests.length === 5)).toBe(true);
+    expect(await until(() => f.requests.length === 7)).toBe(true);
     await wait(100);
     const stoppedAt = Date.now();
     await f.stop();
     expect(Date.now() - stoppedAt).toBeLessThan(1200);
-    expect(f.requests).toHaveLength(5);
-    expect(f.heartbeats.at(-1)).toMatchObject({ stopped: true, dispatchSequence: 5 });
+    expect(f.requests).toHaveLength(7);
+    expect(f.heartbeats.at(-1)).toMatchObject({ stopped: true, dispatchSequence: 7 });
     await wait(100);
-    expect(f.requests).toHaveLength(5);
+    expect(f.requests).toHaveLength(7);
   } finally { await f.close(); }
 }, 6000);
 

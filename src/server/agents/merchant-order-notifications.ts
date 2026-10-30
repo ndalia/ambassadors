@@ -40,7 +40,8 @@ async function sendConfirmation(token: string, chatId: string, text: string): Pr
     return result.success && String(result.data.result.chat.id) === chatId ? { status: 'accepted', messageId: String(result.data.result.message_id), errorCode: null } : unknown;
   } catch { return unknown; }
 }
-export async function processNextMerchantOrderNotification(): Promise<{ processed: boolean; state?: string }> {
+export async function processNextMerchantOrderNotification(lane?: 'transactional' | 'recommendation'): Promise<{ processed: boolean; state?: string }> {
+  if (lane !== undefined && lane !== 'transactional' && lane !== 'recommendation') throw new AppError('INVALID_INPUT', 'The merchant workflow lane is invalid.');
   if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || process.env.AMBASSADORS_DURABLE_WORKFLOWS_ENABLED !== 'true') throw new AppError('NOT_CONFIGURED', 'The local workflow worker is disabled.');
   const origin = process.env.AMBASSADORS_APP_ORIGIN!;
   const url = new URL(origin);
@@ -48,9 +49,13 @@ export async function processNextMerchantOrderNotification(): Promise<{ processe
   const configured = createLocalOutreachTelegramService().getStatus(request);
   if (!configured.enabled || !configured.configured || !process.env.TELEGRAM_BOT_TOKEN?.trim()) throw new AppError('NOT_CONFIGURED', 'Telegram transport is not configured.');
   const owner = randomUUID();
-  const raw = await rpc<unknown>('ambassadors_local_merchant_order_claim', { p_owner: owner, p_lease_seconds: 120 });
+  const raw = await rpc<unknown>(lane === undefined ? 'ambassadors_local_merchant_order_claim' : 'ambassadors_local_merchant_order_claim_lane',
+    { p_owner: owner, p_lease_seconds: 120, ...(lane === undefined ? {} : { p_lane: lane }) });
   if (!raw) return { processed: false };
   let claim = parseClaim(raw);
+  const classification = ['purchase_confirmation', 'shipment_delay_update'].includes(claim.notification.workflowId) ? 'transactional'
+    : claim.notification.workflowId === 'personalized_followup' ? 'recommendation' : null;
+  if (classification === null || lane !== undefined && classification !== lane) throw new AppError('INTERNAL_ERROR', 'The claimed merchant workflow does not match the requested lane.');
   const initial = claim;
   if (claim.owner !== owner || claim.purchase.id !== claim.notification.purchaseFactId || claim.purchase.customerId !== claim.notification.customerId) throw new AppError('INTERNAL_ERROR', 'The merchant notification binding is invalid.');
   const binding = { p_id: claim.notification.id, p_owner: owner, p_fence: claim.fence };

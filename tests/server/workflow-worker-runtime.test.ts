@@ -23,8 +23,8 @@ it('heartbeats independently, sanitizes malformed 200, and joins an in-flight he
     } else {
       const queue = new URL(req.url!, 'http://127.0.0.1').searchParams.get('queue') || 'purchase_workflow';
       queueCounts.set(queue, (queueCounts.get(queue) || 0) + 1);
-      if (queue === 'purchase_workflow' && queueCounts.get(queue) === 1) dispatchResponse = res;
-      else if (queue !== 'purchase_workflow' && queueCounts.get(queue) === 1) res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true,"data":{"processed":false}}');
+      if (queue === 'purchase_transactional' && queueCounts.get(queue) === 1) dispatchResponse = res;
+      else if (queue !== 'purchase_transactional' && queueCounts.get(queue) === 1) res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true,"data":{"processed":false}}');
     }
   });
   server.listen(0, '127.0.0.1');
@@ -50,12 +50,12 @@ it('heartbeats independently, sanitizes malformed 200, and joins an in-flight he
     expect(dispatchResponse).toBeDefined();
     expect(authErrors).toBe(0);
     expect(child.exitCode, output).toBeNull();
-    // Four other queues completed while purchase_workflow remained blocked.
-    expect(observations[1]).toMatchObject({ sequence: 2, dispatchSequence: 4, stopped: false });
+    // Six other queues completed while purchase_transactional remained blocked.
+    expect(observations[1]).toMatchObject({ sequence: 2, dispatchSequence: 6, stopped: false });
     expect(observations[1].lastDispatch).toMatchObject({ outcome: 'idle', errorCode: null });
-    expect(observations[1].lastDispatch.queue).not.toBe('purchase_workflow');
+    expect(observations[1].lastDispatch.queue).not.toBe('purchase_transactional');
     dispatchResponse!.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true,"data":{"processed":"private-invalid-value"}}');
-    await until(() => queueCounts.get('purchase_workflow') === 2, 3500);
+    await until(() => queueCounts.get('purchase_transactional') === 2, 3500);
     child.kill('SIGTERM');
     await wait(100);
     // Final stopped must wait for the already-running periodic heartbeat.
@@ -66,7 +66,7 @@ it('heartbeats independently, sanitizes malformed 200, and joins an in-flight he
     await exited;
     expect(child.exitCode, output).toBe(0);
     const final = observations.at(-1);
-    expect(final).toMatchObject({ sequence: 3, stopped: true, dispatchSequence: 5, lastDispatch: { queue: 'purchase_workflow', outcome: 'error', errorCode: 'INVALID_RESPONSE' } });
+    expect(final).toMatchObject({ sequence: 3, stopped: true, dispatchSequence: 7, lastDispatch: { queue: 'purchase_transactional', outcome: 'error', errorCode: 'INVALID_RESPONSE' } });
     expect(final.processId).toBe(observations[0].processId);
     expect(observations).toHaveLength(3);
     expect(JSON.stringify(observations)).not.toContain('private-invalid-value');

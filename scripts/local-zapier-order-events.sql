@@ -272,12 +272,12 @@ create or replace function ambassadors_local_merchant.delivery_reference(r ambas
  select case when r.workflow_id in ('purchase_confirmation','shipment_delay_update') then (select q.id from ambassadors_local_merchant.reservations q join ambassadors_local_merchant.evidence e on e.reservation_id=q.id where q.notification_id=r.id and e.status='accepted')
  when r.workflow_id='personalized_followup' then (select id from ambassadors_local_telegram.receipts where org_id=r.org_id and customer_id=r.customer_id and idempotency_key='merchant-order-send-'||r.id) else null end;
 $$;
-create or replace function public.ambassadors_local_merchant_order_claim(p_owner uuid,p_lease_seconds integer default 120)
+create or replace function ambassadors_local_merchant.claim(p_owner uuid,p_lease_seconds integer,p_lane text)
 returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
 declare r ambassadors_local_merchant.notifications%rowtype;v_ready uuid;v_parent uuid;v_reason text;begin
- if p_owner is null or p_lease_seconds is null or p_lease_seconds not between 30 and 600 then raise exception 'INVALID_INPUT';end if;
+ if p_owner is null or p_lease_seconds is null or p_lease_seconds not between 30 and 600 or p_lane is null or p_lane not in ('all','transactional','recommendation') then raise exception 'INVALID_INPUT';end if;
  -- Reconcile old evidence before selecting new work. Late proof is historical truth even after policy changes.
- for r in select * from ambassadors_local_merchant.notifications where (state='running' and lease_until<clock_timestamp()) or state='needs_attention'
+ for r in select * from ambassadors_local_merchant.notifications where (p_lane='all' or (p_lane='transactional' and workflow_id in ('purchase_confirmation','shipment_delay_update')) or (p_lane='recommendation' and workflow_id='personalized_followup')) and ((state='running' and lease_until<clock_timestamp()) or state='needs_attention')
    order by checked_at,created_at limit 20 for no key update skip locked loop
    if ambassadors_local_merchant.delivery_proven(r) then
      v_parent:=ambassadors_local_merchant.delivery_reference(r);
@@ -303,11 +303,21 @@ declare r ambassadors_local_merchant.notifications%rowtype;v_ready uuid;v_parent
        version=version+1,checked_at=clock_timestamp(),updated_at=clock_timestamp() where id=r.id;
    else update ambassadors_local_merchant.notifications set checked_at=clock_timestamp() where id=r.id;end if;
  end loop;
- select * into r from ambassadors_local_merchant.notifications where state='queued' order by created_at,id limit 1 for no key update skip locked;
+ select * into r from ambassadors_local_merchant.notifications where (p_lane='all' or (p_lane='transactional' and workflow_id in ('purchase_confirmation','shipment_delay_update')) or (p_lane='recommendation' and workflow_id='personalized_followup')) and state='queued' order by created_at,id limit 1 for no key update skip locked;
  if not found then return null;end if;
  update ambassadors_local_merchant.notifications set state='running',step=case when step='queued' then 'preparing' else step end,
    owner=p_owner,fence=fence+1,attempt=attempt+1,lease_until=clock_timestamp()+make_interval(secs=>p_lease_seconds),version=version+1,updated_at=clock_timestamp() where id=r.id returning * into r;
  return ambassadors_local_merchant.claim_dto(r,p_owner);
+end $$;
+create or replace function public.ambassadors_local_merchant_order_claim(p_owner uuid,p_lease_seconds integer default 120)
+returns jsonb language sql security invoker set search_path=pg_catalog,public as $$
+ select ambassadors_local_merchant.claim(p_owner,p_lease_seconds,'all');
+$$;
+create or replace function public.ambassadors_local_merchant_order_claim_lane(p_owner uuid,p_lease_seconds integer,p_lane text)
+returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
+begin
+ if p_lane is null or p_lane not in ('transactional','recommendation') then raise exception 'INVALID_INPUT';end if;
+ return ambassadors_local_merchant.claim(p_owner,p_lease_seconds,p_lane);
 end $$;
 create or replace function ambassadors_local_merchant.owned(p_id uuid,p_owner uuid,p_fence bigint)
 returns ambassadors_local_merchant.notifications language plpgsql security invoker set search_path=pg_catalog as $$

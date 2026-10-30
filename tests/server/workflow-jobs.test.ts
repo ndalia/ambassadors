@@ -25,7 +25,7 @@ beforeEach(() => {
   claims = [];
   m.rpc.mockImplementation(async (name: string, args: any) => {
     claims.push(name);
-    if (name.endsWith('_claim')) return structuredClone(claim);
+    if (name.endsWith('_claim') || name.endsWith('_claim_lane')) { claim.leaseOwner = args.p_owner; return structuredClone(claim); }
     if (name.endsWith('_guard')) return structuredClone(claim);
     if (name.endsWith('_checkpoint')) { claim.data = { ...claim.data, ...args.p_data }; if (args.p_state) claim.job.state = args.p_state; return structuredClone(claim); }
     if (name.endsWith('_detail')) return { job: claim.job, events: [] };
@@ -54,7 +54,7 @@ describe('durable purchase worker composition', () => {
     expect(m.rpc).toHaveBeenCalledWith('ambassadors_local_workflow_job_checkpoint', expect.objectContaining({ p_data: expect.objectContaining({ requiredProductIds: ['product-a', 'product-b'] }) }));
   });
   it('checks policy before local preparation and never runs an ineligible job', async () => {
-    m.rpc.mockImplementation(async (name: string) => name.endsWith('_claim') ? claim : { ...claim, job: { ...claim.job, state: 'skipped' } });
+    m.rpc.mockImplementation(async (name: string, args: any) => name.endsWith('_claim') ? { ...claim, leaseOwner: args.p_owner } : { ...claim, job: { ...claim.job, state: 'skipped' } });
     expect((await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).state).toBe('skipped');
     expect(m.customer).not.toHaveBeenCalled(); expect(m.generate).not.toHaveBeenCalled(); expect(m.send).not.toHaveBeenCalled();
   });
@@ -143,7 +143,7 @@ describe('durable purchase worker composition', () => {
   });
   it('reconciles accepted delay proof before current customer policy or any provider path', async () => {
     claim.job.workflowId = 'shipment_delay_update';
-    m.rpc.mockImplementation(async (name: string) => name.endsWith('_claim') ? claim : { ...claim, job: { ...claim.job, state: 'accepted' } });
+    m.rpc.mockImplementation(async (name: string, args: any) => name.endsWith('_claim') ? { ...claim, leaseOwner: args.p_owner } : { ...claim, job: { ...claim.job, state: 'accepted' } });
     expect((await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).state).toBe('accepted');
     expect(m.customer).not.toHaveBeenCalled(); expect(m.delay).not.toHaveBeenCalled(); expect(m.bootstrap).not.toHaveBeenCalled();
   });
@@ -151,8 +151,56 @@ describe('durable purchase worker composition', () => {
     claim.job.workflowId = 'future_unrecognized_workflow';
     expect((await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).state).toBe('failed');
     expect(m.rpc).toHaveBeenCalledWith('ambassadors_local_workflow_job_checkpoint', expect.objectContaining({ p_state: 'failed', p_reason_code: 'UNSUPPORTED_WORKFLOW' }));
-    expect(m.bootstrap).not.toHaveBeenCalled(); expect(m.create).not.toHaveBeenCalled(); expect(m.generate).not.toHaveBeenCalled();
+    expect(m.customer).not.toHaveBeenCalled(); expect(m.bootstrap).not.toHaveBeenCalled(); expect(m.create).not.toHaveBeenCalled(); expect(m.generate).not.toHaveBeenCalled();
     expect(m.getTask).not.toHaveBeenCalled(); expect(m.send).not.toHaveBeenCalled(); expect(m.delay).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['purchase_confirmation','transactional'],['shipment_delay_update','transactional'],
+    ['personalized_followup','recommendation'],['shipment_recovery_offer','recommendation'],
+  ] as const)('claims %s through its fixed %s lane with unchanged provider identity',async(workflowId,lane)=>{
+    claim.job.workflowId=workflowId;
+    if(workflowId==='shipment_delay_update'){claim.job.sourceCaseId='case-id';claim.job.sourceReportVersion=1;claim.data={delay:{customerFirstName:'Maya',originalProductName:'Original Trench'}};}
+    if(workflowId==='shipment_recovery_offer'){claim.job.sourceOfferId='offer-id';claim.job.sourceOfferVersion=2;claim.data={recovery:{customerFirstName:'Maya',originalProductName:'Original Trench',offerProductId:'offer-product',offerProductName:'Cardigan',priceCents:5000,catalogPriceCents:6000,expiresAt:'2026-12-01T00:00:00Z'}};}
+    expect(await processNextWorkflowJob(new Request('http://127.0.0.1:3000'),lane)).toMatchObject({processed:true,state:'accepted'});
+    expect(m.rpc).toHaveBeenCalledWith('ambassadors_local_workflow_jobs_claim_lane',{p_owner:expect.any(String),p_lease_seconds:120,p_lane:lane});
+    expect(m.rpc.mock.calls.some(([name])=>name==='ambassadors_local_workflow_jobs_claim')).toBe(false);
+    if(lane==='transactional')for(const mock of [m.bootstrap,m.create,m.getTask,m.advance,m.reasoning,m.generate,m.preview,m.send])expect(mock).not.toHaveBeenCalled();
+    if(workflowId==='personalized_followup')expect(m.send).toHaveBeenCalledWith(expect.any(Request),'task-id',{expectedVersion:2,idempotencyKey:'job-job-id-telegram'});
+    if(workflowId==='purchase_confirmation')expect(m.confirmation).toHaveBeenCalledWith(expect.objectContaining({customerId:'maya'}),'source-receipt',fetch,expect.anything());
+  });
+  it('rejects invalid lane arguments before claiming and wrong-lane or unknown claims before customer/effects',async()=>{
+    await expect(processNextWorkflowJob(new Request('http://127.0.0.1'), 'all' as never)).rejects.toMatchObject({code:'INVALID_INPUT'});
+    expect(m.rpc).not.toHaveBeenCalled();
+    for(const workflowId of ['personalized_followup','future_workflow']){
+      claim.job.workflowId=workflowId;
+      await expect(processNextWorkflowJob(new Request('http://127.0.0.1'),'transactional')).rejects.toMatchObject({code:'INTERNAL_ERROR'});
+    }
+    expect(m.customer).not.toHaveBeenCalled();expect(m.bootstrap).not.toHaveBeenCalled();expect(m.generate).not.toHaveBeenCalled();expect(m.confirmation).not.toHaveBeenCalled();expect(m.delay).not.toHaveBeenCalled();
+    expect(m.rpc.mock.calls.every(([name])=>name.endsWith('_claim_lane'))).toBe(true);
+  });
+  it('continues a confirmation when the policy guard refreshes the enabled rule revision',async()=>{
+    claim.job.workflowId='purchase_confirmation';claim.job.ruleRevision=1;
+    const original=m.rpc.getMockImplementation()!;let refreshed=false;
+    m.rpc.mockImplementation(async(name:string,args:any)=>{
+      if(name.endsWith('_guard')&&!refreshed){refreshed=true;claim.job.ruleRevision=2;}
+      return original(name,args);
+    });
+    expect(await processNextWorkflowJob(new Request('http://127.0.0.1:3000'),'transactional')).toMatchObject({processed:true,state:'accepted'});
+    expect(refreshed).toBe(true);expect(claim.job.ruleRevision).toBe(2);
+    expect(m.confirmation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({customerId:'maya'}),'source-receipt',fetch,expect.anything());
+    for(const mock of [m.bootstrap,m.create,m.getTask,m.advance,m.reasoning,m.generate,m.preview,m.send])expect(mock).not.toHaveBeenCalled();
+  });
+  it.each(['workflowId','customerId','sourceReceiptId','contactId','owner','fence'] as const)('rejects changed guard %s before customer or provider work',async(field)=>{
+    claim.job.workflowId='purchase_confirmation';const original=m.rpc.getMockImplementation()!;
+    m.rpc.mockImplementation(async(name:string,args:any)=>{const result=await original(name,args);if(name.endsWith('_guard'))return field==='owner'?{...result,leaseOwner:'another-owner'}:field==='fence'?{...result,fence:99}:{...result,job:{...result.job,[field]:field==='workflowId'?'personalized_followup':'other-source'}};return result;});
+    await processNextWorkflowJob(new Request('http://127.0.0.1'),'transactional');
+    expect(m.customer).not.toHaveBeenCalled();expect(m.bootstrap).not.toHaveBeenCalled();expect(m.generate).not.toHaveBeenCalled();expect(m.confirmation).not.toHaveBeenCalled();
+  });
+  it('rejects a changed checkpoint classification before model, cards or transactional delivery',async()=>{
+    claim.job.workflowId='purchase_confirmation';const original=m.rpc.getMockImplementation()!;let changed=false;
+    m.rpc.mockImplementation(async(name:string,args:any)=>{const result=await original(name,args);if(name.endsWith('_checkpoint')&&!changed){changed=true;return {...result,job:{...result.job,workflowId:'personalized_followup'}};}return result;});
+    await processNextWorkflowJob(new Request('http://127.0.0.1'),'transactional');
+    expect(m.bootstrap).not.toHaveBeenCalled();expect(m.generate).not.toHaveBeenCalled();expect(m.preview).not.toHaveBeenCalled();expect(m.send).not.toHaveBeenCalled();expect(m.confirmation).not.toHaveBeenCalled();
   });
   it('does no work with no claim, enforces manager controls, and preserves local lookup failures', async () => {
     m.rpc.mockResolvedValueOnce(null);

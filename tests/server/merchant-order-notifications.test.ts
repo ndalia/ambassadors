@@ -20,7 +20,7 @@ function setup(workflowId:'purchase_confirmation'|'personalized_followup'|'shipm
   m.status.mockReturnValue({enabled:true,configured:true}); m.customer.mockResolvedValue({id:'maya',name:'Maya',consented:true});
   m.contact.mockResolvedValue({ id:ids[4], revision:1, purpose:'transactional_and_proactive', botDigest:digest, chatId:'12345' });
   m.rpc.mockImplementation(async (name:string,args:any) => {
-    if(name.endsWith('_claim')) return claim={ notification:{ id:ids[0],customerId:'maya',purchaseFactId:ids[1],workflowId,
+    if(name.endsWith('_claim')||name.endsWith('_claim_lane')) return claim={ notification:{ id:ids[0],customerId:'maya',purchaseFactId:ids[1],workflowId,
       ...(workflowId==='shipment_delay_update'?{sourceDelayId:'66666666-6666-4666-8666-666666666666'}:{}),
       state:'running',step:'preparing',version:1,attempt:1,reasonCode:null,taskId:null,taskVersion:null,reasoningReceiptId:null,deliveryReceiptId:null,createdAt:date,updatedAt:date },
       purchase:workflowId==='shipment_delay_update'?{...fact,occurredAt:new Date(Date.now()-2*86400000).toISOString()}:fact,
@@ -38,6 +38,28 @@ function setup(workflowId:'purchase_confirmation'|'personalized_followup'|'shipm
   m.create.mockResolvedValue(task);m.task.mockResolvedValue(task);m.reasoning.mockResolvedValue(ready);m.preview.mockResolvedValue({productCards:[{productId:'one'}]});m.send.mockResolvedValue({id:ids[3],status:'accepted'});
 }
 describe('merchant order notification worker', () => {
+  it.each([['purchase_confirmation','transactional'],['shipment_delay_update','transactional'],['personalized_followup','recommendation']] as const)('claims %s only in fixed %s lane with stable keys',async(workflow,lane)=>{
+    setup(workflow);const transport=vi.fn(async()=>new Response(JSON.stringify({ok:true,result:{message_id:42,chat:{id:12345}}}),{status:200}));vi.stubGlobal('fetch',transport);
+    expect(await processNextMerchantOrderNotification(lane)).toMatchObject({processed:true,state:'accepted'});
+    expect(m.rpc).toHaveBeenCalledWith('ambassadors_local_merchant_order_claim_lane',{p_owner:expect.any(String),p_lease_seconds:120,p_lane:lane});
+    expect(m.rpc.mock.calls.some(([name])=>name==='ambassadors_local_merchant_order_claim')).toBe(false);
+    if(lane==='transactional')for(const mock of [m.create,m.advance,m.task,m.reasoning,m.generate,m.preview,m.send])expect(mock).not.toHaveBeenCalled();
+    else{expect(m.create).toHaveBeenCalledWith(expect.anything(),{kind:'prepare_recommendations',idempotencyKey:'task-key'});expect(m.send).toHaveBeenCalledWith(expect.any(Request),task.id,{expectedVersion:2,idempotencyKey:'send-key'});}
+  });
+  it('rejects invalid lanes before claim and wrong-lane claims before customer, model or delivery',async()=>{
+    setup('personalized_followup');const transport=vi.fn();vi.stubGlobal('fetch',transport);
+    await expect(processNextMerchantOrderNotification('all' as never)).rejects.toMatchObject({code:'INVALID_INPUT'});expect(m.rpc).not.toHaveBeenCalled();
+    await expect(processNextMerchantOrderNotification('transactional')).rejects.toMatchObject({code:'INTERNAL_ERROR'});
+    expect(m.customer).not.toHaveBeenCalled();for(const mock of [m.create,m.task,m.generate,m.preview,m.send,transport])expect(mock).not.toHaveBeenCalled();
+    expect(m.rpc).toHaveBeenCalledOnce();
+  });
+  it.each(['guard','checkpoint'] as const)('retains the original merchant lane classification across %s',async(step)=>{
+    setup('personalized_followup');const original=m.rpc.getMockImplementation()!;
+    m.rpc.mockImplementation(async(name:string,args:any)=>{const result=await original(name,args);if(name.endsWith('_'+step))return {...result,notification:{...result.notification,workflowId:'purchase_confirmation'}};return result;});
+    await processNextMerchantOrderNotification('recommendation');
+    expect(m.generate).not.toHaveBeenCalled();expect(m.preview).not.toHaveBeenCalled();expect(m.send).not.toHaveBeenCalled();
+    expect(m.rpc.mock.calls.some(([name])=>name.endsWith('_confirmation_reserve'))).toBe(false);
+  });
   it('reserves, rechecks contact and records a transactional confirmation', async () => {
     setup('purchase_confirmation'); const fetchMock=vi.fn(async(_url: string, _init: RequestInit)=>new Response(JSON.stringify({ok:true,result:{message_id:42,chat:{id:12345}}}),{status:200})); vi.stubGlobal('fetch',fetchMock);
     expect(await processNextMerchantOrderNotification()).toEqual({processed:true,state:'accepted'});

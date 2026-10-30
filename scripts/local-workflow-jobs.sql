@@ -447,18 +447,18 @@ begin
     updated_at=clock_timestamp() where id=d.id returning * into d;
   return ambassadors_local_workflow_jobs.delay_delivery_json(d,false);
 end $$;
-create or replace function public.ambassadors_local_workflow_jobs_claim(p_owner uuid,p_lease_seconds integer default 120)
+create or replace function ambassadors_local_workflow_jobs.claim(p_owner uuid,p_lease_seconds integer,p_lane text)
 returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
 declare j ambassadors_local_workflow_jobs.jobs%rowtype;ambiguous boolean;rr ambassadors_local_reasoning.receipts%rowtype;linked uuid;data jsonb;proven boolean;
 begin
-  if p_owner is null or p_lease_seconds not between 30 and 180 then raise exception 'INVALID_INPUT'; end if;
+  if p_owner is null or p_lease_seconds is null or p_lease_seconds not between 30 and 180 or p_lane is null or p_lane not in ('all','transactional','recommendation') then raise exception 'INVALID_INPUT'; end if;
   if not coalesce((select enabled from ambassadors_local_workflow_jobs.config where id),false) then return null; end if;
-  for j in select * from ambassadors_local_workflow_jobs.jobs where state='queued' and (contact_id is null or contact_revision is null or contact_purpose is null) for update skip locked loop
+  for j in select * from ambassadors_local_workflow_jobs.jobs where (p_lane='all' or (p_lane='transactional' and workflow_id in ('purchase_confirmation','shipment_delay_update')) or (p_lane='recommendation' and workflow_id in ('personalized_followup','shipment_recovery_offer'))) and state='queued' and (contact_id is null or contact_revision is null or contact_purpose is null) for update skip locked loop
     update ambassadors_local_workflow_jobs.jobs set state='skipped',step='done',reason_code='CONTACT_UNBOUND',reason='This queued workflow has no durable Telegram contact binding.',version=version+1,updated_at=clock_timestamp() where id=j.id returning * into j;
     perform ambassadors_local_workflow_jobs.event(j,'skipped',j.reason);
   end loop;
-  for j in select * from ambassadors_local_workflow_jobs.jobs where (state='running' and lease_until<=clock_timestamp())
-    or (state='needs_attention' and reason_code='EXPIRED_PROVIDER_STEP') order by (state='running') desc,recovery_checked_at nulls first,created_at for update skip locked limit 25 loop
+  for j in select * from ambassadors_local_workflow_jobs.jobs where (p_lane='all' or (p_lane='transactional' and workflow_id in ('purchase_confirmation','shipment_delay_update')) or (p_lane='recommendation' and workflow_id in ('personalized_followup','shipment_recovery_offer'))) and ((state='running' and lease_until<=clock_timestamp())
+    or (state='needs_attention' and reason_code='EXPIRED_PROVIDER_STEP')) order by (state='running') desc,recovery_checked_at nulls first,created_at for update skip locked limit 25 loop
     data:=j.checkpoint_data;proven:=ambassadors_local_workflow_jobs.delivery_proven(j);
     if j.state='running' then perform ambassadors_local_workflow_jobs.event(j,'lease_expired','Worker lease expired.'); end if;
     if proven then
@@ -498,12 +498,22 @@ begin
       where id=j.id returning * into j;
     perform ambassadors_local_workflow_jobs.event(j,case when proven then 'accepted' when ambiguous then 'needs_attention' else 'queued' end,j.reason);
   end loop;
-  select * into j from ambassadors_local_workflow_jobs.jobs where state='queued' order by case workflow_id when 'purchase_confirmation' then 0 else 1 end,created_at,id for update skip locked limit 1;
+  select * into j from ambassadors_local_workflow_jobs.jobs where (p_lane='all' or (p_lane='transactional' and workflow_id in ('purchase_confirmation','shipment_delay_update')) or (p_lane='recommendation' and workflow_id in ('personalized_followup','shipment_recovery_offer'))) and state='queued' order by case workflow_id when 'purchase_confirmation' then 0 else 1 end,created_at,id for update skip locked limit 1;
   if not found then return null; end if;
   update ambassadors_local_workflow_jobs.jobs set state='running',lease_owner=p_owner,lease_until=clock_timestamp()+make_interval(secs=>p_lease_seconds),
     fence=fence+1,version=version+1,attempt=attempt+1,updated_at=clock_timestamp(),reason_code=null,reason=null where id=j.id returning * into j;
   perform ambassadors_local_workflow_jobs.event(j,'claimed','Worker claimed the next durable checkpoint.');
   return ambassadors_local_workflow_jobs.context(j);
+end $$;
+create or replace function public.ambassadors_local_workflow_jobs_claim(p_owner uuid,p_lease_seconds integer default 120)
+returns jsonb language sql security invoker set search_path=pg_catalog,public as $$
+ select ambassadors_local_workflow_jobs.claim(p_owner,p_lease_seconds,'all');
+$$;
+create or replace function public.ambassadors_local_workflow_jobs_claim_lane(p_owner uuid,p_lease_seconds integer,p_lane text)
+returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
+begin
+ if p_lane is null or p_lane not in ('transactional','recommendation') then raise exception 'INVALID_INPUT';end if;
+ return ambassadors_local_workflow_jobs.claim(p_owner,p_lease_seconds,p_lane);
 end $$;
 create or replace function public.ambassadors_local_workflow_job_guard(p_id uuid,p_owner uuid,p_fence bigint,p_effect text default null)
 returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$

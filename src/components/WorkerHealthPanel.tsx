@@ -1,13 +1,14 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import type { WorkerHealth, WorkerQueueId } from '@/contracts';
+import type { WorkerDispatchId, WorkerHealth, WorkerQueueId } from '@/contracts';
 import { errorMessage } from '@/lib/api-client';
 import { getWorkerHealth } from '@/lib/client/worker-health';
 import { useDemoSession } from './DemoSessionProvider';
 import styles from './WorkerHealthPanel.module.css';
 
 const queueNames: Record<WorkerQueueId, string> = { purchase_workflow: 'Purchase workflows', customer_reply: 'Customer replies', recommendation_refresh: 'Recommendation refreshes', merchant_order: 'Merchant orders', manual_experience: 'Manual experiences' };
+const dispatchNames: Record<WorkerDispatchId, string> = { ...queueNames, purchase_transactional: 'Checkout · order updates', purchase_recommendation: 'Checkout · recommendations', merchant_transactional: 'Store · order updates', merchant_recommendation: 'Store · recommendations' };
 const statusLabels: Record<WorkerHealth['status'], string> = { disabled: 'Disabled', unknown: 'No heartbeat recorded', reporting: 'Worker reporting', stale: 'Heartbeat overdue' };
 function timestamp(value: string | null) { return value ? <time dateTime={value}>{new Date(value).toLocaleString()}</time> : 'Not observed'; }
 
@@ -43,8 +44,8 @@ export function WorkerHealthPanel() {
     {snapshot && <>
       <dl className={styles.facts}><div><dt>{current?.error ? 'Last reported status' : 'Process status'}</dt><dd>{snapshot.status}</dd></div><div><dt>Worker configured</dt><dd>{snapshot.enabled ? 'Enabled' : 'Disabled'}</dd></div><div><dt>Active processes</dt><dd>{snapshot.activeProcesses}</dd></div><div><dt>Last heartbeat</dt><dd>{timestamp(snapshot.lastSeenAt)}</dd></div><div><dt>Snapshot as of</dt><dd>{timestamp(snapshot.asOf)}</dd></div></dl>
       <p>Reporting means a process heartbeat was observed within {snapshot.heartbeatTtlSeconds} seconds. It does not establish dispatch progress, delivery, or successful fulfillment.</p>
-      <div className={styles.dispatch}><strong>Last dispatch observation</strong>{snapshot.lastDispatch ? <p>{queueNames[snapshot.lastDispatch.queue]} · {snapshot.lastDispatch.outcome}{snapshot.lastDispatch.errorCode ? ' · ' + snapshot.lastDispatch.errorCode : ''} · {timestamp(snapshot.lastDispatch.observedAt)}</p> : <p>No dispatch observation recorded.</p>}<small>Processed means work was claimed or handled, not that fulfillment succeeded.</small></div>
-      <div className={styles.tableScroll} role="region" aria-label="Worker queue facts, scroll horizontally" tabIndex={0}><table><caption>Raw queue facts · expired leases are included in running. Needs attention includes released requests whose earlier outcomes remain unresolved.</caption><thead><tr><th scope="col">Queue</th><th scope="col">Enabled</th><th scope="col">Queued</th><th scope="col">Running</th><th scope="col">Expired leases</th><th scope="col">Needs attention</th><th scope="col">Oldest queued</th></tr></thead><tbody>{snapshot.queues.map((queue) => <tr key={queue.id}><th scope="row">{queueNames[queue.id]}</th><td>{queue.enabled ? 'Yes' : 'No'}</td><td>{queue.queued}</td><td>{queue.running}</td><td>{queue.expiredLeases}</td><td>{queue.needsAttention}</td><td>{queue.oldestQueuedAt ? timestamp(queue.oldestQueuedAt) : queue.queued === 0 ? 'No waiting work' : 'Unknown'}</td></tr>)}</tbody></table></div>
+      <div className={styles.dispatch}><strong>Last dispatch observation</strong>{snapshot.lastDispatch ? <p>{dispatchNames[snapshot.lastDispatch.queue]} · {snapshot.lastDispatch.outcome}{snapshot.lastDispatch.errorCode ? ' · ' + snapshot.lastDispatch.errorCode : ''} · {timestamp(snapshot.lastDispatch.observedAt)}</p> : <p>No dispatch observation recorded.</p>}<small>Processed means work was claimed or handled, not that fulfillment succeeded. This observation covers one dispatch.</small></div>
+      <div className={styles.tableScroll} role="region" aria-label="Worker queue facts, scroll horizontally" tabIndex={0}><table><caption>Raw queue facts · expired leases are included in running. Purchase workflows and Merchant orders aggregate their order-update and recommendation dispatches. Needs attention includes released requests whose earlier outcomes remain unresolved.</caption><thead><tr><th scope="col">Queue</th><th scope="col">Enabled</th><th scope="col">Queued</th><th scope="col">Running</th><th scope="col">Expired leases</th><th scope="col">Needs attention</th><th scope="col">Oldest queued</th></tr></thead><tbody>{snapshot.queues.map((queue) => <tr key={queue.id}><th scope="row">{queueNames[queue.id]}</th><td>{queue.enabled ? 'Yes' : 'No'}</td><td>{queue.queued}</td><td>{queue.running}</td><td>{queue.expiredLeases}</td><td>{queue.needsAttention}</td><td>{queue.oldestQueuedAt ? timestamp(queue.oldestQueuedAt) : queue.queued === 0 ? 'No waiting work' : 'Unknown'}</td></tr>)}</tbody></table></div>
     </>}
   </section>;
 }
