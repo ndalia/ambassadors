@@ -18,7 +18,7 @@ const review = z.object({ version: z.union([z.literal(0), z.literal(1)]), status
   blockedReason: z.enum(['MANAGER_REQUIRED', 'OUTCOME_KNOWN', 'ALREADY_ACKNOWLEDGED', 'NOT_UNCERTAIN']).nullable() });
 const item = z.object({ sourceKind: automationSourceKind, sourceId: z.uuid(), sourceVersion: z.number().int().nonnegative().safe(), customerId: id, customerName: z.string().min(1).max(160),
   reviewPhase: phase, reviewHistory: z.array(receipt).max(3),
-  workflowId: z.enum(['purchase_confirmation', 'personalized_followup', 'shipment_recovery_offer', 'recommendation_refresh', 'customer_experience']),
+  workflowId: z.enum(['purchase_confirmation', 'personalized_followup', 'shipment_recovery_offer', 'shipment_delay_update', 'recommendation_refresh', 'customer_experience']),
   state: z.enum(['queued', 'running', 'accepted', 'skipped', 'failed', 'needs_attention', 'cancelled']), effectiveOutcome: z.enum(['accepted', 'failed']).nullable(),
   step: z.enum(['queued', 'preparing', 'reasoning', 'delivery', 'done']), attempt: z.number().int().nonnegative().safe().nullable(), reasonCode: z.string().max(80).nullable(),
   taskId: z.uuid().nullable(), taskVersion: z.number().int().nonnegative().nullable(), reasoningReceiptId: z.uuid().nullable(), deliveryReceiptId: z.uuid().nullable(), createdAt: timestamp, updatedAt: timestamp, review });

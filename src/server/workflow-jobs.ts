@@ -8,11 +8,13 @@ import * as agents from './agents/customer-agent';
 import { generateTaskReasoning, getOptionalTaskReasoning } from './agents/task-reasoning';
 import { createLocalOutreachTelegramService } from './notifications/local-outreach-telegram';
 import { sendRecoveryOfferTelegram } from './notifications/recovery-offer-telegram';
+import { sendShipmentDelayTelegram } from './notifications/shipment-delay-telegram';
 import { resolveTelegramContact } from './notifications/telegram-contacts';
 import { reservePurchaseWorkflow, authorizePurchaseWorkflow, settlePurchaseWorkflow, sendPurchaseConfirmation } from './workflows';
 
 type Checkpoint = { taskId?: string; taskVersion?: number; reasoningReceiptId?: string; reasoningReady?: boolean;
   deliveryReceiptId?: string; requiredCardCount?: number; requiredProductIds?: string[]; workflowReceiptId?: string;
+  delay?: { customerFirstName: string; originalProductName: string };
   recovery?: { customerFirstName: string; originalProductName: string; offerProductId: string; offerProductName: string;
     priceCents: number; catalogPriceCents: number; expiresAt: string } };
 type JobWithContact = WorkflowJob & { contactId?: string | null; contactRevision?: number | null; contactPurpose?: string | null };
@@ -81,7 +83,7 @@ export async function processNextWorkflowJob(_request: Request): Promise<{ proce
       return { processed: true, jobId: id, state: claim.job.state };
     }
     const principal: Principal = { actorId: customer.id, customerId: customer.id, role: 'customer', orgId: ORG_ID, expiresAt: Date.now() + 3600000 };
-    const contactIntent = claim.job.workflowId === 'purchase_confirmation' ? 'transactional' : 'proactive';
+    const contactIntent = ['purchase_confirmation', 'shipment_delay_update'].includes(claim.job.workflowId) ? 'transactional' : 'proactive';
     const contactPurpose: 'transactional' | 'transactional_and_proactive' | null = claim.job.contactPurpose === 'transactional' || claim.job.contactPurpose === 'transactional_and_proactive'
       ? claim.job.contactPurpose : null;
     const expectedContact = claim.job.contactId && claim.job.contactRevision && contactPurpose
@@ -98,6 +100,33 @@ export async function processNextWorkflowJob(_request: Request): Promise<{ proce
       }
       return contact;
     };
+    if (claim.job.workflowId === 'shipment_delay_update') {
+      await checkpoint('preparing');
+      await guard('delivery');
+      const delay = claim.data.delay;
+      if (!delay || !claim.job.sourceCaseId || claim.job.sourceReportVersion !== 1) {
+        await checkpoint('done', {}, 'skipped', 'REPORT_SOURCE_UNAVAILABLE', 'The original shipment-delay report is unavailable.');
+        return { processed: true, jobId: id, state: claim.job.state };
+      }
+      let outcome;
+      try {
+        outcome = await sendShipmentDelayTelegram({ ...delay, jobId: id, owner, fence, caseId: claim.job.sourceCaseId,
+          reportVersion: 1, customerId: claim.job.customerId, ...expectedContact }, { beforeEffect: () => guard('delivery') });
+      } catch (error) {
+        if (error instanceof AppError && ['CONSENT_REQUIRED', 'NOT_CONFIGURED'].includes(error.code)) {
+          await checkpoint('done', {}, 'skipped', error.code === 'NOT_CONFIGURED' ? 'WORKFLOW_DISABLED' : 'POLICY_BLOCKED',
+            'Current transport or customer contact policy prevented the shipment-delay update.');
+          return { processed: true, jobId: id, state: claim.job.state };
+        }
+        throw error;
+      }
+      await guard();
+      if (outcome.status === 'accepted') await checkpoint('done', { deliveryReceiptId: outcome.id }, 'accepted');
+      else await checkpoint('done', { deliveryReceiptId: outcome.id }, 'needs_attention',
+        outcome.status === 'failed' ? 'DELIVERY_FAILED' : 'DELIVERY_UNVERIFIED',
+        'The shipment-delay update has no verified provider acceptance; automatic replay is blocked.');
+      return { processed: true, jobId: id, state: claim.job.state };
+    }
     const origin = process.env.AMBASSADORS_APP_ORIGIN!;
     const url = new URL(origin);
     const request = new Request(`${origin}/api/v1/workflow-jobs`, { method: 'POST', headers: { host: url.host, origin } });
@@ -152,7 +181,7 @@ export async function processNextWorkflowJob(_request: Request): Promise<{ proce
       if (outcome.status === 'accepted') await checkpoint('done', { deliveryReceiptId: outcome.id }, 'accepted');
       else if (outcome.status === 'failed') await checkpoint('done', { deliveryReceiptId: outcome.id }, 'needs_attention', 'DELIVERY_FAILED', 'The recovery notification was refused by Telegram; automatic replay is blocked.');
       else await checkpoint('done', { deliveryReceiptId: outcome.id }, 'needs_attention', 'DELIVERY_UNVERIFIED', 'Recovery notification acceptance is unresolved; automatic replay is blocked.');
-    } else {
+    } else if (claim.job.workflowId === 'personalized_followup') {
       await checkpoint('preparing');
       await agents.bootstrap(principal, `${key}-agent`);
       let task = claim.data.taskId ? await agents.getTask(principal, claim.data.taskId)
@@ -200,6 +229,8 @@ export async function processNextWorkflowJob(_request: Request): Promise<{ proce
       await guard();
       if (result.status === 'accepted') await checkpoint('done', { deliveryReceiptId: result.id }, 'accepted');
       else await checkpoint('done', { deliveryReceiptId: result.id }, 'needs_attention', 'DELIVERY_UNVERIFIED', 'Some required messages lack verified acceptance; automatic repetition is blocked.');
+    } else {
+      await checkpoint('done', {}, 'failed', 'UNSUPPORTED_WORKFLOW', 'This worker does not support the queued workflow kind.');
     }
     return { processed: true, jobId: id, state: claim.job.state };
   } catch (error) {

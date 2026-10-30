@@ -1,16 +1,18 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-const m = vi.hoisted(() => ({ rpc: vi.fn(), customer: vi.fn(), bootstrap: vi.fn(), create: vi.fn(), getTask: vi.fn(), advance: vi.fn(), reasoning: vi.fn(), generate: vi.fn(), send: vi.fn(), preview: vi.fn(), config: vi.fn(), reserve: vi.fn(), authorize: vi.fn(), settle: vi.fn(), confirmation: vi.fn(), recovery: vi.fn(), resolveContact: vi.fn() }));
+const m = vi.hoisted(() => ({ rpc: vi.fn(), customer: vi.fn(), bootstrap: vi.fn(), create: vi.fn(), getTask: vi.fn(), advance: vi.fn(), reasoning: vi.fn(), generate: vi.fn(), send: vi.fn(), preview: vi.fn(), config: vi.fn(), reserve: vi.fn(), authorize: vi.fn(), settle: vi.fn(), confirmation: vi.fn(), recovery: vi.fn(), delay: vi.fn(), resolveContact: vi.fn() }));
 vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', isDbConfigured: () => true, rpc: m.rpc }));
 vi.mock('../../src/server/repositories/reads', () => ({ getCustomer: m.customer }));
 vi.mock('../../src/server/agents/customer-agent', () => ({ bootstrap: m.bootstrap, createTask: m.create, getTask: m.getTask, advanceTask: m.advance }));
 vi.mock('../../src/server/agents/task-reasoning', () => ({ getOptionalTaskReasoning: m.reasoning, generateTaskReasoning: m.generate }));
 vi.mock('../../src/server/notifications/local-outreach-telegram', () => ({ createLocalOutreachTelegramService: () => ({ getStatus: m.config, getPreview: m.preview, send: m.send }) }));
 vi.mock('../../src/server/notifications/recovery-offer-telegram', () => ({ sendRecoveryOfferTelegram: m.recovery }));
+vi.mock('../../src/server/notifications/shipment-delay-telegram', () => ({ sendShipmentDelayTelegram: m.delay }));
 vi.mock('../../src/server/notifications/telegram-contacts', () => ({ resolveTelegramContact: m.resolveContact }));
 vi.mock('../../src/server/workflows', () => ({ reservePurchaseWorkflow: m.reserve, authorizePurchaseWorkflow: m.authorize, settlePurchaseWorkflow: m.settle, sendPurchaseConfirmation: m.confirmation }));
 import { processNextWorkflowJob, controlWorkflowJob, getPurchaseDispatch } from '../../src/server/workflow-jobs';
+import { AppError } from '../../src/server/errors';
 const customer = { actorId: 'maya', customerId: 'maya', role: 'customer' as const, orgId: 'northline' as const, expiresAt: Date.now() + 60000 };
 const base = { id: 'job-id', customerId: 'maya', workflowId: 'personalized_followup', sourceReceiptId: 'source-receipt', state: 'running',
   contactId: '00000000-0000-4000-8000-000000000001', contactRevision: 1, contactPurpose: 'transactional_and_proactive' };
@@ -41,6 +43,7 @@ beforeEach(() => {
   m.authorize.mockResolvedValue(true); m.send.mockResolvedValue({ id: 'telegram-receipt', status: 'accepted' });
   m.confirmation.mockResolvedValue({ status: 'accepted', receiptId: 'confirmation-receipt' });
   m.recovery.mockResolvedValue({ id: 'recovery-delivery', status: 'accepted' });
+  m.delay.mockResolvedValue({ id: 'delay-delivery', status: 'accepted' });
 });
 afterEach(() => vi.unstubAllEnvs());
 describe('durable purchase worker composition', () => {
@@ -90,6 +93,66 @@ describe('durable purchase worker composition', () => {
       offerProductName: 'Soft Knit Cardigan', priceCents: 9000, catalogPriceCents: 10000, expiresAt: '2026-10-29T12:00:00Z' } };
     expect((await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).state).toBe('skipped');
     expect(m.recovery).not.toHaveBeenCalled();
+  });
+  it('delivers a shipment-delay update from original report context without agents, models or offers', async () => {
+    claim.job = { ...claim.job, workflowId: 'shipment_delay_update', sourceCaseId: 'case-id', sourceReportVersion: 1, contactPurpose: 'transactional' };
+    claim.data = { delay: { customerFirstName: 'Maya', originalProductName: 'Original Trench' } };
+    vi.stubEnv('OPENAI_API_KEY', ''); vi.stubEnv('AMBASSADORS_RECOVERY_OFFERS_ENABLED', 'false');
+    expect((await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).state).toBe('accepted');
+    expect(m.delay).toHaveBeenCalledWith({ jobId: 'job-id', owner: expect.any(String), fence: 1, caseId: 'case-id', reportVersion: 1,
+      customerId: 'maya', customerFirstName: 'Maya', originalProductName: 'Original Trench',
+      contactId: base.contactId, contactRevision: 1, contactPurpose: 'transactional' }, expect.objectContaining({ beforeEffect: expect.any(Function) }));
+    expect(m.bootstrap).not.toHaveBeenCalled(); expect(m.create).not.toHaveBeenCalled(); expect(m.getTask).not.toHaveBeenCalled();
+    expect(m.generate).not.toHaveBeenCalled(); expect(m.reasoning).not.toHaveBeenCalled(); expect(m.recovery).not.toHaveBeenCalled();
+    expect(m.send).not.toHaveBeenCalled(); expect(m.reserve).not.toHaveBeenCalled(); expect(m.config).not.toHaveBeenCalled();
+    expect(m.rpc).toHaveBeenCalledWith('ambassadors_local_workflow_job_checkpoint', expect.objectContaining({ p_state: 'accepted', p_data: { deliveryReceiptId: 'delay-delivery' } }));
+  });
+  it.each(['CONSENT_REQUIRED', 'NOT_CONFIGURED'])('makes a policy-disabled delay notice visibly skipped: %s', async code => {
+    claim.job = { ...claim.job, workflowId: 'shipment_delay_update', sourceCaseId: 'case-id', sourceReportVersion: 1 };
+    claim.data = { delay: { customerFirstName: 'Maya', originalProductName: 'Original Trench' } };
+    m.delay.mockRejectedValueOnce(new AppError(code, 'Current contact or transport policy blocks delivery.'));
+    expect((await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).state).toBe('skipped');
+    expect(m.generate).not.toHaveBeenCalled(); expect(m.bootstrap).not.toHaveBeenCalled();
+  });
+  it.each(['failed', 'unknown'])('keeps a delay %s outcome for review without generating a recommendation fallback', async status => {
+    claim.job = { ...claim.job, workflowId: 'shipment_delay_update', sourceCaseId: 'case-id', sourceReportVersion: 1 };
+    claim.data = { delay: { customerFirstName: 'Maya', originalProductName: 'Original Trench' } };
+    m.delay.mockResolvedValueOnce({ id: 'delay-delivery', status });
+    expect((await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).state).toBe('needs_attention');
+    expect(m.rpc).toHaveBeenCalledWith('ambassadors_local_workflow_job_checkpoint', expect.objectContaining({ p_data: { deliveryReceiptId: 'delay-delivery' },
+      p_reason_code: status === 'failed' ? 'DELIVERY_FAILED' : 'DELIVERY_UNVERIFIED' }));
+    expect(m.bootstrap).not.toHaveBeenCalled(); expect(m.generate).not.toHaveBeenCalled();
+  });
+  it.each(['missing case', 'wrong report version', 'missing original context'])('skips a delay job with %s before sending', async invalid => {
+    claim.job = { ...claim.job, workflowId: 'shipment_delay_update', sourceCaseId: 'case-id', sourceReportVersion: 1 };
+    claim.data = { delay: { customerFirstName: 'Maya', originalProductName: 'Original Trench' } };
+    if (invalid === 'missing case') delete claim.job.sourceCaseId;
+    if (invalid === 'wrong report version') claim.job.sourceReportVersion = 2;
+    if (invalid === 'missing original context') delete claim.data.delay;
+    expect((await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).state).toBe('skipped');
+    expect(m.delay).not.toHaveBeenCalled(); expect(m.bootstrap).not.toHaveBeenCalled();
+  });
+  it('retains wrapper cancellation after a late accepted delay outcome', async () => {
+    claim.job = { ...claim.job, workflowId: 'shipment_delay_update', sourceCaseId: 'case-id', sourceReportVersion: 1 };
+    claim.data = { delay: { customerFirstName: 'Maya', originalProductName: 'Original Trench' } };
+    m.delay.mockImplementationOnce(async (_input, hooks) => {
+      await hooks.beforeEffect(); claim.job.state = 'cancelled'; return { id: 'accepted-delay-evidence', status: 'accepted' };
+    });
+    expect((await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).state).toBe('cancelled');
+    expect(m.rpc.mock.calls.some(([name, args]) => name.endsWith('_checkpoint') && args.p_state === 'accepted')).toBe(false);
+  });
+  it('reconciles accepted delay proof before current customer policy or any provider path', async () => {
+    claim.job.workflowId = 'shipment_delay_update';
+    m.rpc.mockImplementation(async (name: string) => name.endsWith('_claim') ? claim : { ...claim, job: { ...claim.job, state: 'accepted' } });
+    expect((await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).state).toBe('accepted');
+    expect(m.customer).not.toHaveBeenCalled(); expect(m.delay).not.toHaveBeenCalled(); expect(m.bootstrap).not.toHaveBeenCalled();
+  });
+  it('fails closed for an unknown workflow kind before any agent or model call', async () => {
+    claim.job.workflowId = 'future_unrecognized_workflow';
+    expect((await processNextWorkflowJob(new Request('http://127.0.0.1:3000'))).state).toBe('failed');
+    expect(m.rpc).toHaveBeenCalledWith('ambassadors_local_workflow_job_checkpoint', expect.objectContaining({ p_state: 'failed', p_reason_code: 'UNSUPPORTED_WORKFLOW' }));
+    expect(m.bootstrap).not.toHaveBeenCalled(); expect(m.create).not.toHaveBeenCalled(); expect(m.generate).not.toHaveBeenCalled();
+    expect(m.getTask).not.toHaveBeenCalled(); expect(m.send).not.toHaveBeenCalled(); expect(m.delay).not.toHaveBeenCalled();
   });
   it('does no work with no claim, enforces manager controls, and preserves local lookup failures', async () => {
     m.rpc.mockResolvedValueOnce(null);

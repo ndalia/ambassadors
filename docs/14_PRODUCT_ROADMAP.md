@@ -714,3 +714,40 @@ a nonexistent source, confirmed anon/authenticated cannot execute either RPC,
 and confirmed service-role receipt UPDATE/DELETE are denied. The new receipt
 table remains empty. Existing delivered cards are unchanged; this cycle did not
 send a new Telegram card or verify a phone interaction with the new control.
+
+PR #83 merged normally as 3396589. The original local checkout matches that
+revision and its health endpoint returned 200. All 23 table fingerprints also
+stayed unchanged through source synchronization. GitHub CI job 123811548182 did
+not start because of the account payment/spending restriction; no billing or
+repository-protection setting was changed. No hosted rollout is verified.
+
+## Cycle 36 — shipment support independent of promotional offers
+
+An Operator's first recorded shipment delay should create one factual order
+update, including for a customer who permits order updates only. Personalized
+discounted alternatives remain a separate manager-approved proactive workflow.
+The accepted notice should support a correctly attributed customer reply and
+human response through the existing inbox. The implementation is complete;
+guarded local rollout is pending.
+
+The approved design uses an atomic new-case trigger with no historical backfill,
+an immutable original report fact, an explicit transactional job kind, a plain
+sender and separately persisted delivery evidence. Current consent, contact/bot
+binding and messaging choices govern fresh effects. Retries preserve known
+acceptance, block unknown resends and cannot create another notice from report
+replay. Verification will use mocked providers and disposable canonical storage;
+no new live delay report or phone delivery is needed.
+
+Combined Node 24 verification passed 1,671 tests with 109 environment-dependent
+skips, production build, sequential typecheck and diff check. Independent Astra
+reviews cleared the frozen TypeScript/UI and final SQL integration.
+
+Canonical disposable verification passed seven real blocking two-connection
+races, concurrent/new/existing report behavior, atomic event-failure rollback,
+source immutability and NULL-version denial, reinstall without backfill, later
+real offer proposal/approval versions, current policy/contact/bot boundaries,
+late accepted evidence and exact reply/operator-response threading after wrapper
+cancellation. Canonical reset clears the new private evidence. A negative control
+reproduced the original guard rejecting its own newly reserved send; the fixed
+same-attempt guard sequence then passed. No agent task, model receipt or provider
+call was created by this verification, and the disposable database was removed.
