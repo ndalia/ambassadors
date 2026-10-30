@@ -4,9 +4,10 @@ import type { Principal } from '../auth';
 import { isDbConfigured, ORG_ID, rpc } from '../db';
 import { AppError } from '../errors';
 import { id, idempotencyKey } from '../validation';
+import { telegramRecommendationDispositionSchema } from './telegram-feedback';
 
 export const automationSourceKind = z.enum(['purchase_workflow', 'telegram_refresh', 'merchant_notification', 'manual_experience']);
-export const automationReviewFilter = z.enum(['unreviewed', 'reviewed', 'all']);
+export const automationReviewFilter = z.enum(['unreviewed', 'reviewed', 'all', 'blocked_requests']);
 export const automationReviewInput = z.object({ expectedSourceVersion: z.number().int().positive().max(2_147_483_647),
   expectedReviewVersion: z.literal(0), notes: z.string().trim().min(10).max(2000), idempotencyKey }).strict();
 const timestamp = z.string().datetime({ offset: true });
@@ -16,13 +17,15 @@ const receipt = z.object({ id: z.uuid(), sourceKind: automationSourceKind, sourc
 const review = z.object({ version: z.union([z.literal(0), z.literal(1)]), status: z.enum(['unreviewed', 'acknowledged']), receiptId: z.uuid().nullable(),
   notes: z.string().min(10).max(2000).nullable(), reviewedBy: id.nullable(), reviewedAt: timestamp.nullable(), canAcknowledge: z.boolean(),
   blockedReason: z.enum(['MANAGER_REQUIRED', 'OUTCOME_KNOWN', 'ALREADY_ACKNOWLEDGED', 'NOT_UNCERTAIN']).nullable() });
+const freshRequest = z.object({ expiresAt: timestamp, disposition: telegramRecommendationDispositionSchema.nullable(), canRelease: z.boolean(),
+  releaseBlockedReason: z.enum(['MANAGER_REQUIRED', 'OUTCOME_ACCEPTED', 'NOT_UNCERTAIN', 'LIVE_LEASE', 'ALREADY_RELEASED']).nullable() }).strict();
 const item = z.object({ sourceKind: automationSourceKind, sourceId: z.uuid(), sourceVersion: z.number().int().nonnegative().safe(), customerId: id, customerName: z.string().min(1).max(160),
   reviewPhase: phase, reviewHistory: z.array(receipt).max(3),
   workflowId: z.enum(['purchase_confirmation', 'personalized_followup', 'shipment_recovery_offer', 'shipment_delay_update', 'recommendation_refresh', 'customer_experience']),
   state: z.enum(['queued', 'running', 'accepted', 'skipped', 'failed', 'needs_attention', 'cancelled']), effectiveOutcome: z.enum(['accepted', 'failed']).nullable(),
   step: z.enum(['queued', 'preparing', 'reasoning', 'delivery', 'done']), attempt: z.number().int().nonnegative().safe().nullable(), reasonCode: z.string().max(80).nullable(),
-  taskId: z.uuid().nullable(), taskVersion: z.number().int().nonnegative().nullable(), reasoningReceiptId: z.uuid().nullable(), deliveryReceiptId: z.uuid().nullable(), createdAt: timestamp, updatedAt: timestamp, review });
-const list = z.object({ customerId: id.nullable(), filter: automationReviewFilter, counts: z.object({ needsReview: z.number().int().nonnegative().safe(), reviewedAttention: z.number().int().nonnegative().safe(), activity: z.number().int().nonnegative().safe() }),
+  taskId: z.uuid().nullable(), taskVersion: z.number().int().nonnegative().nullable(), reasoningReceiptId: z.uuid().nullable(), deliveryReceiptId: z.uuid().nullable(), createdAt: timestamp, updatedAt: timestamp, freshRequest: freshRequest.nullish(), review });
+const list = z.object({ customerId: id.nullable(), filter: automationReviewFilter, counts: z.object({ needsReview: z.number().int().nonnegative().safe(), reviewedAttention: z.number().int().nonnegative().safe(), activity: z.number().int().nonnegative().safe(), blockedRequests: z.number().int().nonnegative().safe().optional() }),
   total: z.number().int().nonnegative().safe(), limit: z.literal(50), items: z.array(item).max(50) });
 function access(principal: Principal, mutation = false) {
   if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Automation reviews require the local workspace.');
@@ -31,6 +34,16 @@ function access(principal: Principal, mutation = false) {
 function verify<T>(schema: z.ZodType<T>, value: unknown): T { const parsed = schema.safeParse(value); if (!parsed.success) throw new AppError('INTERNAL_ERROR', 'The automation review could not be verified.'); return parsed.data; }
 function verifyItem(value: AutomationReviewItem, principal: Principal): AutomationReviewItem {
   const r = value.review;
+  const fresh = value.freshRequest;
+  const releaseReason = value.effectiveOutcome === 'accepted' ? 'OUTCOME_ACCEPTED' : fresh?.disposition ? 'ALREADY_RELEASED'
+    : value.state !== 'needs_attention' ? 'NOT_UNCERTAIN' : principal.role !== 'manager' ? 'MANAGER_REQUIRED' : null;
+  if (fresh && (value.sourceKind !== 'telegram_refresh' || value.workflowId !== 'recommendation_refresh'
+    || fresh.disposition && (fresh.disposition.commandId !== value.sourceId || fresh.disposition.customerId !== value.customerId || fresh.disposition.originalVersion >= value.sourceVersion)
+    || fresh.canRelease !== (fresh.releaseBlockedReason === null)
+    || fresh.canRelease && (principal.role !== 'manager' || value.state !== 'needs_attention' || value.effectiveOutcome === 'accepted' || fresh.disposition !== null)
+    || (releaseReason !== null ? fresh.releaseBlockedReason !== releaseReason : fresh.releaseBlockedReason !== null && fresh.releaseBlockedReason !== 'LIVE_LEASE'))) {
+    throw new AppError('INTERNAL_ERROR', 'The fresh recommendation request could not be verified.');
+  }
   const current = value.reviewHistory.find(entry => entry.reviewPhase === value.reviewPhase);
   if ((value.sourceKind === 'telegram_refresh') !== (value.workflowId === 'recommendation_refresh')
     || (value.sourceKind === 'manual_experience') !== (value.workflowId === 'customer_experience')
@@ -51,7 +64,12 @@ export async function listAutomationReviews(principal: Principal, customerId?: s
   access(principal); const customer = customerId === undefined ? null : id.parse(customerId); const selected = automationReviewFilter.parse(filter);
   const result = verify(list, await rpc('ambassadors_local_automation_reviews_list', { p_org: ORG_ID, p_actor: principal.actorId, p_customer: customer, p_filter: selected }));
   if (result.customerId !== customer || result.filter !== selected || result.items.length > result.total || result.items.some(row => customer !== null && row.customerId !== customer)) throw new AppError('INTERNAL_ERROR', 'The automation review list could not be verified.');
-  result.items.forEach(row => verifyItem(row, principal)); return result;
+  result.items.forEach(row => verifyItem(row, principal));
+  if (selected === 'blocked_requests' && (result.counts.blockedRequests !== undefined && result.total !== result.counts.blockedRequests
+    || result.items.some(row => !row.freshRequest || row.state !== 'needs_attention' || row.effectiveOutcome === 'accepted' || row.freshRequest.disposition !== null))) {
+    throw new AppError('INTERNAL_ERROR', 'The blocked recommendation requests could not be verified.');
+  }
+  return result;
 }
 export async function getAutomationReview(principal: Principal, sourceKind: AutomationSourceKind, sourceId: string): Promise<AutomationReviewItem> {
   access(principal); const kind = automationSourceKind.parse(sourceKind); const source = z.uuid().parse(sourceId);

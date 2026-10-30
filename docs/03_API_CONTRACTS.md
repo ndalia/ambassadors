@@ -2385,3 +2385,47 @@ and current-policy denials, current-context capture, handle and transport replay
 cross-handle admission races, blocked-handle reuse, legacy uniqueness separation,
 fixed deadlines after lock waits, manager role/version/idempotency, disposition
 versus worker/admission races, late acceptance and zero automatic resends.
+
+## C40 ADR: discover and release blocked customer requests globally
+
+The integrator approves additive filter `blocked_requests` on the existing staff
+automation investigation list. A matching row is a new-origin Telegram fresh
+request with raw `needs_attention`, no saved release disposition and no accepted
+delivery proof. Include acknowledged uncertainty, confirmed failure and a live
+lease; the last remains visible with release disabled. Compute one materialized
+projection and shared predicate for `counts.blockedRequests`, matching `total`
+and the oldest 50 returned rows, scoped to the organization and optional customer.
+The count precedes the limit. Preserve all existing filter and count meanings.
+
+`AutomationReviewItem` adds optional nullable `freshRequest` metadata, populated
+only for `telegram_refresh` with origin `fresh_request`. It contains `expiresAt`,
+nullable existing `TelegramRecommendationRequestDisposition`, `canRelease` and
+nullable `releaseBlockedReason`. Reasons are `MANAGER_REQUIRED`,
+`OUTCOME_ACCEPTED`, `NOT_UNCERTAIN`, `LIVE_LEASE` and `ALREADY_RELEASED`.
+Derive eligibility in the same read snapshot as source version/outcome: a Manager,
+raw needs-attention state, no live lease, no disposition and no accepted proof.
+Confirmed failure and processing-deadline expiry do not themselves prevent
+release. Missing metadata never enables release. Disposition identities must
+match source/customer, retain the Manager actor, and precede current source
+version. Do not change the private `sources()` return signature to add metadata.
+
+The list count is additive and optional for older responses. A client must show
+unavailable support rather than interpreting a missing count as zero. The new
+filter provides a separate discovery queue; phase acknowledgment remains an
+independent evidence review. Release removes a row from blocked requests, while
+Needs review/Reviewed/All retain their existing membership and history. Late
+accepted proof removes it from blocked requests immediately, before wrapper
+reconciliation, and takes precedence over release/uncertainty copy.
+
+Global investigation detail reuses the existing C39 Manager release endpoint,
+binding the selected source customer, ID and version even in an all-customer
+view. Use exactly `telegram-request-release-<id>-<version>` as in Agent Lab,
+explicit review, original recovery parameters and a separate release journal.
+The saved mutation result is historical: refresh canonical detail/list afterward,
+fence earlier polls, and never overwrite newer accepted evidence with that old
+receipt. Source/customer/persona changes discard late display updates without
+reissuing a new command. Acknowledgment and release cannot share pending bodies.
+
+Worker health remains raw queue facts. Explain that raw needs-attention counts
+include released requests whose earlier outcome is unresolved. This slice adds
+no provider action, retry, issuer, dispatch or purchase authority.

@@ -15,6 +15,7 @@ afterEach(async () => { await act(async () => root.unmount()); container.remove(
 it('shows raw queue facts and separates process liveness from dispatch and fulfillment, readonly for staff', async () => {
   const fetchMock = vi.fn(async (_path: string, _init: RequestInit) => ok(snapshot)); vi.stubGlobal('fetch', fetchMock); await render();
   expect(container.textContent).toContain('reporting'); expect(container.textContent).toContain('Processed means work was claimed or handled'); expect(container.textContent).toContain('expired leases are included in running');
+  expect(container.querySelector('caption')?.textContent).toContain('Needs attention includes released requests whose earlier outcomes remain unresolved.');
   expect(container.querySelectorAll('tbody tr')).toHaveLength(5); expect(container.querySelector('tbody tr')!.textContent).toContain('Yes3214'); expect(container.querySelector('button')).toBeNull(); expect(container.querySelector('[role=region]')?.getAttribute('tabindex')).toBe('0');
   session.persona = 'manager_demo'; session.workspaceRole = 'manager'; await render();
   expect(container.textContent).toContain('reporting'); expect(fetchMock.mock.calls.every((call) => call[0] === '/api/workflows/health' && call[1].method === 'GET')).toBe(true);

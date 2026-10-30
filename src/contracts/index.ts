@@ -471,7 +471,7 @@ export type CustomerReplyResponse = {
   reasonCode: string | null;
 };
 export type AutomationSourceKind = 'purchase_workflow' | 'telegram_refresh' | 'merchant_notification' | 'manual_experience';
-export type AutomationReviewFilter = 'unreviewed' | 'reviewed' | 'all';
+export type AutomationReviewFilter = 'unreviewed' | 'reviewed' | 'all' | 'blocked_requests';
 export type AutomationReviewPhase = 'preparing' | 'reasoning' | 'delivery';
 export type AutomationReviewReceipt = {
   id: ID; sourceKind: AutomationSourceKind; sourceId: ID; sourceVersion: number; customerId: ID;
@@ -484,6 +484,11 @@ export type AutomationReviewItem = {
   state: WorkflowJobState; effectiveOutcome: 'accepted' | 'failed' | null; step: WorkflowJobStep; attempt: number | null;
   reasonCode: string | null; taskId: ID | null; taskVersion: number | null;
   reasoningReceiptId: ID | null; deliveryReceiptId: ID | null; createdAt: string; updatedAt: string;
+  freshRequest?: {
+    expiresAt: string; disposition: TelegramRecommendationRequestDisposition | null;
+    canRelease: boolean;
+    releaseBlockedReason: 'MANAGER_REQUIRED' | 'OUTCOME_ACCEPTED' | 'NOT_UNCERTAIN' | 'LIVE_LEASE' | 'ALREADY_RELEASED' | null;
+  } | null;
   review: {
     version: 0 | 1; status: 'unreviewed' | 'acknowledged'; receiptId: ID | null; notes: string | null;
     reviewedBy: ID | null; reviewedAt: string | null; canAcknowledge: boolean;
@@ -492,7 +497,7 @@ export type AutomationReviewItem = {
 };
 export type AutomationReviewList = {
   customerId: ID | null; filter: AutomationReviewFilter;
-  counts: { needsReview: number; reviewedAttention: number; activity: number };
+  counts: { needsReview: number; reviewedAttention: number; activity: number; blockedRequests?: number };
   total: number; limit: number; items: AutomationReviewItem[];
 };
 

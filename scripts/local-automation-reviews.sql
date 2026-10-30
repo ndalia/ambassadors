@@ -128,30 +128,50 @@ returns jsonb language sql stable security invoker set search_path=pg_catalog as
   'sourceVersion',v.source_version,'customerId',v.customer_id,'reviewPhase',v.review_phase,'reviewVersion',1,'notes',v.notes,'reviewedBy',v.actor_id,'reviewedAt',v.created_at);
 $$;
 create or replace function ambassadors_local_automation_reviews.items(p_org text,p_actor text,p_customer text default null)
-returns setof jsonb language sql stable security invoker set search_path=pg_catalog as $$
+returns setof jsonb language plpgsql stable security invoker set search_path=pg_catalog as $$
+begin
+ if exists(select 1 from ambassadors_local_telegram_feedback.refreshes r join ambassadors_local_telegram_feedback.dispositions d on d.command_id=r.id
+  where r.org_id=p_org and (p_customer is null or r.customer_id=p_customer) and r.origin='fresh_request'
+   and (d.org_id is distinct from r.org_id or d.customer_id is distinct from r.customer_id or d.actor_id is distinct from 'manager_demo' or d.original_version>=r.version)) then
+  raise exception 'Invalid fresh request disposition';
+ end if;
+ return query
  select jsonb_build_object('sourceKind',s.source_kind,'sourceId',s.source_id,'sourceVersion',s.source_version,'customerId',s.customer_id,'customerName',c.name,
   'reviewPhase',phase.value,'reviewHistory',coalesce((select jsonb_agg(ambassadors_local_automation_reviews.receipt(h) order by h.created_at,h.id) from ambassadors_local_automation_reviews.reviews h where h.org_id=p_org and h.source_kind=s.source_kind and coalesce(h.purchase_workflow_id,h.telegram_refresh_id,h.merchant_notification_id,h.manual_experience_id)=s.source_id),'[]'::jsonb),
   'workflowId',s.workflow_id,'state',s.state,'effectiveOutcome',s.effective_outcome,'step',s.step,'attempt',s.attempt,
   'reasonCode',case when s.reason_code ~ '^[A-Z][A-Z0-9_]{0,79}$' then s.reason_code else null end,
   'taskId',s.task_id,'taskVersion',s.task_version,'reasoningReceiptId',s.reasoning_receipt_id,'deliveryReceiptId',s.delivery_receipt_id,'createdAt',s.created_at,'updatedAt',s.updated_at,
+  'freshRequest',case when fresh.id is not null then jsonb_build_object('expiresAt',fresh.expires_at,
+   'disposition',case when disposition.id is not null then ambassadors_local_telegram_feedback.disposition_dto(disposition) end,
+   'canRelease',release_permission.reason is null,'releaseBlockedReason',release_permission.reason) end,
   'review',jsonb_build_object('version',coalesce(v.version,0),'status',case when v.id is null then 'unreviewed' else 'acknowledged' end,
    'receiptId',v.id,'notes',v.notes,'reviewedBy',v.actor_id,'reviewedAt',v.created_at,'canAcknowledge',permission.reason is null,'blockedReason',permission.reason))
  from ambassadors_local_automation_reviews.sources(p_org,p_customer) s join public.customers c on c.id=s.customer_id and c.org_id=p_org
  cross join lateral(select ambassadors_local_automation_reviews.phase(s.source_kind,s.source_id) value) phase
+ left join ambassadors_local_telegram_feedback.refreshes fresh on s.source_kind='telegram_refresh' and fresh.id=s.source_id
+  and fresh.org_id=p_org and fresh.customer_id=s.customer_id and fresh.origin='fresh_request'
+ left join ambassadors_local_telegram_feedback.dispositions disposition on disposition.command_id=fresh.id
  left join ambassadors_local_automation_reviews.reviews v on v.review_phase=phase.value and v.org_id=p_org and v.source_kind=s.source_kind and coalesce(v.purchase_workflow_id,v.telegram_refresh_id,v.merchant_notification_id,v.manual_experience_id)=s.source_id
+ cross join lateral(select case when s.effective_outcome='accepted' then 'OUTCOME_ACCEPTED'
+  when disposition.id is not null then 'ALREADY_RELEASED' when s.state<>'needs_attention' then 'NOT_UNCERTAIN'
+  when p_actor<>'manager_demo' then 'MANAGER_REQUIRED'
+  when fresh.lease_until is not null and fresh.lease_until>statement_timestamp() then 'LIVE_LEASE' else null end reason) release_permission
  cross join lateral(select case when p_actor<>'manager_demo' then 'MANAGER_REQUIRED' when s.effective_outcome is not null then 'OUTCOME_KNOWN'
   when v.id is not null then 'ALREADY_ACKNOWLEDGED' when s.state<>'needs_attention' then 'NOT_UNCERTAIN' else null end reason) permission;
+end
 $$;
 create or replace function public.ambassadors_local_automation_reviews_list(p_org text,p_actor text,p_customer text default null,p_filter text default 'unreviewed')
 returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
 declare v_result jsonb;begin
  if p_org is distinct from 'northline' or p_actor is null or p_actor not in ('operator_demo','manager_demo') then raise exception 'UNAUTHORIZED';end if;
- if p_filter is null or p_filter not in ('unreviewed','reviewed','all') then raise exception 'INVALID_INPUT';end if;
+ if p_filter is null or p_filter not in ('unreviewed','reviewed','all','blocked_requests') then raise exception 'INVALID_INPUT';end if;
  if p_customer is not null and not exists(select 1 from public.customers where org_id=p_org and id=p_customer) then raise exception 'NOT_FOUND';end if;
- with rows as materialized(select x as item,x->>'state'='needs_attention' and x->'effectiveOutcome'='null'::jsonb uncertain,x->'review'->>'status'='acknowledged' reviewed,jsonb_array_length(x->'reviewHistory')>0 history from ambassadors_local_automation_reviews.items(p_org,p_actor,p_customer) x),
- matching as(select * from rows where p_filter='all' or (p_filter='unreviewed' and uncertain and not reviewed) or (p_filter='reviewed' and history)),
+ with rows as materialized(select x as item,x->>'state'='needs_attention' and x->'effectiveOutcome'='null'::jsonb uncertain,x->'review'->>'status'='acknowledged' reviewed,jsonb_array_length(x->'reviewHistory')>0 history,
+  jsonb_typeof(x->'freshRequest')='object' and x->>'state'='needs_attention' and x->'freshRequest'->'disposition'='null'::jsonb
+   and x->>'effectiveOutcome' is distinct from 'accepted' blocked from ambassadors_local_automation_reviews.items(p_org,p_actor,p_customer) x),
+ matching as(select * from rows where p_filter='all' or (p_filter='unreviewed' and uncertain and not reviewed) or (p_filter='reviewed' and history) or (p_filter='blocked_requests' and blocked)),
  limited as(select item from matching order by (item->>'createdAt')::timestamptz,item->>'sourceKind',item->>'sourceId' limit 50)
- select jsonb_build_object('customerId',p_customer,'filter',p_filter,'counts',jsonb_build_object('needsReview',(select count(*) from rows where uncertain and not reviewed),'reviewedAttention',(select count(*) from rows where uncertain and reviewed),'activity',(select count(*) from rows)),
+ select jsonb_build_object('customerId',p_customer,'filter',p_filter,'counts',jsonb_build_object('needsReview',(select count(*) from rows where uncertain and not reviewed),'reviewedAttention',(select count(*) from rows where uncertain and reviewed),'activity',(select count(*) from rows),'blockedRequests',(select count(*) from rows where blocked)),
   'total',(select count(*) from matching),'limit',50,'items',coalesce((select jsonb_agg(item order by (item->>'createdAt')::timestamptz,item->>'sourceKind',item->>'sourceId') from limited),'[]'::jsonb)) into v_result;
  return v_result;
 end $$;
