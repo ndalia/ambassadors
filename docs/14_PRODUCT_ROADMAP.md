@@ -1122,3 +1122,23 @@ contained horizontal queue-table scroll region. Screenshots were saved, then
 Manager/Alex and the viewport restored and the temporary tab closed. All 43 data
 snapshots and acceptance projections remained unchanged. No primary provider,
 model, purchase or other business action was initiated by these checks.
+
+## Cycle 43 — completed observations for each dispatch lane
+
+The worker now retains the latest completed client observation for every dispatch
+identity in its current process. An idle lane no longer hides another lane's
+error before a heartbeat is saved. A held first request remains unobserved, and a
+new process starts with an empty list. No additional queue processing or provider
+action is introduced.
+
+The existing Workflows health panel shows the selected process's own status and
+server-observed completion times separately from aggregate active processes.
+Five raw queue rows remain unchanged. Legacy workers have explicitly labeled
+single-observation visibility. Failed reads retain historical data with current
+visibility marked unavailable.
+
+The compatible SQL-first upgrade preserves the original five-argument heartbeat
+and old health response. Modern observations use distinct v2 RPCs, immutable
+per-process format, bounded closed identities, global sequence fences, row locks,
+and timestamps that exact replay cannot refresh. Process history retention is
+unchanged; the bound applies to the latest entries within each process.
