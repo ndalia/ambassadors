@@ -42,3 +42,13 @@ it('authenticates heartbeat and strictly validates client observations',async()=
  expect((await post(observation,{'x-forwarded-for':'8.8.8.8'})).status).toBe(403);
  vi.stubEnv('AMBASSADORS_AUTH_MODE','supabase');expect((await post()).status).toBe(403);
 });
+
+it.each(['purchase_transactional','purchase_recommendation','merchant_transactional','merchant_recommendation','purchase_workflow','merchant_order'])('accepts %s dispatch observations while retaining exactly five raw queues',async(queue)=>{
+ const lastDispatch={queue,outcome:'processed',errorCode:null};m.rpc.mockResolvedValue({recorded:true});
+ expect((await post({...observation,dispatchSequence:1,lastDispatch})).status).toBe(200);
+ m.rpc.mockResolvedValue({...snapshot,lastSeenAt:snapshot.asOf,activeProcesses:1,lastDispatch:{...lastDispatch,observedAt:snapshot.asOf}});
+ const response=await get();expect(response.status).toBe(200);const {data}=await response.json();
+ expect(data.lastDispatch.queue).toBe(queue);expect(data.queues).toHaveLength(5);expect(data.queues.map((row:any)=>row.id)).toEqual(queues.map(row=>row.id));
+ m.rpc.mockResolvedValue({...snapshot,queues:[...queues.slice(1),{...queues[0],id:queue}]});
+ if(queue.includes('transactional')||queue.includes('recommendation'))expect((await get()).status).toBe(500);
+});

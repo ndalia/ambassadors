@@ -612,6 +612,7 @@ export type RelationshipOutcomes = {
 };
 
 export type WorkerQueueId = 'purchase_workflow' | 'customer_reply' | 'recommendation_refresh' | 'merchant_order' | 'manual_experience';
+export type WorkerDispatchId = WorkerQueueId | 'purchase_transactional' | 'purchase_recommendation' | 'merchant_transactional' | 'merchant_recommendation';
 export type WorkerHealth = {
   asOf: string;
   enabled: boolean;
@@ -619,7 +620,7 @@ export type WorkerHealth = {
   lastSeenAt: string | null;
   activeProcesses: number;
   heartbeatTtlSeconds: 45;
-  lastDispatch: { queue: WorkerQueueId; outcome: 'idle' | 'processed' | 'error'; errorCode: 'HTTP_ERROR' | 'TIMEOUT' | 'INVALID_RESPONSE' | 'TRANSPORT_ERROR' | null; observedAt: string } | null;
+  lastDispatch: { queue: WorkerDispatchId; outcome: 'idle' | 'processed' | 'error'; errorCode: 'HTTP_ERROR' | 'TIMEOUT' | 'INVALID_RESPONSE' | 'TRANSPORT_ERROR' | null; observedAt: string } | null;
   queues: Array<{ id: WorkerQueueId; enabled: boolean; queued: number; running: number; expiredLeases: number; needsAttention: number; oldestQueuedAt: string | null }>;
 };
 

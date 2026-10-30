@@ -81,6 +81,22 @@ describe('durable workflow worker route boundary', () => {
     expect(mocks.response).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['purchase_transactional','transactional','purchase'],['purchase_recommendation','recommendation','purchase'],
+    ['merchant_transactional','transactional','merchant'],['merchant_recommendation','recommendation','merchant'],
+  ] as const)('dispatches fixed lane %s with the existing private authorization',async(selector,lane,family)=>{
+    const request=new Request(`${origin}/api/internal/workflows/run?queue=${selector}`,{method:'POST',headers:{authorization}});
+    expect((await POST(request)).status).toBe(200);
+    if(family==='purchase'){expect(mocks.process).toHaveBeenCalledExactlyOnceWith(request,lane);expect(mocks.merchant).not.toHaveBeenCalled();}
+    else{expect(mocks.merchant).toHaveBeenCalledExactlyOnceWith(lane);expect(mocks.process).not.toHaveBeenCalled();}
+    vi.clearAllMocks();
+    for(const query of [`queue=${selector}&queue=${selector}`,`queue=${selector}&lane=transactional`,`queue=${selector}&customerId=maya`]){
+      expect((await POST(new Request(`${origin}/api/internal/workflows/run?${query}`,{method:'POST',headers:{authorization}}))).status).toBe(400);
+    }
+    expect((await POST(new Request(`${origin}/api/internal/workflows/run?queue=${selector}`,{method:'POST',headers:{authorization:'Bearer forged'}}))).status).toBe(403);
+    expect(mocks.process).not.toHaveBeenCalled();expect(mocks.merchant).not.toHaveBeenCalled();
+  });
+
   it('fails closed when durable workflows are disabled or hosted mode is active', async () => {
     vi.stubEnv('AMBASSADORS_DURABLE_WORKFLOWS_ENABLED', 'false');
     expect((await POST(new Request(`${origin}/api/internal/workflows/run`, { method: 'POST', headers: { authorization } }))).status).toBe(403);

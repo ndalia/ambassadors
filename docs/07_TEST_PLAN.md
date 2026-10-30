@@ -304,3 +304,30 @@ completion and no periodic request follows. Unexpected loop failure must stop
 sibling loops and preserve unsuccessful exit for supervision. All subprocess
 tests must join/kill children and close server connections in finally cleanup.
 Do not infer server/provider concurrency bounds from client abort observations.
+
+## Transactional dispatch lanes (C42)
+
+Use canonical disposable storage and a true pinned pre-C42 upgrade. Cover every
+workflow kind, empty/invalid/null lane calls, unchanged generic selection and
+recovery, and service-only grants. Hash all opposite-lane rows and events before
+and after transactional claims, including unbound queued rows, expired leases,
+ambiguous effects, checked-at fields and late accepted proof. Test both lane
+directions. Reinstall must preserve active lease bindings and saved receipts.
+
+Race opposite-lane claims through separate database connections and prove an
+unrelated transactional claim proceeds while a recommendation claim lock is held.
+Race generic/lane and same-lane calls to prove no duplicate live lease. Preserve
+accepted evidence before withdrawn policy, safe resume, original effect keys and
+unknown-outcome blocking without providers.
+
+Processor tests reject invalid requested lanes and wrong-lane or changed-source
+claim responses before effects; transactional lanes never call task/model/cards.
+Route tests keep old dispatch shapes and validate four fixed new selectors under
+the existing auth, strict query and origin boundaries. Hold both recommendation
+HTTP lanes while requiring new same-family transactional requests. Schedule six
+or seven lane loops with no generic family loops, preserving C41 lifecycle tests.
+
+Round-trip all legacy/new heartbeat identities and retain exactly five raw queue
+aggregates with unchanged counts. UI tests show distinct lane labels while
+preserving aggregate rows and explaining their relationship. No model/provider
+concurrency or general latency guarantee follows from these observations.

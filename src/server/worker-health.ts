@@ -10,7 +10,9 @@ import { getLocalTelegramStatus } from './notifications/local-outreach-telegram'
 const queue = z.enum(['purchase_workflow','customer_reply','recommendation_refresh','merchant_order','manual_experience']);
 const count = z.number().int().nonnegative().safe();
 const timestamp = z.string().datetime({ offset: true });
-const dispatch = z.object({ queue, outcome:z.enum(['idle','processed','error']), errorCode:z.enum(['HTTP_ERROR','TIMEOUT','INVALID_RESPONSE','TRANSPORT_ERROR']).nullable() }).strict()
+const dispatchQueue = z.enum(['purchase_workflow','customer_reply','recommendation_refresh','merchant_order','manual_experience',
+  'purchase_transactional','purchase_recommendation','merchant_transactional','merchant_recommendation']);
+const dispatch = z.object({ queue:dispatchQueue, outcome:z.enum(['idle','processed','error']), errorCode:z.enum(['HTTP_ERROR','TIMEOUT','INVALID_RESPONSE','TRANSPORT_ERROR']).nullable() }).strict()
   .refine(value => (value.outcome === 'error') === (value.errorCode !== null));
 export const heartbeatInput = z.object({ processId:z.uuid(), sequence:count.positive(), stopped:z.boolean(), dispatchSequence:count, lastDispatch:dispatch.nullable() }).strict()
   .refine(value => (value.dispatchSequence === 0) === (value.lastDispatch === null));

@@ -1050,3 +1050,51 @@ projections stayed unchanged. No SQL migration, environment edit, launcher/Next/
 Telegram restart, provider message, model call, purchase or new business action
 was used by the rollout. Runtime loaded-source and idle-supervision evidence is
 separate from the isolated held-request concurrency tests above.
+
+PR #89 merged normally as 37a6dfd. Original and managed checkouts returned to
+merged main; the temporary proof branch was ancestry-checked and removed without
+another worker restart. The new boot remained reporting and app health returned
+200. GitHub CI job 123875021289 did not start because of the account payment/
+spending restriction; local verification above executed.
+
+## Cycle 42 — transactional notices progress inside mixed families
+
+Canonical purchase and merchant work now have disjoint transactional and
+recommendation claim lanes. Confirmations and factual shipment-delay notices use
+transactional lanes; personalized follow-ups and canonical approved recovery
+offers use recommendation lanes. The worker replaces the two generic family
+loops with four fixed lane URLs, giving six loops or seven with replies enabled.
+Existing job IDs, receipt keys, source authority and generic interfaces remain.
+
+Every mutation-bearing claim scan is lane-scoped, including canonical contact
+cleanup and both recovery scans, while exact generic wrappers retain the former
+all-lane behavior and default lease. Processors reject wrong/changed workflow
+classifications before effects and pin source/customer/contact identity across
+guard/checkpoint responses. A valid rule-revision refresh remains current policy,
+not immutable provenance; Astra identified that distinction and the one-field
+binding repair has a reproduced red/green confirmation regression.
+
+Observation identities add the four explicit lanes while raw health remains five
+logical queue rows. UI labels distinguish order updates from recommendations and
+explain the aggregate counts. Last dispatch remains one completion observation.
+Client-request bounds are not provider-concurrency or spending limits, and work
+within one lane/shared transport can still affect latency.
+
+Node 24 verification passed 1,926 tests with 109 environment-dependent skips,
+production build, sequential typecheck, worker syntax and diff checks. Real HTTP
+tests held both recommendation lanes and required later same-family transactional
+requests, with all flag combinations, exact six/seven lane URLs and C41 lifecycle
+behavior preserved. Controlled UI tests cover nine dispatch identities and five
+unchanged raw rows. The old generic routes and strict auth/query boundaries pass.
+
+Canonical disposable verification installed the three owning SQL files from
+exact pre-C42 revision 37a6dfd before two upgrades, preserving all existing rows,
+active lease DTOs, source replays and accepted evidence. Seven workflow kinds and
+twenty opposite-state snapshots pass in both directions, including queued,
+unbound, expired and ambiguous work. Ten actual two-connection races cover held
+opposite lanes and generic/lane/same-lane duplicate prevention. Genuine delay and
+approved-offer proof reconciles before withdrawn policy; unknown reservations
+retain their original keys/evidence. Nine heartbeat identities preserve five raw
+rows. Private grants, service-role claims, reinstall and reset rollback pass; the
+disposable database was removed, with zero providers. Independent Astra review
+approved the final source, focused tests and canonical evidence.

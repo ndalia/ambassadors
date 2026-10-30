@@ -58,25 +58,44 @@ export function controlWorkflowJob(principal: Principal, id: string, action: 're
 }
 
 /** One claimed job per invocation; only this module supplies provider hooks and customer identity. */
-export async function processNextWorkflowJob(_request: Request): Promise<{ processed: boolean; jobId?: string; state?: WorkflowJobState }> {
+export async function processNextWorkflowJob(_request: Request, lane?: 'transactional' | 'recommendation'): Promise<{ processed: boolean; jobId?: string; state?: WorkflowJobState }> {
+  if (lane !== undefined && lane !== 'transactional' && lane !== 'recommendation') throw new AppError('INVALID_INPUT', 'The workflow lane is invalid.');
   if (!durablePurchaseJobsEnabled()) throw new AppError('NOT_CONFIGURED', 'The durable local worker is disabled.');
   const owner = randomUUID();
-  const initial = await rpc<Claim | null>('ambassadors_local_workflow_jobs_claim', { p_owner: owner, p_lease_seconds: 120 });
+  const initial = await rpc<Claim | null>(lane === undefined ? 'ambassadors_local_workflow_jobs_claim' : 'ambassadors_local_workflow_jobs_claim_lane',
+    { p_owner: owner, p_lease_seconds: 120, ...(lane === undefined ? {} : { p_lane: lane }) });
   if (!initial) return { processed: false };
+  const initialJob = { ...initial.job };
+  const classification = ['purchase_confirmation', 'shipment_delay_update'].includes(initialJob.workflowId) ? 'transactional'
+    : ['personalized_followup', 'shipment_recovery_offer'].includes(initialJob.workflowId) ? 'recommendation' : null;
+  if (lane !== undefined && classification !== lane) throw new AppError('INTERNAL_ERROR', 'The claimed workflow does not match the requested lane.');
   let claim: Claim = initial;
   const id = claim.job.id;
   const fence = claim.fence;
   const binding = { p_id: id, p_owner: owner, p_fence: fence };
+  const accept = (next: Claim) => {
+    const sourceFields = ['id', 'customerId', 'workflowId', 'orderId', 'sourceReceiptId', 'sourceRunId',
+      'sourceOfferId', 'sourceOfferVersion', 'sourceCaseId', 'sourceReportVersion', 'contactId', 'contactRevision', 'contactPurpose'] as const;
+    if (sourceFields.some(field => next.job[field] !== initialJob[field])
+      || next.job.state === 'running' && (next.fence !== fence || next.leaseOwner !== owner)) {
+      throw new AppError('INTERNAL_ERROR', 'The workflow lease binding changed.');
+    }
+    claim = next;
+  };
   const guard = async (effect?: 'policy' | 'model' | 'delivery') => {
-    claim = await rpc<Claim>('ambassadors_local_workflow_job_guard', { ...binding, p_effect: effect ?? null });
+    accept(await rpc<Claim>('ambassadors_local_workflow_job_guard', { ...binding, p_effect: effect ?? null }));
     if (claim.job.state !== 'running') throw new JobStopped();
   };
   const checkpoint = async (step: WorkflowJobStep, data: Checkpoint = {}, state?: 'accepted' | 'skipped' | 'failed' | 'needs_attention', reasonCode?: string, reason?: string) => {
-    claim = await rpc<Claim>('ambassadors_local_workflow_job_checkpoint', { ...binding, p_step: step, p_data: data,
-      p_state: state ?? null, p_reason_code: reasonCode ?? null, p_reason: reason ?? null });
+    accept(await rpc<Claim>('ambassadors_local_workflow_job_checkpoint', { ...binding, p_step: step, p_data: data,
+      p_state: state ?? null, p_reason_code: reasonCode ?? null, p_reason: reason ?? null }));
   };
   try {
     await guard('policy');
+    if (classification === null) {
+      await checkpoint('done', {}, 'failed', 'UNSUPPORTED_WORKFLOW', 'This worker does not support the queued workflow kind.');
+      return { processed: true, jobId: id, state: claim.job.state };
+    }
     const customer = await getCustomer(claim.job.customerId);
     if (!customer?.consented) {
       await checkpoint('done', {}, 'skipped', 'CONSENT_WITHDRAWN', 'Customer profile consent is unavailable.');

@@ -14,15 +14,12 @@ if (!url || url.protocol !== 'http:' || !loopbackHosts.has(url.hostname) || !tok
 }
 
 const responseQueueEnabled = process.env.AMBASSADORS_OPERATOR_REPLIES_ENABLED === 'true' && process.env.AMBASSADORS_CUSTOMER_REPLIES_ENABLED === 'true';
-const responseUrl = new URL(url);
-responseUrl.searchParams.set('queue', 'customer_reply');
-const refreshUrl = new URL(url);
-refreshUrl.searchParams.set('queue', 'recommendation_refresh');
-const merchantUrl = new URL(url);
-merchantUrl.searchParams.set('queue', 'merchant_order');
-const experienceUrl = new URL(url);
-experienceUrl.searchParams.set('queue', 'manual_experience');
-const queues = responseQueueEnabled ? [url, responseUrl, refreshUrl, merchantUrl, experienceUrl] : [url, refreshUrl, merchantUrl, experienceUrl];
+const queues = ['purchase_transactional', 'purchase_recommendation', ...(responseQueueEnabled ? ['customer_reply'] : []),
+  'recommendation_refresh', 'merchant_transactional', 'merchant_recommendation', 'manual_experience'].map(queue => {
+  const selectedUrl = new URL(url);
+  selectedUrl.searchParams.set('queue', queue);
+  return selectedUrl;
+});
 const processId = randomUUID();
 const heartbeatUrl = new URL('/api/internal/workflows/heartbeat', origin);
 let sequence = 0;

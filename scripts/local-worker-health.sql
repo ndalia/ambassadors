@@ -20,7 +20,7 @@ declare r ambassadors_local_worker_health.processes%rowtype;v_payload jsonb;v_pr
   or (p_dispatch_sequence=0)<>(p_dispatch is null) then raise exception 'INVALID_INPUT';end if;
  if p_dispatch is not null and (jsonb_typeof(p_dispatch)<>'object' or (select count(*) from jsonb_object_keys(p_dispatch))<>3
   or not p_dispatch ?& array['queue','outcome','errorCode']
-  or coalesce(p_dispatch->>'queue','') not in ('purchase_workflow','customer_reply','recommendation_refresh','merchant_order','manual_experience')
+  or coalesce(p_dispatch->>'queue','') not in ('purchase_workflow','customer_reply','recommendation_refresh','merchant_order','manual_experience','purchase_transactional','purchase_recommendation','merchant_transactional','merchant_recommendation')
   or coalesce(p_dispatch->>'outcome','') not in ('idle','processed','error')
   or (p_dispatch->>'outcome'='error' and coalesce(p_dispatch->>'errorCode','') not in ('HTTP_ERROR','TIMEOUT','INVALID_RESPONSE','TRANSPORT_ERROR'))
   or (p_dispatch->>'outcome'<>'error' and p_dispatch->'errorCode'<>'null'::jsonb)) then raise exception 'INVALID_INPUT';end if;

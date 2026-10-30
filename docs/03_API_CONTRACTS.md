@@ -2429,3 +2429,61 @@ reissuing a new command. Acknowledgment and release cannot share pending bodies.
 Worker health remains raw queue facts. Explain that raw needs-attention counts
 include released requests whose earlier outcome is unresolved. This slice adds
 no provider action, retry, issuer, dispatch or purchase authority.
+
+## C42 ADR: disjoint transactional and recommendation dispatch lanes
+
+The integrator approves four fixed selectors on the authenticated local internal
+workflow run endpoint:
+
+| Selector | Family | Allowed workflow kinds |
+| --- | --- | --- |
+| `purchase_transactional` | Canonical | `purchase_confirmation`, `shipment_delay_update` |
+| `purchase_recommendation` | Canonical | `personalized_followup`, `shipment_recovery_offer` |
+| `merchant_transactional` | Merchant | `purchase_confirmation`, `shipment_delay_update` |
+| `merchant_recommendation` | Merchant | `personalized_followup` |
+
+The existing no-query canonical dispatch, `merchant_order` selector and other
+three queue selectors remain supported. Preserve the strict single-query selector
+and local Bearer boundary. Each selector maps to a fixed family/lane pair; no
+caller chooses customer, workflow, price, contact, receipt key or authorization.
+
+Each family has one private common claim implementation. Preserve the existing
+two-argument public claim RPC and default 120-second lease as an all-lane wrapper.
+Add separately named `ambassadors_local_workflow_jobs_claim_lane` and
+`ambassadors_local_merchant_order_claim_lane`, requiring owner, lease seconds and
+lane `transactional` or `recommendation`. Reject null/unknown lanes; do not add
+optional overloads of existing RPC names. Common validation rejects null lease
+seconds. The internal all-lane marker is private compatibility behavior.
+
+The lane predicate constrains every mutation-bearing scan: canonical unbound
+cleanup, expired/uncertain recovery and queued selection; merchant recovery,
+including checked-at updates, and queued selection. Preserve ordering, limits,
+row locks, IDs, attempts, leases/fences, checkpoint/receipt keys and accepted-proof
+before current-policy reconciliation. A transactional call must leave opposite
+lane rows and events unchanged. Generic and lane claims share the same row locks
+and cannot grant one live claim twice.
+
+Processors validate their optional internal lane before claiming, then validate
+the returned workflow classification before customer/task/model/provider work.
+Retain initial workflow/source/contact identity across subsequent guard and
+checkpoint results. Unknown future workflow kinds require explicit classification.
+No replacement jobs, new provider keys, consent, retries or policy changes are
+introduced. Effect-specific isolation and uncertain-outcome guards stay intact.
+
+The worker replaces its two mixed-family loops with these four lanes, producing
+six independent serial loops, or seven when replies are enabled. It never runs
+generic family loops alongside them. C41 lifecycle and heartbeat ordering remain.
+
+Keep `WorkerQueueId` and five raw queue aggregates unchanged. Add `WorkerDispatchId`
+containing the five legacy identities and four new lane identities, and widen only
+last-dispatch/heartbeat validation, storage allowlist and labels. Raw purchase and
+merchant counts aggregate their two lanes; do not add duplicate lane rows. One
+last completion is not per-lane progress. Client-observed HTTP concurrency is not
+a provider-concurrency or spending limit, and shared database/transport contention
+can still affect latency.
+
+Rollout selects compatible server source first, installs claim wrappers/lane RPCs
+and the expanded heartbeat allowlist, then restarts only the verified supervised
+worker onto lane scheduling. Pause effects and verify idle queues and unchanged
+business receipts around the upgrade; preserve the existing launcher and private
+configuration. Upgrade/reinstall must retain active leases and historical proof.

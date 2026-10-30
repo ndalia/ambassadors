@@ -123,11 +123,11 @@ describe('durable plain Telegram operator responses',()=>{
   vi.stubEnv('TELEGRAM_BOT_TOKEN','999999999:'+'B'.repeat(40));await f.processor.processNext();expect(f.transport).not.toHaveBeenCalled();
  });
 });
-describe('supervised fixed queue alternation',()=>{
- it('rotates all five fixed queue selectors without exposing credentials',()=>{
-  const preload=`let calls=[];globalThis.fetch=async url=>{if(new URL(url).pathname.endsWith('/heartbeat'))return new Response(JSON.stringify({ok:true,data:{recorded:true}}),{status:200});calls.push(new URL(url).pathname+new URL(url).search);if(calls.length===5)process.emit('SIGTERM');return new Response(JSON.stringify({ok:true,data:{processed:true}}),{status:200})};process.on('exit',()=>process.stdout.write(JSON.stringify(calls)));`;
+describe('supervised fixed lane dispatch',()=>{
+ it('dispatches all seven fixed lane selectors without exposing credentials',()=>{
+  const preload=`let calls=[];globalThis.fetch=async url=>{if(new URL(url).pathname.endsWith('/heartbeat'))return new Response(JSON.stringify({ok:true,data:{recorded:true}}),{status:200});calls.push(new URL(url).pathname+new URL(url).search);if(calls.length===7)process.emit('SIGTERM');return new Response(JSON.stringify({ok:true,data:{processed:true}}),{status:200})};process.on('exit',()=>process.stdout.write(JSON.stringify(calls)));`;
   const script=fileURLToPath(new URL('../../scripts/workflow-worker.mjs',import.meta.url));
   const run=spawnSync(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(preload),script],{encoding:'utf8',timeout:5000,env:{...process.env,AMBASSADORS_WORKFLOW_WORKER_TOKEN:'unit-worker-secret-only'}});
-  expect(run.status).toBe(0);expect(JSON.parse(run.stdout)).toEqual(['/api/internal/workflows/run','/api/internal/workflows/run?queue=customer_reply','/api/internal/workflows/run?queue=recommendation_refresh','/api/internal/workflows/run?queue=merchant_order','/api/internal/workflows/run?queue=manual_experience']);expect(run.stdout).not.toContain('unit-worker-secret-only');
+  expect(run.status).toBe(0);expect(JSON.parse(run.stdout)).toEqual(['/api/internal/workflows/run?queue=purchase_transactional','/api/internal/workflows/run?queue=purchase_recommendation','/api/internal/workflows/run?queue=customer_reply','/api/internal/workflows/run?queue=recommendation_refresh','/api/internal/workflows/run?queue=merchant_transactional','/api/internal/workflows/run?queue=merchant_recommendation','/api/internal/workflows/run?queue=manual_experience']);expect(run.stdout).not.toContain('unit-worker-secret-only');
  });
 });
