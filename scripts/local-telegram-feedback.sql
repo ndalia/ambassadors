@@ -353,14 +353,44 @@ declare r ambassadors_local_telegram_feedback.refreshes%rowtype;v_guard jsonb;v_
 end $$;
 create or replace function public.ambassadors_local_telegram_feedback_refresh_finish(p_id uuid,p_owner uuid,p_fence bigint,p_state text,p_reason text)
 returns jsonb language plpgsql security invoker set search_path=pg_catalog as $$
-declare r ambassadors_local_telegram_feedback.refreshes%rowtype;v_state text;v_parent uuid;begin
+declare r ambassadors_local_telegram_feedback.refreshes%rowtype;v_state text;v_parent uuid;v_reason text;v_policy text;v_prior_work boolean;v_task public.agent_tasks%rowtype;begin
  if p_state is null or p_state not in ('accepted','skipped','failed','needs_attention') or (p_reason is not null and p_reason not in ('CONSENT_REQUIRED','CONTACT_CHANGED','STALE_RECOMMENDATION','TRANSPORT_DISABLED','REQUEST_EXPIRED','PROVIDER_OUTCOME_UNKNOWN','REASONING_FAILED','DELIVERY_FAILED','NO_RECOMMENDATIONS','INTERNAL_ERROR','REQUEST_RELEASED')) then raise exception 'INVALID_INPUT';end if;
- r:=ambassadors_local_telegram_feedback.owned(p_id,p_owner,p_fence);v_state:=p_state;
+ r:=ambassadors_local_telegram_feedback.owned(p_id,p_owner,p_fence);v_state:=p_state;v_reason:=p_reason;
  if ambassadors_local_telegram_feedback.delivery_proven(r) then
    v_state:='accepted';select id into v_parent from ambassadors_local_telegram.receipts where org_id=r.org_id and customer_id=r.customer_id and idempotency_key='telegram-feedback-send-'||r.id;
  elsif p_state='accepted' then raise exception 'CONFLICT';
+ elsif p_state='skipped' and p_reason='NO_RECOMMENDATIONS' then
+   if current_setting('transaction_isolation')<>'read committed' then raise exception 'CONFLICT';end if;
+   -- Canonical task mutations take the customer lock first; no task lock is needed here.
+   perform 1 from public.customers where id=r.customer_id and org_id=r.org_id for update;
+   v_policy:=ambassadors_local_telegram_feedback.policy(r);
+   v_prior_work:=r.step in ('reasoning','delivery') or coalesce(r.reason_code='PROVIDER_OUTCOME_UNKNOWN',false)
+     or (r.checkpoint ? 'modelStarted' and r.checkpoint->'modelStarted' is distinct from 'false'::jsonb)
+     or (r.checkpoint ? 'deliveryStarted' and r.checkpoint->'deliveryStarted' is distinct from 'false'::jsonb)
+     or r.reasoning_receipt_id is not null or r.delivery_receipt_id is not null
+     or r.checkpoint ?| array['reasoningReceiptId','deliveryReceiptId','requiredProductIds']
+     or exists(select 1 from ambassadors_local_reasoning.receipts q where q.org_id=r.org_id
+       and (q.idempotency_key='telegram-feedback-model-'||r.id or (q.customer_id=r.customer_id and q.task_id=r.task_id)))
+     or exists(select 1 from ambassadors_local_telegram.receipts q where q.org_id=r.org_id
+       and (q.idempotency_key='telegram-feedback-send-'||r.id or (q.customer_id=r.customer_id and q.task_id=r.task_id)))
+     or exists(select 1 from ambassadors_local_telegram.children c join ambassadors_local_telegram.receipts q on q.id=c.parent_id
+       where c.org_id=r.org_id and ((c.customer_id=r.customer_id and c.task_id=r.task_id)
+         or (q.org_id=r.org_id and q.idempotency_key='telegram-feedback-send-'||r.id)));
+   if v_policy is not null then
+     v_reason:=v_policy;v_state:=case when v_prior_work then 'needs_attention' else 'skipped' end;
+   else
+     if v_prior_work then raise exception 'CONFLICT';end if;
+     select * into v_task from public.agent_tasks where id=r.task_id and org_id=r.org_id and customer_id=r.customer_id
+       and idempotency_key='telegram-feedback-task-'||r.id;
+     if not found or v_task.version is distinct from r.task_version or v_task.brain_revision is distinct from r.brain_revision
+       or v_task.memory_consent_id is distinct from r.memory_consent_id or v_task.kind<>'prepare_recommendations'
+       or r.checkpoint->>'taskId' is distinct from v_task.id::text or r.checkpoint->>'taskVersion' is distinct from v_task.version::text
+       or v_task.state<>'input_required' or v_task.checkpoint_json->>'step' is distinct from 'proposals_ready'
+       or jsonb_typeof(v_task.checkpoint_json#>'{proposals,proposals}') is distinct from 'array' then raise exception 'CONFLICT';end if;
+     if jsonb_array_length(v_task.checkpoint_json#>'{proposals,proposals}')<>0 then raise exception 'CONFLICT';end if;
+   end if;
  elsif coalesce((r.checkpoint->>'deliveryStarted')::boolean,false) or (coalesce((r.checkpoint->>'modelStarted')::boolean,false) and ambassadors_local_telegram_feedback.ready_reasoning(r) is null) then v_state:='needs_attention';end if;
- update ambassadors_local_telegram_feedback.refreshes set state=v_state,step='done',reason_code=case when v_state='accepted' then null else p_reason end,
+ update ambassadors_local_telegram_feedback.refreshes set state=v_state,step='done',reason_code=case when v_state='accepted' then null else v_reason end,
    delivery_receipt_id=coalesce(v_parent,delivery_receipt_id),owner=null,lease_until=null,version=version+1,updated_at=clock_timestamp() where id=r.id returning * into r;
  return ambassadors_local_telegram_feedback.dto(r);
 end $$;

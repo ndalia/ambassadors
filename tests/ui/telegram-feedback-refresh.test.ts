@@ -2,7 +2,7 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { TelegramFeedbackRefreshStatus } from '../../src/components/TelegramFeedbackRefreshStatus';
+import { TelegramFeedbackRefreshStatus, telegramRefreshCopy } from '../../src/components/TelegramFeedbackRefreshStatus';
 import { getTelegramFeedbackRefreshes } from '../../src/lib/api-client';
 import type { TelegramFeedbackRefreshCommand, TelegramFeedbackRefreshRelease } from '../../src/contracts';
 const command = (id: string, state: TelegramFeedbackRefreshCommand['state'] = 'queued', customerId = 'maya'): TelegramFeedbackRefreshCommand => ({ id, customerId, sourceTaskId: 'source-task', sourceProductId: 'olive-jacket', sourceReceiptId: 'source-receipt', feedbackRevision: 3, brainRevision: 5, state, step: 'queued', version: 0, reasonCode: null, taskId: null, taskVersion: null, reasoningReceiptId: null, deliveryReceiptId: null, createdAt: '2026-10-29T08:00:00Z', updatedAt: '2026-10-29T08:00:00Z' });
@@ -125,4 +125,22 @@ it('keeps later accepted delivery proof above a historical Manager release', asy
   await render('maya', 'manager_demo'); expect(container.textContent).toContain('Accepted by Telegram');
   expect(container.textContent).not.toContain('Released for a new request'); expect(container.textContent).toContain('Manager release');
   expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'View sent edit')).toBe(true);
+});
+
+
+it('shows recoverable empty-edit guidance only for a verified skipped NO_RECOMMENDATIONS outcome', async () => {
+  const empty = { ...command('empty', 'skipped'), reasonCode: 'NO_RECOMMENDATIONS' };
+  fetchMock.mockResolvedValue(ok('maya', [empty]));
+  await render();
+  expect(container.textContent).toContain('No eligible picks right now');
+  expect(container.textContent).toContain('web edit, saved choices, and current preferences alongside catalog eligibility');
+  expect(container.textContent).not.toContain('Accepted by Telegram');
+  expect(container.textContent).not.toContain('Refresh failed');
+  expect(Array.from(container.querySelectorAll('button')).map(node => node.textContent)).toEqual(['Refresh status']);
+  for (const state of ['queued', 'running', 'failed', 'needs_attention', 'cancelled', 'accepted'] as const) {
+    expect(telegramRefreshCopy({ ...empty, state }).label).not.toBe('No eligible picks right now');
+  }
+  expect(telegramRefreshCopy({ ...empty, reasonCode: 'CUSTOMER_CONTEXT_CHANGED' }).label).toBe('Refresh skipped');
+  expect(telegramRefreshCopy({ ...released().command, reasonCode: 'NO_RECOMMENDATIONS' }).label).toBe('Released for a new request');
+  expect(telegramRefreshCopy({ ...empty, state: 'accepted', taskId: 'task', taskVersion: 1, reasoningReceiptId: 'reasoning', deliveryReceiptId: 'delivery' }).label).toBe('Accepted by Telegram');
 });

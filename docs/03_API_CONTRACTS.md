@@ -2696,3 +2696,52 @@ Install new SQL before API/UI selection. Canonical disposable tests exercise bot
 positive and refused commands, delayed originals, rollback, replay and concurrency.
 Primary rollout adds an empty activation table and performs read-only checks;
 no actual rule activation or customer message is needed for upgrade verification.
+
+## C46 ADR: an eligible empty edit is a saved non-delivery outcome
+
+Integrator-approved classification tightening within the existing refresh RPC and
+DTOs. No new state, reason enum, endpoint or command is added. A current canonical
+recommendation task can legitimately reach proposals_ready with an explicit empty
+proposals array after feedback, budget, stock and purchase exclusions. This is
+skipped/NO_RECOMMENDATIONS when no model or delivery work has started, rather than
+provider uncertainty or an excuse to relax those exclusions.
+
+The worker verifies the current customer-owned task/state/checkpoint and saves its
+exact task ID/version. It recognizes only an explicit array at
+`task.checkpoint.proposals.proposals` of length zero, with no prior model/delivery
+start or bound artifacts and no existing reasoning. Finish before requiring an
+OpenAI key, setting modelStarted, reserving reasoning, preparing delivery or sending.
+Missing, null or malformed proposals are not an empty result. Existing prior work
+continues through its existing proof/uncertainty path.
+
+The existing ambassadors_local_telegram_feedback_refresh_finish receives a narrow
+validation branch only for requested skipped/NO_RECOMMENDATIONS. Preserve owned
+request locking and accepted delivery proof first. New empty classification then
+requires READ COMMITTED and the existing request→customer UPDATE lock order.
+Re-evaluate policy and canonical task state from a fresh read after that wait.
+Canonical task methods first resolve customer authority with a customer SHARE lock,
+so do not introduce a separate task lock that could invert established ordering.
+
+Require exact task/org/customer/task-key/task-version/brain/memory bindings,
+input_required state, proposals_ready step and an explicit nested JSON array [].
+Prior start flags or reasoning/delivery evidence/reservations/checkpoints prevent
+this classification. With valid policy, inconsistent or previously started work
+fails closed; with policy withdrawal/change, preserve its actual policy reason and
+conservative uncertainty semantics. Accepted proof always retains priority. Other
+finish paths retain their existing behavior. Do not backfill historical uncertain
+commands or retry them because a later task snapshot is empty.
+
+A new press of a used fresh-request control may return already_requested with the
+saved skipped/NO_RECOMMENDATIONS command. The existing callback acknowledgment can
+explain that saved empty edit and direct the customer to their web edit/saved
+choices. Exact callback replay returns its original recorded acknowledgment; never
+rewrite it, create another command, rearm the handle or add an outbound message.
+The operator label applies only to verified skipped/NO_RECOMMENDATIONS. The web
+empty explanation applies only after a successful correctly customer-scoped edit
+load, not loading, failed, stale or wrong-customer data. Reuse Saved choices/Clear
+and Explore all pieces; never auto-clear votes or change eligibility.
+
+Deploy reviewed finish validation SQL before the worker/server source. Verify
+positive empty execution and lock races in a canonical disposable database with
+zero model/provider work. Primary verification reinstalls without backfill and
+reads current state only; existing data and running worker identity are preserved.

@@ -30,6 +30,7 @@ type Command = Parameters<typeof setPortalRecommendationFeedback>[0];
 function makeServer() {
   const feedback: Record<string, RecommendationFeedbackWorkspace> = { maya: { customerId: 'maya', revision: 0, feedback: [] }, jordan: { customerId: 'jordan', revision: 0, feedback: [] } };
   const purchases: Record<string, string[]> = { maya: [], jordan: [] };
+  const eligibleProducts: Record<string, Product[]> = { maya: products, jordan: [products[2], products[1], products[0]] };
   const receipts = new Map<string, { signature: string; snapshot: RecommendationFeedbackWorkspace }>();
   let contextLag = false; let contextFailure = false; let failAfterCommit = false; let structuredAfterCommit = false;
   let deferredPost: ((snapshot: RecommendationFeedbackWorkspace) => Promise<Response>) | null = null;
@@ -38,7 +39,7 @@ function makeServer() {
   // Fixture orderings stand in for server results; server tests cover the ranking algorithm.
   function context(customerId: string): CustomerContextView {
     const choices = contextLag ? { ...feedback[customerId], revision: 0, feedback: [] } : feedback[customerId];
-    const baseline = customerId === 'maya' ? products : [products[2], products[1], products[0]];
+    const baseline = eligibleProducts[customerId];
     const liked = choices.feedback.find((entry) => entry.value === 'more_like_this');
     const ordered = liked ? [...baseline.filter((product) => product.id === liked.productId), ...baseline.filter((product) => product.id !== liked.productId)] : baseline;
     return { customer: people[customerId], notes: 'Customer-supplied context stays unchanged.', revision: 4, feedbackRevision: choices.revision, updatedAt: '2026-10-29T07:00:00Z', source: 'manual', messagePreference: 'proactive', purchaseHistory: purchases[customerId].map((id) => ({ orderId: 'order-' + id, productId: id, productName: products.find((product) => product.id === id)!.name, totalCents: products.find((product) => product.id === id)!.priceCents, purchasedAt: '2026-10-29T08:00:00Z' })), recommendations: ordered.filter((product) => !choices.feedback.some((entry) => entry.productId === product.id && entry.value === 'not_for_me') && !purchases[customerId].includes(product.id)).map((product, index) => ({ product, score: 90 - index, reason: liked?.productId === product.id ? 'Server-ranked from your saved More like this choice.' : 'Server-ranked from saved customer context.', factors: { style: 20, color: 15, budget: 10, sale: 0, stock: 5, feedback: liked?.productId === product.id ? 12 : 0 } })) };
@@ -76,7 +77,7 @@ function makeServer() {
     if (path.startsWith('/api/v1/customers/')) { const customerId = path.split('/')[4]; return path.endsWith('/context') ? ok(context(customerId)) : ok(feedback[customerId]); }
     throw new Error('Unexpected request ' + path);
   });
-  return { feedback, context, fetchMock, purchases, set contextLag(value: boolean) { contextLag = value; }, set contextFailure(value: boolean) { contextFailure = value; }, set failAfterCommit(value: boolean) { failAfterCommit = value; }, set structuredAfterCommit(value: boolean) { structuredAfterCommit = value; }, set deferredPost(value: ((snapshot: RecommendationFeedbackWorkspace) => Promise<Response>) | null) { deferredPost = value; }, set forceConflict(value: boolean) { forceConflict = value; } };
+  return { feedback, context, fetchMock, purchases, eligibleProducts, set contextLag(value: boolean) { contextLag = value; }, set contextFailure(value: boolean) { contextFailure = value; }, set failAfterCommit(value: boolean) { failAfterCommit = value; }, set structuredAfterCommit(value: boolean) { structuredAfterCommit = value; }, set deferredPost(value: ((snapshot: RecommendationFeedbackWorkspace) => Promise<Response>) | null) { deferredPost = value; }, set forceConflict(value: boolean) { forceConflict = value; } };
 }
 let root: Root; let container: HTMLDivElement;
 let server: ReturnType<typeof makeServer>;
@@ -193,4 +194,86 @@ it('rejects foreign feedback reads and foreign saved-write responses without ado
   await expect(getPortalRecommendationFeedback('maya')).rejects.toMatchObject({ code: 'UNAUTHORIZED' }); await expect(getCustomerRecommendationFeedback('maya')).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
   server.fetchMock.mockImplementation(async (path: string) => path === '/api/portal/session' ? ok({ customerId: 'maya' }) : ok({ customerId: 'jordan', revision: 8, feedback: [] }));
   await expect(setPortalRecommendationFeedback({ customerId: 'maya', productId: products[0].id, value: 'clear', expectedFeedbackRevision: 0, idempotencyKey: 'guarded-vote' })).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+});
+
+
+it('explains an empty personal edit after the only eligible piece is hidden, and Clear restores its persisted ranking', async () => {
+  server.eligibleProducts.maya = [products[0]];
+  await act(async () => root.render(createElement(CustomerStorefront)));
+  expect(productNames()).toEqual(['Soft Knit Cardigan']);
+  await button('Not for me: Soft Knit Cardigan');
+  expect(productNames()).toEqual([]);
+  expect(container.querySelector('.shop-empty-edit')?.textContent).toContain('No pieces currently fit your edit.');
+  expect(container.querySelector('.shop-empty-edit')?.textContent).toContain('use Clear to undo a choice');
+  expect(container.querySelector('[aria-label="Saved recommendation feedback"]')?.textContent).toContain('Soft Knit Cardigan');
+  await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(node => node.textContent?.trim() === 'Explore all pieces')!.click());
+  expect(productNames()).toHaveLength(3); expect(container.querySelector('.shop-empty-edit')).toBeNull();
+  expect(server.feedback.maya.revision).toBe(1);
+  await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(node => node.textContent?.trim() === 'Back to your edit')!.click());
+  expect(container.querySelector('.shop-empty-edit')).not.toBeNull();
+  navigation.customerId = 'jordan'; await act(async () => root.render(createElement(CustomerStorefront)));
+  expect(productNames()[0]).toBe('Utility Overshirt'); expect(server.feedback.jordan).toMatchObject({ revision: 0, feedback: [] });
+  expect(container.querySelector('.shop-empty-edit')).toBeNull();
+  navigation.customerId = 'maya'; await act(async () => root.render(createElement(CustomerStorefront)));
+  expect(container.querySelector('.shop-empty-edit')).not.toBeNull();
+  await button('Clear feedback for Soft Knit Cardigan');
+  expect(productNames()).toEqual(['Soft Knit Cardigan']); expect(container.querySelector('.shop-empty-edit')).toBeNull();
+  expect(server.feedback.maya).toMatchObject({ revision: 2, feedback: [] });
+  expect(feedbackPosts().map(([, init]) => JSON.parse(init.body).expectedFeedbackRevision)).toEqual([0, 1]);
+  expect(server.fetchMock.mock.calls.filter(([path]) => ['/api/portal/consents', '/api/portal/orders'].includes(path))).toHaveLength(0);
+});
+
+it('does not describe loading or failed customer reads as an empty edit', async () => {
+  let finish!: (response: Response) => void;
+  const base = server.fetchMock.getMockImplementation()!;
+  server.fetchMock.mockImplementation((path: string, init: RequestInit) => path === '/api/portal/session' ? new Promise<Response>(resolve => { finish = resolve; }) : base(path, init));
+  await act(async () => root.render(createElement(CustomerStorefront)));
+  expect(container.textContent).toContain('Preparing your edit'); expect(container.querySelector('.shop-empty-edit')).toBeNull();
+  server.contextFailure = true;
+  await act(async () => finish(ok({ customerId: 'maya' })));
+  expect(container.textContent).toContain('Rank read failed'); expect(container.querySelector('.shop-empty-edit')).toBeNull();
+});
+
+it('requires supported feedback and matching revisions before calling an empty ranking current', async () => {
+  server.eligibleProducts.maya = [];
+  server.feedback.maya.revision = 1; server.contextLag = true;
+  await act(async () => root.render(createElement(CustomerStorefront)));
+  expect(container.textContent).toContain('changed while loading'); expect(container.querySelector('.shop-empty-edit')).toBeNull();
+  server.contextLag = false; await button('Refresh your edit');
+  expect(container.querySelector('.shop-empty-edit')).not.toBeNull();
+  const base = server.fetchMock.getMockImplementation()!;
+  server.fetchMock.mockImplementation((path: string, init: RequestInit) => path.startsWith('/api/portal/recommendation-feedback?') ? fail('NOT_CONFIGURED', 'Feedback is unavailable.') : base(path, init));
+  await button('Refresh your edit');
+  expect(container.querySelector('.shop-empty-edit')).toBeNull();
+});
+
+it('withdraws empty guidance on a failed ranking refresh until a successful matching read', async () => {
+  server.eligibleProducts.maya = [];
+  await act(async () => root.render(createElement(CustomerStorefront)));
+  expect(container.querySelector('.shop-empty-edit')).not.toBeNull();
+  server.contextFailure = true; await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(container.textContent).toContain('Rank read failed'); expect(container.querySelector('.shop-empty-edit')).toBeNull();
+  server.contextFailure = false; await button('Refresh your edit');
+  expect(container.querySelector('.shop-empty-edit')).not.toBeNull();
+});
+
+it('does not use an old customer empty snapshot or a foreign customer response as empty proof', async () => {
+  server.eligibleProducts.maya = [];
+  await act(async () => root.render(createElement(CustomerStorefront)));
+  expect(container.querySelector('.shop-empty-edit')).not.toBeNull();
+  let finish!: (response: Response) => void;
+  const base = server.fetchMock.getMockImplementation()!;
+  server.fetchMock.mockImplementation((path: string, init: RequestInit) => path === '/api/portal/customer?customerId=jordan' ? new Promise<Response>(resolve => { finish = resolve; }) : base(path, init));
+  navigation.customerId = 'jordan'; await act(async () => root.render(createElement(CustomerStorefront)));
+  expect(container.querySelector('.shop-empty-edit')).toBeNull();
+  await act(async () => finish(ok(server.context('maya'))));
+  expect(container.textContent).toContain('store session changed'); expect(container.querySelector('.shop-empty-edit')).toBeNull();
+});
+
+
+it('does not infer an empty ranked result when the customer response omits recommendations', async () => {
+  const base = server.fetchMock.getMockImplementation()!;
+  server.fetchMock.mockImplementation((path: string, init: RequestInit) => path.startsWith('/api/portal/customer?') ? ok({ ...server.context('maya'), recommendations: undefined }) : base(path, init));
+  await act(async () => root.render(createElement(CustomerStorefront)));
+  expect(container.querySelector('.shop-empty-edit')).toBeNull();
 });

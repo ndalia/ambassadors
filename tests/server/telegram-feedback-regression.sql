@@ -123,8 +123,8 @@ begin
  perform pg_temp.assert((select state='needs_attention' and reason_code='PROVIDER_OUTCOME_UNKNOWN' from ambassadors_local_telegram_feedback.refreshes where id=v_id),'partial provider outcome is attention, never auto-resend');
  r:=pg_temp.request('feedback-refresh-no-retry',1010);
  perform pg_temp.assert(r->>'id'=v_id::text and r->>'state'='needs_attention','new callback does not obtain new keys for uncertain command');
- -- Late real acceptance is independent from expiry and a later contact or context change.
- update ambassadors_local_telegram_feedback.refreshes set expires_at=clock_timestamp()-interval '1 second' where id=v_id;
+ -- Request deadlines stay immutable; late real acceptance survives later contact or context changes.
+ begin update ambassadors_local_telegram_feedback.refreshes set expires_at=clock_timestamp()-interval '1 second' where id=v_id;raise exception 'Request deadline mutated';exception when raise_exception then if sqlerrm<>'CONFLICT' then raise;end if;end;
  update ambassadors_local_contacts.contacts set revision=2,status='revoked' where id=v_contact;
  perform public.ambassadors_local_telegram_child_settle('northline',f.customer,(t->>'id')::uuid,(c2->>'id')::uuid,'accepted','refresh-card-two',null,v_contact,1,'transactional_and_proactive');
  select * into v_row from ambassadors_local_telegram_feedback.refreshes where id=v_id;
@@ -162,21 +162,23 @@ do $$ declare f record;r jsonb;claim jsonb;t jsonb;owner uuid:=gen_random_uuid()
  begin perform public.ambassadors_local_telegram_feedback_refresh_list('northline',f.customer,f.customer);raise exception 'Customer used staff list';exception when raise_exception then if sqlerrm<>'UNAUTHORIZED' then raise;end if;end;
  perform pg_temp.assert(not has_schema_privilege('anon','ambassadors_local_telegram_feedback','usage') and not has_table_privilege('authenticated','ambassadors_local_telegram_feedback.callbacks','select'),'callback receipts and handles remain private');
  perform pg_temp.assert(not has_function_privilege('anon','public.ambassadors_local_telegram_feedback_refresh_claim(uuid,integer)','execute'),'browser roles cannot claim refresh effects');
- perform pg_temp.assert((select count(*)=3 from pg_constraint where connamespace='ambassadors_local_telegram_feedback'::regnamespace and contype='f' and confrelid='public.customers'::regclass and confdeltype='c'),'all private feedback tables reset with customer deletion');
+ perform pg_temp.assert((select count(*)=5 from pg_constraint where connamespace='ambassadors_local_telegram_feedback'::regnamespace and contype='f' and confrelid='public.customers'::regclass and confdeltype='c'),'all private feedback tables reset with customer deletion');
  perform pg_temp.assert(not exists(select 1 from public.orders where customer_id in(f.customer,f.other_customer)),'Telegram feedback and refresh fixtures never create commerce');
 end $$;
 -- The signed source deadline and the bounded request window stop effects, not historical proof.
 do $$ declare r jsonb;c jsonb;v_id uuid;v_owner uuid:=gen_random_uuid();v_deadline timestamptz;begin
- update ambassadors_local_telegram.product_callbacks set expires_at=clock_timestamp()+interval '2 minutes' where handle_hash=lpad('14',64,'0') returning expires_at into v_deadline;
+ update ambassadors_local_telegram.product_callbacks set expires_at=clock_timestamp()+interval '200 milliseconds' where handle_hash=lpad('14',64,'0') returning expires_at into v_deadline;
  r:=public.ambassadors_local_telegram_feedback_refresh_request('northline',repeat('a',64),encode(public.digest('929911','sha256'),'hex'),lpad('14',64,'0'),'source-card-1','feedback-expiring-request',1015);
  v_id:=(r->>'id')::uuid;
  perform pg_temp.assert((select expires_at=v_deadline and expires_at<=created_at+interval '15 minutes' from ambassadors_local_telegram_feedback.refreshes where id=v_id),'request deadline cannot extend source expiry or fifteen minutes');
- update ambassadors_local_telegram_feedback.refreshes set expires_at=clock_timestamp()-interval '1 second',created_at='1999-01-01' where id=v_id;
+ update ambassadors_local_telegram_feedback.refreshes set created_at='1999-01-01' where id=v_id;
+ perform pg_sleep(0.3);
  c:=public.ambassadors_local_telegram_feedback_refresh_claim(v_owner);
  perform pg_temp.assert(c->'command'->>'id'=v_id::text,'expired fixture command claimed for policy check');
  c:=public.ambassadors_local_telegram_feedback_refresh_guard(v_id,v_owner,(c->>'fence')::bigint);
  perform pg_temp.assert(c->'command'->>'state'='skipped' and c->'command'->>'reasonCode'='REQUEST_EXPIRED','expired request stops before any effect');
  perform pg_temp.assert((select checkpoint='{}'::jsonb and task_id is null and reasoning_receipt_id is null and delivery_receipt_id is null from ambassadors_local_telegram_feedback.refreshes where id=v_id),'expired request has no task/model/delivery checkpoint');
+ update ambassadors_local_telegram.product_callbacks set expires_at=clock_timestamp()+interval '2 minutes' where handle_hash=lpad('14',64,'0');
  r:=public.ambassadors_local_telegram_feedback_refresh_request('northline',repeat('a',64),encode(public.digest('929911','sha256'),'hex'),lpad('14',64,'0'),'source-card-1','feedback-expiring-request-repeat',1016);
  perform pg_temp.assert(r->>'id'=v_id::text and r->>'state'='skipped' and (select expires_at<clock_timestamp() from ambassadors_local_telegram_feedback.refreshes where id=v_id),'repeat click cannot renew expired command keys');
 end $$;

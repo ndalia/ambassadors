@@ -1301,3 +1301,59 @@ no pending suggestion or activation record. Desktop document/body widths were
 Manager/Alex/default viewport were restored and the owned tab closed. Private
 configuration and retained files were preserved. No customer message, purchase,
 new application-model request or hosted rollout was initiated for this upgrade.
+
+## Cycle 46 — legitimate empty edits do not become delivery uncertainty
+
+Valid feedback, budget, stock and purchase exclusions can leave no eligible
+recommendations. A current explicit empty canonical proposals checkpoint now
+finishes skipped/NO_RECOMMENDATIONS before model setup, reservation or delivery.
+The finish RPC validates that outcome atomically after accepted-proof precedence,
+customer locking and a fresh policy/task read. Prior started work or evidence
+cannot be downgraded from uncertainty; missing/malformed proposals are not empty.
+Historical uncertain commands are not rewritten or retried.
+
+The storefront explains a verified empty personal edit and retains Saved choices,
+Clear and Explore all pieces. Loading, failed, stale, mismatched and wrong-customer
+reads do not display that explanation. Refresh history labels only the exact saved
+skipped/NO_RECOMMENDATIONS combination. A new press on an already-used request
+control can explain the saved empty result through the existing acknowledgment;
+exact callback replay and consumed-handle authority remain unchanged. No vote or
+eligibility rule is automatically cleared, and no extra message is sent.
+
+Verification: Node 24 full suite passed 2,086 tests with 109 environment skips.
+Production build, sequential typecheck, verifier syntax and diff checks passed.
+Focused backend checks passed 175 tests; focused UI passed 33. Astra approved
+frozen source 1e26f937, tests bdb44b4b and verifier 24ce4908. The original UI worker
+hit model capacity; the replacement completed the scoped UI slice without
+changing the hook or wire contracts.
+
+The independently rerun disposable verifier pinned d72ac8e and confirmed that
+only the finish function definition changed. Upgrade/reinstall preserved every
+existing row. Its fixture records one eligible product's exclusion, verifies no
+eligible item remains, and supplies an explicit empty payload through canonical
+task RPCs; it is a SQL contract test, not execution of the JavaScript ranker.
+Worker/UI tests cover the corresponding task and persisted feedback revision
+flows. Two actual customer-lock waits cover consent withdrawal and canonical task
+cancellation. Malformed arrays/bindings, prior flags/steps/references/reservations,
+accepted-proof precedence (with synthetic accepted receipts), stale isolation,
+legacy feedback regression, ACLs and reset rollback passed. Stale legacy fixture
+assumptions were aligned with current deadline immutability and reset ownership.
+The disposable database was dropped, with zero provider/application-model calls.
+
+Primary rollout installed the reviewed SQL twice before selecting a8d4e18.
+All 94 table fingerprints and every other existing function definition remained
+unchanged; the reviewed finish hash was pinned and preserved after runtime reads.
+No rows were backfilled or reclassified. Worker PID 54062, parent 19420 and boot
+d6e866d5-5938-49d2-a28f-2684a7bb3a8b remained fresh/enabled with seven idle dispatch
+observations and five empty queue aggregates. No process was restarted.
+
+Actual browser regression used Alex's existing nonempty edit: nine picks remained,
+Explore all pieces displayed 30, and returning restored nine without an empty
+explanation. Desktop document/body widths were 1280px; phone widths stayed 375px.
+Screenshots were saved. Manager and Operator read/refreshed the existing empty
+request history without a false empty-edit label. The positive empty-state UI
+cases remain controlled mounted tests; no primary votes, Clear, fresh request or
+synthetic empty command was submitted to manufacture a screenshot. Manager/Alex
+and the default viewport were restored and both owned tabs closed. Private
+configuration and retained files were preserved. No customer message, purchase,
+new application-model request or hosted rollout was initiated.
