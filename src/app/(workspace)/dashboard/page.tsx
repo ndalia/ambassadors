@@ -152,7 +152,7 @@ export default function Dashboard() {
                   {customers.length ? <div className="customer-stack">{customers.map((customer) => (
                     <Link className="customer-row" href={'/customers/' + customer.id} key={customer.id}>
                       <div className="avatar" aria-hidden="true">{customer.name.split(' ').map((part) => part[0]).join('')}</div>
-                      <div><strong>{customer.name}</strong><small>{customer.preferredStyles.join(' · ')} · budget ${(customer.budgetCents / 100).toFixed(0)}</small></div>
+                      <div><strong>{customer.name}</strong><small>{(customer.beauty?.routineInterests ?? customer.preferredStyles).join(' · ')} · budget ${(customer.budgetCents / 100).toFixed(0)}</small></div>
                       <span className="tag">{customer.segment.replace('_', ' ')}</span>
                     </Link>
                   ))}</div> : <p className="empty-state">No customer profiles are available.</p>}

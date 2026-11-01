@@ -28,6 +28,7 @@ export function createMcpServer(principal: ExternalAgentPrincipal): McpServer {
       preferredColors: customer.preferredColors,
       size: customer.size,
       budgetCents: customer.budgetCents,
+      ...(customer.beauty ? { beauty: customer.beauty } : {}),
     };
     return { contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(profile) }] };
   });
@@ -43,13 +44,13 @@ export function createMcpServer(principal: ExternalAgentPrincipal): McpServer {
   };
   server.registerTool('catalog_search', {
     title: 'Search the simulated catalog',
-    description: 'Search Northline demo products by name, category, color or style. Returns current server prices; no purchase is made.',
+    description: 'Search the fictional brand catalog by name, category or tags. Returns current server prices; no purchase is made.',
     inputSchema: z.object({ query: z.string().max(120).default(''), limit: z.number().int().min(1).max(30).default(10), offset: z.number().int().min(0).max(10000).default(0) }).strict(),
     annotations: read,
   }, input => respond(() => catalogSearch(input.query, input.limit, input.offset)));
   server.registerTool('inventory_check', {
     title: 'Check simulated inventory',
-    description: 'Read current ONLINE and SF-STORE stock for one product in the configured Northline demo organization.',
+    description: 'Read current online and reserve-location stock for one product in the configured fictional demo organization.',
     inputSchema: z.object({ productId: id }).strict(), annotations: read,
   }, input => respond(() => inventoryCheck(input.productId)));
   server.registerTool('create_simulated_order', {

@@ -6,6 +6,7 @@ import { getCustomerContext } from '../agents/customer-context';
 import { recordTelegramProductSelection } from '../agents/shopping-actions';
 import { getRecommendationFeedback } from '../agents/recommendation-feedback';
 import { applyTelegramFeedback } from '../agents/telegram-feedback';
+import { telegramRequestPayload, validateTelegramPhoto } from './telegram-photo';
 import { productVisuals } from '../../fixtures/product-visuals';
 import type { LocalTelegramConnectionStatus, LocalTelegramPreview, LocalTelegramReceipt, ShoppingActionName, TelegramContactPurpose, TelegramProductCard } from '../../contracts';
 import { cancelTask, getTask, advanceTask } from '../agents/customer-agent';
@@ -190,12 +191,12 @@ export class TelegramApiError extends Error {
   constructor(readonly code: number | null, readonly definitive: boolean) { super('Telegram Bot API request failed.'); }
 }
 
-function createTelegramApi(fetchImpl: typeof fetch): TelegramApi {
+export function createTelegramApi(fetchImpl: typeof fetch): TelegramApi {
   async function call(config: TelegramConfig, method: string, payload: Record<string, unknown>, allowUnchanged = false): Promise<unknown> {
     let response: Response;
     try {
       response = await fetchImpl(`https://api.telegram.org/bot${config.token}/${method}`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(10_000),
+        method: 'POST', ...await telegramRequestPayload(payload), signal: AbortSignal.timeout(10_000),
       });
     } catch { throw new TelegramApiError(null, false); }
     let result: unknown;
@@ -353,12 +354,7 @@ async function buildProductCards(
       || item.onlineQty + item.storeQty <= 0) {
       throw new AppError('CONFLICT', 'A product card changed. Refresh recommendations before sending.');
     }
-    if (visual) {
-      const image = new URL(visual.imageUrl);
-      if (image.protocol !== 'https:' || image.username || image.password || image.hash) {
-        throw new AppError('INTERNAL_ERROR', 'A product image URL is invalid.');
-      }
-    }
+    if (visual) validateTelegramPhoto(visual.imageUrl);
     return {
       productId: item.product.id, productName: item.product.name, priceCents: item.product.priceCents,
       rationale: candidate.rationale, imageUrl: visual?.imageUrl ?? '', imageAlt: visual?.imageAlt ?? `${item.product.name} (image unavailable)`,
@@ -688,10 +684,7 @@ export function createLocalOutreachTelegramService(options: {
       || !card.rationale || !card.imageAlt || card.buttons.length < 2 || card.buttons.length > 7) {
       throw new AppError('INVALID_INPUT', 'The Telegram product card is invalid.');
     }
-    if (card.imageUrl) {
-      const photo = new URL(card.imageUrl);
-      if (photo.protocol !== 'https:' || photo.username || photo.password || photo.hash) throw new AppError('INVALID_INPUT', 'The Telegram product image must use a public HTTPS URL.');
-    }
+    if (card.imageUrl) validateTelegramPhoto(card.imageUrl);
     const caption = `${card.productName} — ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(card.priceCents / 100)}\n${card.rationale}`;
     if (Buffer.byteLength(caption, 'utf8') > 1000) throw new AppError('INVALID_INPUT', 'The Telegram product caption is too long.');
     const expiration = Math.min(principal.expiresAt, now() + 60 * 60 * 1000);

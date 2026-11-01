@@ -1,4 +1,5 @@
 import type { Customer, Product, Recommendation, RecommendationFeedbackValue } from '../../contracts';
+import { skincareDropAccess } from './skincare';
 import type { ProductStock } from '../repositories/reads';
 
 export type RecommendationProvenance = {
@@ -26,13 +27,13 @@ export function applyRecommendationFeedback(inventory: ProductStock[], feedback:
     for (const anchor of liked) {
       const exact = anchor.product.id === item.product.id;
       const category = item.product.category.toLowerCase() === anchor.product.category.toLowerCase();
-      const color = item.product.color.toLowerCase() === anchor.product.color.toLowerCase();
+      const color = item.product.beauty && anchor.product.beauty ? item.product.beauty.features.some(value => anchor.product.beauty!.features.includes(value)) : item.product.color.toLowerCase() === anchor.product.color.toLowerCase();
       const sharedTags = item.product.tags.filter(tag => anchor.product.tags.includes(tag));
       const candidate = exact ? 12 : (category ? 4 : 0) + (color ? 4 : 0) + (sharedTags.length ? 4 : 0);
       if (candidate <= score) continue;
       score = candidate;
-      const matches = [category ? `the same ${item.product.category} category` : '', color ? `the same ${item.product.color} color` : '',
-        sharedTags.length ? `the ${[...sharedTags].sort().join(', ')} style` : ''].filter(Boolean);
+      const matches = [category ? `the same ${item.product.category} category` : '', color ? (item.product.beauty ? 'shared product preferences' : `the same ${item.product.color} color`) : '',
+        sharedTags.length ? `the ${[...sharedTags].sort().join(', ')} ${item.product.beauty ? 'routine' : 'style'}` : ''].filter(Boolean);
       reason = exact ? `You asked for more like ${anchor.product.name}.`
         : `Your feedback on ${anchor.product.name} adds ${candidate} points for ${matches.join(', ')}.`;
     }
@@ -44,13 +45,16 @@ export function rankRecommendations(customer: Customer, inventory: ProductStock[
   recommendations: Recommendation[];
   provenance: RecommendationProvenance[];
 } {
-  const ranked = applyRecommendationFeedback(inventory, feedback).map(({ product, onlineQty, storeQty, feedbackScore, feedbackReason }) => {
-    const styleMatches = customer.preferredStyles.filter((style) => product.tags.includes(style));
-    const colorMatch = customer.preferredColors.some((color) => color.toLowerCase() === product.color.toLowerCase());
+  const eligibleInventory = inventory.filter(({ product }) => !product.beauty?.launch || skincareDropAccess(customer, product).eligible);
+  const ranked = applyRecommendationFeedback(eligibleInventory, feedback).map(({ product, onlineQty, storeQty, feedbackScore, feedbackReason }) => {
+    const beauty = customer.beauty && product.beauty;
+    const styleMatches = beauty ? customer.beauty!.routineInterests.filter(value => product.beauty!.benefits.includes(value)) : customer.preferredStyles.filter((style) => product.tags.includes(style));
+    const preferenceMatches = beauty ? customer.beauty!.productPreferences.filter(value => product.beauty!.features.includes(value)) : [];
+    const colorMatch = beauty ? preferenceMatches.length > 0 : customer.preferredColors.some((color) => color.toLowerCase() === product.color.toLowerCase());
     const withinBudget = product.priceCents <= customer.budgetCents;
     const budgetRatio = customer.budgetCents > 0 ? product.priceCents / customer.budgetCents : Number.POSITIVE_INFINITY;
     const components = {
-      style: styleMatches.length * 7,
+      style: styleMatches.length * 7 + (beauty && product.beauty?.launch ? 15 : 0),
       color: colorMatch ? 12 : 0,
       budget: withinBudget ? 18 : Math.max(0, 6 - Math.ceil((budgetRatio - 1) * 20)),
       sale: product.isSale ? 5 : 0,
@@ -58,7 +62,8 @@ export function rankRecommendations(customer: Customer, inventory: ProductStock[
       feedback: feedbackScore,
     };
     const score = Object.values(components).reduce((total, component) => total + component, 0);
-    const reason = [describeFit(styleMatches, colorMatch, withinBudget, product, onlineQty, storeQty, styleSources), feedbackReason].filter(Boolean).join(' ');
+    const beautyReason = beauty ? `Selected for your ${styleMatches.length ? styleMatches.join(' and ') : 'everyday'} routine${preferenceMatches.length ? ` and ${preferenceMatches.join(', ')} preference` : ''}. ${product.beauty?.launch ? (skincareDropAccess(customer, product).reason === 'VIP_EARLY_ACCESS' ? 'Your saved VIP benefit unlocks this new drop before public release. ' : 'This new drop is now publicly available. ') : ''}${withinBudget ? 'Within your saved budget.' : 'Above your saved budget.'} ${onlineQty > 0 ? 'Available online.' : storeQty > 0 ? 'Available from our reserve location.' : 'Currently unavailable.'}` : '';
+    const reason = [beautyReason || describeFit(styleMatches, colorMatch, withinBudget, product, onlineQty, storeQty, styleSources), feedbackReason].filter(Boolean).join(' ');
     return {
       product,
       score,

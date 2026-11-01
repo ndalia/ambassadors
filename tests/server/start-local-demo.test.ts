@@ -11,7 +11,7 @@ const script = fileURLToPath(new URL('../../scripts/start-local-demo.mjs', impor
 const directories: string[] = [];
 afterEach(() => { for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true }); });
 
-function run(args: string[], snapshot = { exists: true, initialized: false, tables: 1 }) {
+function run(args: string[], snapshot: { exists: boolean; initialized: boolean; tables: number; scenario?: string } = { exists: true, initialized: false, tables: 1 }) {
   const directory = mkdtempSync(join(tmpdir(), 'ambassadors-boot-test-'));
   directories.push(directory);
   const trace = join(directory, 'trace.jsonl');
@@ -24,6 +24,8 @@ const state=JSON.parse(process.env.BOOT_SNAPSHOT);
 if(input.includes('from pg_database')) console.log(state.exists?'t':'f');
 else if(input.includes('to_regclass')) console.log(state.initialized?'t':'f');
 else if(input.includes('from pg_tables')) console.log(state.tables);
+else if(input.includes('select name from ambassadors_local_boot.scenario')) console.log(state.scenario || '');
+else if(input.includes('select count(*) from public.organizations')) console.log('0');
 `;
   for (const command of ['psql', 'postgrest']) { writeFileSync(join(directory, command), mock); chmodSync(join(directory, command), 0o755); }
   const result = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL', env: { ...process.env, PATH: `${directory}${delimiter}${process.env.PATH}`, AMBASSADORS_POSTGREST_BIN: join(directory, 'postgrest'), BOOT_TRACE: trace, BOOT_SNAPSHOT: JSON.stringify(snapshot), PGHOST: 'production.invalid', PGHOSTADDR: '203.0.113.1', PGDATABASE: 'production' } });
@@ -52,6 +54,36 @@ describe('local demo boot safety', () => {
     expect(calls.every(call => call.hostAddress === undefined)).toBe(true);
     expect(calls.every(call => ['postgres', 'ambassadors_demo_20261028'].includes(call.database))).toBe(true);
     expect(calls.some(call => /truncate|drop |create database/i.test(call.input))).toBe(false);
+  });
+
+  it('pins the skincare scenario to its separate database without touching the apparel target', () => {
+    const { result, calls } = run(['--scenario=skincare', '--reset-only']);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Refusing to initialize an existing database');
+    expect(calls.every(call => call.host === '127.0.0.1')).toBe(true);
+    expect(calls.every(call => ['postgres', 'ambassadors_skincare_demo'].includes(call.database))).toBe(true);
+    expect(calls.some(call => /truncate|drop |create database/i.test(call.input))).toBe(false);
+  });
+
+  it('rejects ambiguous or unsupported scenarios before connecting', () => {
+    for (const args of [['--scenario=other'], ['--scenario=skincare', '--scenario=apparel']]) {
+      const { result, calls } = run(args);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('Usage:');
+      expect(calls).toHaveLength(0);
+    }
+  });
+
+  it('resets only the selected skincare scenario and installs its guard last', () => {
+    const { result, calls } = run(['--scenario=skincare', '--reset-only'], { exists: true, initialized: true, tables: 1, scenario: 'skincare' });
+    expect(result.status).toBe(0);
+    expect(calls.every(call => ['postgres', 'ambassadors_skincare_demo'].includes(call.database))).toBe(true);
+    const healthIndex = calls.findIndex(call => call.input.includes('create schema if not exists ambassadors_local_worker_health'));
+    const skincareIndex = calls.findIndex(call => call.input.includes('create schema if not exists ambassadors_skincare'));
+    expect(skincareIndex).toBeGreaterThan(healthIndex);
+    expect(calls[skincareIndex]!.input).toContain("'ambassadors_skincare_demo'");
+    expect(calls.filter(call => call.input.includes('truncate table agent_tasks'))).toHaveLength(1);
+    expect(calls.some(call => call.input.includes("current_database()<>'ambassadors_demo_20261028'"))).toBe(false);
   });
 
   it('installs merchant storage after reply storage and forwards the separately gated flag', () => {

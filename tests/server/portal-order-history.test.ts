@@ -87,6 +87,9 @@ describe('durable storefront order history', () => {
   });
   it('installs the read helper only after its atomic checkout proof dependency', () => {
     const source = readFileSync(new URL('../../scripts/start-local-demo.mjs', import.meta.url), 'utf8');
-    expect(source.indexOf('sql(readFileSync(`${root}/scripts/local-portal-order-history.sql`')).toBeGreaterThan(source.indexOf('sql(composeLocalCheckoutInstall(root))'));
+    const checkout = source.indexOf('install(composeLocalCheckoutInstall(root))');
+    const history = source.indexOf('install(readFileSync(`${root}/scripts/local-portal-order-history.sql`');
+    expect(checkout).toBeGreaterThanOrEqual(0);
+    expect(history).toBeGreaterThan(checkout);
   });
 });

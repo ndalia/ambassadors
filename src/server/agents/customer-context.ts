@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { beautyPreferencePatch } from '../beauty-validation';
 import type { CustomerContextView } from '../../contracts';
 import type { Principal } from '../auth';
 import { rpc } from '../db';
@@ -15,6 +16,7 @@ export { applyPurchaseSignals } from '../domain/purchase-signals';
 const preference = z.string().trim().min(1).max(40).transform(value => value.toLowerCase());
 export const customerContextInput = z.object({
   name: z.string().trim().min(1).max(80),
+  beauty: beautyPreferencePatch.optional(),
   preferredStyles: z.array(preference).max(12),
   preferredColors: z.array(preference).max(12),
   size: z.string().trim().min(1).max(12),

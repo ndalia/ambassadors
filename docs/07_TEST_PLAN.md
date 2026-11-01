@@ -331,3 +331,14 @@ Round-trip all legacy/new heartbeat identities and retain exactly five raw queue
 aggregates with unchanged counts. UI tests show distinct lane labels while
 preserving aggregate rows and explaining their relationship. No model/provider
 concurrency or general latency guarantee follows from these observations.
+
+## Dew Edit accelerator scenario — 2026-10-31
+
+Final local implementation: 2,118 tests passed, 109 environment-dependent skips;
+production build and typecheck passed. Three complete fresh-seed HTTP/database
+rehearsals passed, followed by a clean skincare-only reset. Authenticated beauty
+ingress, exact replay/stale/conflict handling, SQL entitlement withdrawal and
+window checks, UI consent and locked access were verified separately. Actual
+browser checks covered 375/768/1440 widths. See `docs/24_SKINCARE_DEMO.md` for
+commands, outcomes and open presentation gates. No real provider delivery or
+backup video is established by these checks.

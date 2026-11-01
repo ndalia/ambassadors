@@ -1,5 +1,13 @@
 // Reference imagery for the fictional Northline catalog; source pages are retained for attribution.
 export const productVisuals: Record<string, { imageUrl: string; imageAlt: string; sourceUrl: string }> = {
+  'dew-lip-drop': { imageUrl: '/ui/dew-edit/dew-lip-drop.png', imageAlt: 'Dew Edit Cushion Lip Veil, fictional skincare product', sourceUrl: '/demo' },
+  'dew-cleanser': { imageUrl: '/ui/dew-edit/dew-cleanser.png', imageAlt: 'Dew Edit Soft Reset Cleanser, fictional skincare product', sourceUrl: '/demo' },
+  'dew-essence': { imageUrl: '/ui/dew-edit/dew-essence.png', imageAlt: 'Dew Edit Daily Dew Essence, fictional skincare product', sourceUrl: '/demo' },
+  'dew-moisturizer': { imageUrl: '/ui/dew-edit/dew-moisturizer.png', imageAlt: 'Dew Edit Cloud Comfort Cream, fictional skincare product', sourceUrl: '/demo' },
+  'dew-lip-clear': { imageUrl: '/ui/dew-edit/dew-lip-clear.png', imageAlt: 'Dew Edit Everyday Lip Veil, fictional skincare product', sourceUrl: '/demo' },
+  'dew-lip-rose': { imageUrl: '/ui/dew-edit/dew-lip-rose.png', imageAlt: 'Dew Edit Rose Lip Veil, fictional skincare product', sourceUrl: '/demo' },
+  'dew-travel-cleanser': { imageUrl: '/ui/dew-edit/dew-travel-cleanser.png', imageAlt: 'Dew Edit Soft Reset Travel, fictional skincare product', sourceUrl: '/demo' },
+  'dew-travel-moisturizer': { imageUrl: '/ui/dew-edit/dew-travel-moisturizer.png', imageAlt: 'Dew Edit Cloud Comfort Travel, fictional skincare product', sourceUrl: '/demo' },
   'denim-wide-01': { imageUrl: 'https://static.bershka.net/assets/public/dea3/67f5/2d6840dc9592/1ccd40f67384/05009335400-a4o/05009335400-a4o.jpg?ts=1716460887813&w=1080', imageAlt: 'Blue wide-leg denim jeans', sourceUrl: 'https://www.bershka.com/gr/women/clothes/jeans-n3821.html' },
   'cardigan-cream-01': { imageUrl: 'https://cdn.aboutstatic.com/file/images/a7c14b92da38dd58c0d282ab18f6716d.png?bg=F4F4F5&expand=1&height=630&quality=75&trim=1&width=1200', imageAlt: 'Cream button-front knit cardigan', sourceUrl: 'https://www.aboutyou.de/p/mango/strickjacke-simone-29759043' },
   'denim-black-01': { imageUrl: 'https://d29c1z66frfv6c.cloudfront.net/pub/media/catalog/product/zoom/1e36810c47ca56b23f264af276943ab5a0afcfc4_xxl-1.jpg', imageAlt: 'Black straight-leg jeans', sourceUrl: 'https://th.hm.com/th_en/straight-regular-jeans-0811993090.html' },

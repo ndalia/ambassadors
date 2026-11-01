@@ -17,9 +17,10 @@ export function publicRequestOrigin(request: Request): string {
 }
 
 export function buildAgentCard(origin: string): AgentCard {
+  const skincare = process.env.AMBASSADORS_DEMO_SCENARIO === 'skincare';
   const authRequirement = { schemes: { demoBearer: { list: [] } } };
   return {
-    name: 'Northline Apparel Demo Agent',
+    name: skincare ? 'Dew Edit Demo Agent' : 'Northline Apparel Demo Agent',
     description: 'A fictional demo agent that proposes personalized catalog items. It never creates an order, makes a purchase, or mints purchase consent. Customer-scoped task snapshots and explicitly committed checkpoints are persisted in Supabase. Active synchronous execution streams cannot resume after a server restart; the client must explicitly retry or continue a checkpoint.',
     supportedInterfaces: [{
       url: new URL('/api/a2a', origin).toString(),
@@ -27,7 +28,7 @@ export function buildAgentCard(origin: string): AgentCard {
       tenant: 'northline',
       protocolVersion: A2A_PROTOCOL_VERSION,
     }],
-    provider: { organization: 'Northline Apparel Demo', url: 'https://northline.example' },
+    provider: { organization: skincare ? 'Dew Edit Fictional Demo' : 'Northline Apparel Demo', url: skincare ? 'https://dew-edit.example' : 'https://northline.example' },
     version: '1.0.0',
     capabilities: { streaming: true, pushNotifications: false, extensions: [checkpointExtension], extendedAgentCard: false },
     securitySchemes: {
@@ -50,7 +51,7 @@ export function buildAgentCard(origin: string): AgentCard {
       name: 'Recommend and prepare a cart proposal',
       description: 'Accepts one application/json data part with customerId, budgetCents, preferredStyles, intent="recommend_and_prepare_cart", and customerApprovalRequired=true. Returns up to three in-stock catalog proposals based on the delegated customer profile and approved budget cap. The response always requires separate customer approval; this skill does not create a cart, order, or purchase consent.',
       tags: ['recommendations', 'catalog', 'personalization'],
-      examples: ['{"customerId":"maya","budgetCents":15000,"preferredStyles":["wide-leg"],"intent":"recommend_and_prepare_cart","customerApprovalRequired":true}'],
+      examples: [JSON.stringify({ customerId: 'maya', budgetCents: skincare ? 8000 : 15000, preferredStyles: skincare ? [] : ['wide-leg'], intent: 'recommend_and_prepare_cart', customerApprovalRequired: true })],
       inputModes: ['application/json'],
       outputModes: ['application/json'],
       securityRequirements: [authRequirement],

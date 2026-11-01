@@ -310,6 +310,8 @@ export async function releaseTelegramFeedbackRefresh(customerId: string, command
 export const getCustomerTaskReasoning = (taskId: string, customerId?: string) => request<import('../contracts').CustomerTaskReasoning>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/reasoning', customerId));
 export const generateCustomerTaskReasoning = (taskId: string, expectedVersion: number, idempotencyKey: string, customerId?: string) => request<import('../contracts').CustomerTaskReasoning>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/reasoning', customerId), { expectedVersion, idempotencyKey });
 export const getCustomerContext = (id: string) => request<import('../contracts').CustomerContextView>('/customers/' + encodeURIComponent(id) + '/context');
+export const getSkincareOverview = () => request<import('../contracts').SkincareOverview>('/demo/skincare/overview');
+export const getSkincareContext = (customerId?: string) => request<import('../contracts').SkincareContext>('/demo/skincare/context' + (customerId ? '?customerId=' + encodeURIComponent(customerId) : ''));
 export const getCustomerRecommendationPreview = (id: string) => request<import('../contracts').CustomerRecommendationPreview>('/customers/' + encodeURIComponent(id) + '/recommendation-preview');
 export async function getCustomerRecommendationFeedback(customerId: string) {
   const result = await request<import('../contracts').RecommendationFeedbackWorkspace>('/customers/' + encodeURIComponent(customerId) + '/recommendation-feedback');

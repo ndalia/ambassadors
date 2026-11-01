@@ -303,7 +303,7 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
                     <form className="resolution-form" onSubmit={submitResolution}>
                       <div className="eyebrow">Complete simulated fulfillment</div>
                       {!reviewing && <button className="button button-secondary" type="button" onClick={() => {
-                        setResolution('Fulfill the consented order from SF-STORE under Northline standing policy for orders up to $100.');
+                        setResolution('Fulfill the consented order from SF-STORE under ' + (customers.find(customer => customer.id === selectedCase.customerId)?.beauty ? 'Dew Edit' : 'Northline') + ' standing policy for orders up to $100.');
                         setEvidence('Policy review: SF-STORE fulfillment only, order value at most $100, and existing product-scoped customer consent required. The server validates stock and consent before creating the receipt.');
                       }}>Use resolution notes</button>}
                       {!reviewing ? (

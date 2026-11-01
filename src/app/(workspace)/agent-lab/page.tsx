@@ -56,8 +56,8 @@ export default function AgentLab() {
     const observed = persona === 'operator_demo' && savedProfile.id === customerId;
     const edit = observed ? preview.view?.recommendations.slice(0, 3) ?? [] : rankedContext?.recommendations.slice(0, 3) ?? [];
     return { id: profile.id, name: profile.name.split(' ')[0], fullName: profile.name,
-      initials: profile.name.split(' ').map((part) => part[0]).join('').slice(0, 2), consented: profile.consented, style: profile.preferredStyles.slice(0, 2).join(' · '),
-      detail: 'Size ' + profile.size + ' · ' + profile.preferredColors.join(', '), budget: '$' + (profile.budgetCents / 100).toFixed(0), color: 'cream',
+      initials: profile.name.split(' ').map((part) => part[0]).join('').slice(0, 2), consented: profile.consented, style: (profile.beauty?.routineInterests ?? profile.preferredStyles).slice(0, 2).join(' · '),
+      beauty: profile.beauty, detail: profile.beauty ? profile.beauty.productPreferences.join(' · ') : 'Size ' + profile.size + ' · ' + profile.preferredColors.join(', '), budget: '$' + (profile.budgetCents / 100).toFixed(0), color: 'cream',
       productId: edit[0]?.product.id, edit, rankedContext, observed,
     };
   });
@@ -272,7 +272,7 @@ export default function AgentLab() {
         <div className="experience-person-content"><div className="experience-person-heading"><h2>{customer.fullName}</h2><span>{customer.budget} budget</span></div><p>{customer.detail}</p>
           <div className="experience-personal-edit"><div className="experience-edit-label">{editLabel}</div>
             {checkedAt && <p className="muted-small">{customer.observed && (preview.pending || preview.error) ? 'Snapshot checked' : 'Last checked'} <time dateTime={checkedAt}>{new Date(checkedAt).toLocaleString()}</time></p>}
-            {customer.observed && preview.view && <dl className="scope-list" aria-label="Effective recommendation preferences">{(['styles', 'colors'] as const).map((field) => <div key={field}><dt>{field === 'styles' ? 'Styles' : 'Colors'}</dt><dd>{preview.view!.preferences[field].values.join(', ') || 'None'} <small>· {preview.view!.preferences[field].source === 'customer_confirmed' ? 'Confirmed by customer' : 'Saved profile'}</small></dd></div>)}</dl>}
+            {customer.observed && preview.view && <dl className="scope-list" aria-label="Effective recommendation preferences">{!customer.beauty && (['styles', 'colors'] as const).map((field) => <div key={field}><dt>{field === 'styles' ? 'Styles' : 'Colors'}</dt><dd>{preview.view!.preferences[field].values.join(', ') || 'None'} <small>· {preview.view!.preferences[field].source === 'customer_confirmed' ? 'Confirmed by customer' : 'Saved profile'}</small></dd></div>)}</dl>}
             {customer.edit.length > 0 ? <ol>{customer.edit.map((match) => { const visual = productVisuals[match.product.id]; return <li key={match.product.id}>{visual?.imageUrl && <img src={visual.imageUrl} alt={visual.imageAlt} />}<div><div><strong>{match.product.name}</strong><span>${(match.product.priceCents / 100).toFixed(2)}</span></div><p title={match.reason}>{match.reason}</p></div></li>; })}</ol>
               : (customer.observed ? preview.view : customer.rankedContext) && <p className="muted-small">No recommendations were returned.</p>}
             {customer.observed ? preview.view && <p className="muted-small">Profile revision {preview.view.profileRevision} · brain revision {preview.view.brainRevision ?? 'None'} · feedback revision {preview.view.feedbackRevision}. Observed preview; future processing may change these recommendations.</p> : customer.rankedContext && <p className="muted-small">Profile revision {customer.rankedContext.revision} · feedback revision {customer.rankedContext.feedbackRevision}</p>}
@@ -304,7 +304,7 @@ export default function AgentLab() {
       <div className="agent-workspace">
         <section className="panel agent-brain"><div className="eyebrow">CUSTOMER BRAIN</div><h2>{brain?.profile.name ?? customers.find((item) => item.id === customerId)?.name}</h2>
           {brain ? <><div className="avatar large"><BrainCircuit size={28} /></div>
-            <dl className="scope-list"><div><dt>Budget</dt><dd>${(brain.profile.budgetCents / 100).toFixed(0)}</dd></div><div><dt>Size</dt><dd>{brain.profile.size}</dd></div><div><dt>Style</dt><dd>{brain.profile.preferredStyles.join(', ')}</dd></div><div><dt>Colors</dt><dd>{brain.profile.preferredColors.join(', ')}</dd></div><div><dt>Brain revision</dt><dd>{brain.revision}</dd></div></dl>
+            <dl className="scope-list"><div><dt>Budget</dt><dd>${(brain.profile.budgetCents / 100).toFixed(0)}</dd></div>{brain.profile.beauty ? <><div><dt>Routine interests</dt><dd>{brain.profile.beauty.routineInterests.join(', ')}</dd></div><div><dt>Product preferences</dt><dd>{brain.profile.beauty.productPreferences.join(', ')}</dd></div></> : <><div><dt>Size</dt><dd>{brain.profile.size}</dd></div><div><dt>Style</dt><dd>{brain.profile.preferredStyles.join(', ')}</dd></div><div><dt>Colors</dt><dd>{brain.profile.preferredColors.join(', ')}</dd></div></>}<div><dt>Brain revision</dt><dd>{brain.revision}</dd></div></dl>
             <h3>Confirmed memory</h3>{brain.memories.length ? brain.memories.map((memory) => <p key={memory.id}>{memory.key.replaceAll('_', ' ')}: {memory.value.join(', ')} <small>· revision {memory.revision}</small></p>) : <p>No additional private memory saved. Recommendations use the consented customer profile.</p>}
           </> : <p>Start a task to initialize this customer's personal agent from their existing profile.</p>}
         </section>

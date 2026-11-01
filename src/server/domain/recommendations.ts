@@ -4,6 +4,8 @@ import { ORG_ID } from '../db';
 import { AppError } from '../http';
 import { campaignExists, getCatalogWithStock, getCustomer, saveRecommendationSet } from '../repositories/reads';
 import { getRecommendationFeedback, recommendationFeedbackSignals } from '../agents/recommendation-feedback';
+import { getCustomerRecommendationSnapshot } from '../agents/customer-context';
+import { rankPurchaseRecommendations } from '../agents/recommendation-personalization';
 import { rankRecommendations } from './recommendation-ranking';
 export { rankRecommendations } from './recommendation-ranking';
 
@@ -15,7 +17,10 @@ export async function previewCampaign(campaignId: string, customerId: string, pr
   if (!customer) throw new AppError('NOT_FOUND', 'Customer not found.');
   const inventory = await getCatalogWithStock();
   const feedback = hosted ? [] : recommendationFeedbackSignals(await getRecommendationFeedback(principal, customerId), inventory);
-  const ranked = rankRecommendations(customer, inventory, feedback);
+  const snapshot = customer.beauty ? await getCustomerRecommendationSnapshot(principal, customerId) : null;
+  const ranked = snapshot
+    ? rankPurchaseRecommendations(snapshot.context.customer, snapshot.context.purchaseHistory, snapshot.inventory, snapshot.feedback)
+    : rankRecommendations(customer, inventory, feedback);
   const set: RecommendationSet = {
     campaignId,
     customerId,

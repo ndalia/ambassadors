@@ -1,5 +1,7 @@
 .env*
 !.env.example
 .next/
+.next-skincare/
+.next-skincare-build/
 node_modules/
 *.tsbuildinfo

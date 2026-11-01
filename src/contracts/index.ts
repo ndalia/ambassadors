@@ -1,8 +1,20 @@
 /** Integrator-owned, FROZEN shared DTOs. No unilateral changes. */
 export type ID = string;
 export type Result<T> = { ok: true; data: T } | { ok: false; error: { code: string; message: string; details?: unknown } };
-export type Customer = { id: ID; name: string; segment: 'high_value' | 'new' | 'loyal'; preferredStyles: string[]; preferredColors: string[]; size: string; budgetCents: number; lastPurchased?: string; consented: boolean };
-export type Product = { id: ID; name: string; category: string; color: string; tags: string[]; priceCents: number; isSale: boolean; imageHint: string };
+export type BeautyPreferences = { routineInterests: string[]; productPreferences: string[]; vipEarlyAccess: boolean; updatedAt: string; source: string };
+export type BeautyProductAttributes = { routineStep: 'cleanse' | 'essence' | 'moisturize' | 'lip' | 'travel'; benefits: string[]; features: string[]; launch?: { campaignId: ID; earlyAccessAt: string; publicReleaseAt: string } };
+export type Customer = { id: ID; name: string; segment: 'high_value' | 'new' | 'loyal'; preferredStyles: string[]; preferredColors: string[]; size: string; budgetCents: number; lastPurchased?: string; consented: boolean; beauty?: BeautyPreferences };
+export type Product = { id: ID; name: string; category: string; color: string; tags: string[]; priceCents: number; isSale: boolean; imageHint: string; beauty?: BeautyProductAttributes };
+export type DropAccess = { campaignId: ID; productId: ID; opensAt: string; publicReleaseAt: string; vipEligible: boolean; eligible: boolean; reason: 'VIP_EARLY_ACCESS' | 'PUBLIC_RELEASE' | 'NOT_RELEASED' | 'WINDOW_NOT_OPEN'; checkedAt: string };
+export type SkincareCampaign = { id: ID; title: string; productId: ID; earlyAccessAt: string; publicReleaseAt: string };
+export type SkincareContext = { active: boolean; brand: { name: 'Dew Edit'; fictional: true } | null; campaign: SkincareCampaign | null; customerId: ID | null; access: DropAccess | null };
+export type SkincareOverview = {
+  brand: { name: 'Dew Edit'; fictional: true }; asOf: string; campaign: SkincareCampaign;
+  audience: { total: number; vip: number; returning: number; new: number; eligible: number };
+  customers: { customer: Customer; access: DropAccess; recommendations: { product: Product; score: number; reason: string }[] }[];
+  outcomes: { seedHistoryOrders: number; completedOrders: number; revenueCents: number; resolvedCases: number; playbookReuses: number; receipts: { id: ID; runId: ID; productId: ID; totalCents: number; completedAt: string; offer?: { campaignId: ID; generatedAt: string } }[] };
+  scenarioStartedAt: string;
+};
 export type PortalCatalogAvailability = {
   customerId: ID; checkedAt: string;
   products: { productId: ID; onlineAvailable: boolean; storeAvailable: boolean }[];
@@ -185,6 +197,7 @@ export type CustomerTaskReasoning = {
 
 export type CustomerContextInput = {
   name: string;
+  beauty?: Pick<BeautyPreferences, 'routineInterests' | 'productPreferences'>;
   preferredStyles: string[];
   preferredColors: string[];
   size: string;
@@ -573,8 +586,8 @@ export type CustomerReplyResponseWorkspace = {
   };
 };
 
-export type ZapierCustomerPreferencePatch = Partial<Pick<Customer, 'preferredStyles' | 'preferredColors' | 'size' | 'budgetCents'>>;
-export type ZapierCatalogPatch = Partial<Pick<Product, 'priceCents' | 'isSale' | 'tags'>>;
+export type ZapierCustomerPreferencePatch = Partial<Pick<Customer, 'preferredStyles' | 'preferredColors' | 'size' | 'budgetCents'>> & { beauty?: Pick<BeautyPreferences, 'routineInterests' | 'productPreferences'> };
+export type ZapierCatalogPatch = Partial<Pick<Product, 'priceCents' | 'isSale' | 'tags'>> & { beauty?: Omit<BeautyProductAttributes, 'launch'> };
 export type ZapierCatalogRevision = { productId: ID; revision: number };
 export type ZapierCatalogUpdateReceipt = {
   id: ID; eventId: string; productId: ID;

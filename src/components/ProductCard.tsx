@@ -3,6 +3,7 @@
 import { useState, type CSSProperties } from 'react';
 import { ArrowRight, Bookmark, CircleHelp, ShoppingBag } from 'lucide-react';
 import { garmentShape, productSwatch } from '../lib/client/product-visual';
+import { productVisuals } from '@/fixtures/product-visuals';
 import type { Product } from '@/contracts';
 
 type ProductCardProps = {
@@ -27,14 +28,14 @@ export function ProductCard({ product, reason, rank, onBuy, buyDisabledReason, s
       <div className="product-image" style={swatch}>
         <span>{product.category}</span>
         {product.isSale && <span className="product-sale">On sale</span>}
-        <div className={'product-shape product-shape-' + garmentShape(product.category)} aria-hidden="true" />
+        {product.beauty ? productVisuals[product.id]?.imageUrl && <img className="beauty-product-photo" src={productVisuals[product.id].imageUrl} alt={productVisuals[product.id].imageAlt} /> : <div className={'product-shape product-shape-' + garmentShape(product.category)} aria-hidden="true" />}
         {rank !== undefined && <span className="product-rank" aria-label={'Rank ' + rank}>#{rank}</span>}
       </div>
       <div className="product-detail">
         <strong id={'product-name-' + product.id}>{product.name}</strong>
         <div className="product-meta">
           <span className="product-price">{'$' + (product.priceCents / 100).toFixed(2)}</span>
-          <span className="product-color"><i style={{ background: from }} aria-hidden="true" />{product.color}</span>
+          <span className="product-color">{product.beauty ? product.beauty.routineStep : <><i style={{ background: from }} aria-hidden="true" />{product.color}</>}</span>
         </div>
         <div className="product-tags">{product.tags.map((tag) => <span key={tag}>{tag}</span>)}</div>
       </div>

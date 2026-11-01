@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { telegramRequestPayload } from './telegram-photo';
 import { productVisuals } from '../../fixtures/product-visuals';
 import { rpc } from '../db';
 import { AppError } from '../errors';
@@ -61,7 +62,7 @@ function createApi(fetchImpl: typeof fetch): RecoveryApi {
     let response: Response;
     try {
       response = await fetchImpl(`https://api.telegram.org/bot${config.token}/${method}`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(10_000),
+        method: 'POST', ...await telegramRequestPayload(payload), signal: AbortSignal.timeout(10_000),
       });
     } catch {
       throw new RecoveryTelegramApiError(false);
