@@ -342,3 +342,25 @@ window checks, UI consent and locked access were verified separately. Actual
 browser checks covered 375/768/1440 widths. See `docs/24_SKINCARE_DEMO.md` for
 commands, outcomes and open presentation gates. No real provider delivery or
 backup video is established by these checks.
+
+## C48: persistent relationship care observer
+
+Verify the canonical SQL decision policy through newly created disposable local
+databases. A purchase before the care window waits; a supported unresolved issue
+creates one source-grounded proposal; reviewed recovery waiting on a customer
+waits; eligible seven-day purchases can propose a check-in only with proactive
+permission and no open issue. Missing or truncated evidence must fail closed.
+
+Exercise stable fingerprints, source revisions, obsolete pending proposals,
+repeat observations, exact-key replay after a lost response, conflicting keys,
+simultaneous due workers, idle ticks, and separate-process restart using the same
+saved objective/wake. Verify pause/resume/stop, deadline, evaluation exhaustion,
+withdrawn consent and unsupported/foreign principals. Every scenario must assert
+zero model/provider calls, extra purchases and granted commercial authority.
+
+Mounted staff UI tests cover scoped loading, delayed foreign responses, server
+actor-change fences, receipt identity, exact uncertain-command recovery after
+remount, and read polling without automatic mutations. Review/dismissal must
+never appear as customer contact or operational resolution. Show a configured
+scheduler separately from a recent persisted worker check. A browser-width check
+verifies the relationship panel and expandable source evidence.

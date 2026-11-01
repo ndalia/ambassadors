@@ -311,6 +311,37 @@ export async function releaseTelegramFeedbackRefresh(customerId: string, command
 export const getCustomerTaskReasoning = (taskId: string, customerId?: string) => request<import('../contracts').CustomerTaskReasoning>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/reasoning', customerId));
 export const generateCustomerTaskReasoning = (taskId: string, expectedVersion: number, idempotencyKey: string, customerId?: string) => request<import('../contracts').CustomerTaskReasoning>(customerAgentPath('/tasks/' + encodeURIComponent(taskId) + '/reasoning', customerId), { expectedVersion, idempotencyKey });
 export const getCustomerContext = (id: string) => request<import('../contracts').CustomerContextView>('/customers/' + encodeURIComponent(id) + '/context');
+function relationshipWorkspaceScope(value: import('../contracts').RelationshipObjectiveWorkspace, customerId: string) {
+  if (!value || value.customerId !== customerId || value.brain?.customer?.profile?.id !== customerId
+    || value.objective && value.objective.customerId !== customerId
+    || value.proposal && (value.proposal.customerId !== customerId || value.proposal.objectiveId !== value.objective?.id)
+    || !Array.isArray(value.history) || value.history.some(item => item.customerId !== customerId)
+    || typeof value.runtime?.enabled !== 'boolean') throw new ApiError('INVALID_RESPONSE', 'The relationship snapshot does not match this customer.');
+  return value;
+}
+export async function getRelationshipObjective(customerId: string, signal?: AbortSignal) {
+  const result = await request<import('../contracts').RelationshipObjectiveWorkspace>('/customers/' + encodeURIComponent(customerId) + '/relationship-objective', undefined, undefined, signal);
+  relationshipWorkspaceScope(result.data, customerId);
+  return result;
+}
+export async function submitRelationshipObjective(customerId: string, command: import('../contracts').RelationshipObjectiveCommand) {
+  const { action, ...fields } = command;
+  let path = '/customers/' + encodeURIComponent(customerId) + '/relationship-objective';
+  let body: unknown;
+  if (action === 'start' || action === 'check') { path += '/' + action; body = fields; }
+  else if (action === 'reviewed' || action === 'dismissed') {
+    const { proposalId, ...decision } = fields as Omit<Extract<import('../contracts').RelationshipObjectiveCommand, { action: 'reviewed' | 'dismissed' }>, 'action'>;
+    path += '/proposals/' + encodeURIComponent(proposalId) + '/decision'; body = { ...decision, decision: action };
+  } else { path += '/control'; body = { ...fields, action }; }
+  const result = await request<import('../contracts').RelationshipObjectiveMutation>(path, body);
+  const receipt = result.data?.receipt;
+  if (!receipt || typeof receipt.id !== 'string' || !receipt.id.trim() || typeof receipt.objectiveId !== 'string' || !receipt.objectiveId.trim()
+    || !Number.isSafeInteger(receipt.version) || receipt.version < 1 || typeof receipt.createdAt !== 'string' || !Number.isFinite(Date.parse(receipt.createdAt))
+    || receipt.idempotencyKey !== command.idempotencyKey || receipt.customerId !== customerId || receipt.actorId !== command.expectedActorId || receipt.action !== action
+    || 'objectiveId' in command && receipt.objectiveId !== command.objectiveId) throw new ApiError('INVALID_RESPONSE', 'The saved relationship receipt does not match this request.');
+  relationshipWorkspaceScope(result.data.workspace, customerId);
+  return result;
+}
 export const getSkincareOverview = () => request<import('../contracts').SkincareOverview>('/demo/skincare/overview');
 export const getSkincareContext = (customerId?: string) => request<import('../contracts').SkincareContext>('/demo/skincare/context' + (customerId ? '?customerId=' + encodeURIComponent(customerId) : ''));
 export const getCustomerRecommendationPreview = (id: string) => request<import('../contracts').CustomerRecommendationPreview>('/customers/' + encodeURIComponent(id) + '/recommendation-preview');

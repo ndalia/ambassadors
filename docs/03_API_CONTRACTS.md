@@ -2786,3 +2786,84 @@ features, preserving launch authority. Neither integration can grant VIP access 
 alter a launch window through these merchandising patches. Optional outcome
 `receipt.offer` is a matching saved campaign snapshot (same customer/product,
 saved before the order), displayed as an association rather than causal attribution.
+
+## C48 ADR: persistent relationship care observer (2026-11-01)
+
+Integrator-approved additive local-only slice. Shared types are exported from
+`src/contracts/relationship-agent.ts`; existing response shapes are unchanged.
+The target architecture and later planning milestones are in
+`docs/27_RELATIONSHIP_AGENTS.md`. This slice introduces no LLM or external effect.
+
+### Staff API
+
+All routes below are beneath `/api/v1/customers/:id/relationship-objective`.
+They require a current staff session; mutations also require same-origin and an
+`idempotencyKey`. Every mutation also requires `expectedActorId` (`operator_demo`
+or `manager_demo`) as an actor-change fence: it must match the server principal
+before any write. It supplies no authority. Receipts include server-derived
+`actorId` and the original `idempotencyKey` for exact response binding.
+Identity/customer scope comes from the server, never the body.
+
+| Method/path | Body | Result |
+| --- | --- | --- |
+| GET `/` | none | `RelationshipObjectiveWorkspace` |
+| POST `/start` | `{idempotencyKey}` | `RelationshipObjectiveMutation` |
+| POST `/check` | `{objectiveId,expectedVersion,idempotencyKey}` | same |
+| POST `/control` | `{objectiveId,expectedVersion,action:'pause'|'resume'|'stop',idempotencyKey}` | same |
+| POST `/proposals/:proposalId/decision` | `{objectiveId,expectedVersion,decision:'reviewed'|'dismissed',idempotencyKey}` | same |
+
+One current objective is returned per customer. Start creates a fixed
+`relationship_care` objective with a thirty-day deadline, fifteen-minute due
+cadence, and 2,880 evaluation budget; early explicit checks count toward it.
+There is at most one pending proposal. Objective versions provide compare-and-
+swap for staff transitions; all writes save immutable receipts. Exact same-key
+replay recovers the original receipt before version checks and returns a freshly
+read workspace. Changed-body reuse is a conflict. UI journals retain uncertain
+commands across reload and prevent a replacement until exact recovery resolves.
+
+### Brain, decisions and limits
+
+The staff brain joins current canonical customer profile/preferences/permissions,
+purchases, fulfillment/recovery issues and approved procedures/workflow policies.
+It does not grant access to the separate customer-private memory store. Sources
+retain IDs/revisions/timestamps. A stable fingerprint excludes read time. The
+objective persists its last observed fingerprint and plain-language reason.
+Purchases, issues and procedures are individually bounded at twenty; overflow
+is visible and blocks new care proposals rather than silently treating a partial
+view as complete. History is capped at twenty separately from the current proposal.
+
+Policy selects at most one evidence-bound proposal: unresolved fulfillment,
+then a delivery recovery needing review, then a post-purchase check-in after
+seven days and within thirty days when proactive contact is permitted and no
+issue is open. Existing approved recovery awaiting customer action is a wait.
+The proposal records the exact source revision and supporting purchase, issue
+and procedure IDs; repeated unchanged evidence does not create repeated proposals.
+Changed or resolved evidence supersedes stale pending work before another action.
+Profile consent withdrawal stops the objective and makes pending work inactive.
+No messaging permission, missing evidence, exceeded limits, or no applicable action
+produces an explicit wait/stop reason, never fabricated customer activity.
+
+Staff can pause, resume or stop with exact version checks. Reviewed/dismissed
+proposal decisions record a disposition only: they do not send, approve a
+discount, grant purchase consent or mark a customer issue resolved. Existing
+operational actions retain their current independent authorization. Deadline
+and budget stop automatic work; the UI cannot silently renew either.
+
+### Durable execution and verification
+
+A separately enabled local worker polls due objectives through a private
+authenticated endpoint. One SQL transaction locks an objective and its canonical
+scope, observes, proposes/waits/stops and saves the next wake. No remote calls
+occur inside that transaction, so this slice requires no new effect lease or
+provider retry mechanism. Concurrent ticks may not evaluate the same wake twice.
+The workspace reports configured enablement and the persisted last worker check;
+UI labels must distinguish a scheduled objective from a recently observed worker.
+Worker shutdown aborts polling and does not start new work. Browser polling only
+reads; it never acts as the scheduler.
+
+Storage is private, service-role only, with RLS, explicit grants and append-only
+receipts/audit. Installation and reset preserve the existing isolated-scenario
+boundaries. Verification uses newly created disposable databases rather than the
+retained skincare recording state. Required evidence includes exact replay,
+unauthorized/foreign scope, duplicate observations, concurrent ticks, consent and
+source changes, pause/stop/expiry/budget, persisted restart and zero external effects.

@@ -20,6 +20,27 @@ repeatable HTTP/database verification, authenticated Zapier-shaped updates, and
 exact verification boundaries. Public hosting and real payments are outside this
 presenter-operated milestone.
 
+## Persistent relationship care
+
+Customer detail pages include a saved relationship objective, sourced customer
+and business evidence, care suggestions, and explicit wait/pause/stop states.
+The first slice observes and proposes only: it makes no model calls or external
+sends. Enable the independent local scheduler when starting the app:
+
+```sh
+AMBASSADORS_RELATIONSHIP_AGENT_ENABLED=true \
+PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run demo -- --scenario=skincare
+# Open a customer and choose Start watching.
+```
+
+This does not reset existing activity. The launcher creates the private worker
+credential and starts the relationship worker independently of messaging workers.
+Objectives have a thirty-day fixed duration, fifteen-minute evaluation cadence
+and 2,880-check budget. Browser polling reads status; it does not run the agent.
+See [the brain and long-horizon implementation sequence](docs/27_RELATIONSHIP_AGENTS.md)
+for the current scope, reproducible verification and remaining planner/retrieval
+work.
+
 ## Read first
 
 1. [`START_HERE.md`](START_HERE.md) — order of operations and copy/paste prompts.
