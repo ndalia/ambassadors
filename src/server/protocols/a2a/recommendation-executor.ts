@@ -4,9 +4,11 @@ import { AgentEvent, type AgentExecutor, type ExecutionEventBus, type RequestCon
 import { z } from 'zod';
 import { AppError } from '../../errors';
 import { isSupabaseAuthMode } from '../../auth';
-import type { Customer, PersonalAgentRequest, PersonalAgentResponse } from '../../../contracts';
+import type { Customer, CustomerContextView, PersonalAgentRequest, PersonalAgentResponse } from '../../../contracts';
 import { getCatalogWithStock, getCustomer } from '../../repositories/reads';
 import { getExternalAgentRecommendationFeedback, recommendationFeedbackSignals } from '../../agents/recommendation-feedback';
+import { getCustomerRecommendationSnapshot } from '../../agents/customer-context';
+import { rankPurchaseRecommendations } from '../../agents/recommendation-personalization';
 import { rankRecommendations } from '../../domain/recommendation-ranking';
 import { getA2ADelegationId, type ExternalAgentPrincipal } from '../../policies/external-agent';
 import { advanceA2ACheckpoint, assertA2ACheckpointAuthority } from './checkpoint-service';
@@ -96,12 +98,14 @@ function publishStatus(eventBus: ExecutionEventBus, task: Task): void {
   }));
 }
 
-function buildProposals(customer: Customer, input: PersonalAgentRequest, inventory: Awaited<ReturnType<typeof getCatalogWithStock>>, feedback: ReturnType<typeof recommendationFeedbackSignals>, local: boolean): PersonalAgentResponse {
+function buildProposals(customer: Customer, input: PersonalAgentRequest, inventory: Awaited<ReturnType<typeof getCatalogWithStock>>, feedback: ReturnType<typeof recommendationFeedbackSignals>, local: boolean, history?: CustomerContextView['purchaseHistory']): PersonalAgentResponse {
   const inScopeCustomer = { ...customer, budgetCents: input.budgetCents, preferredStyles: input.preferredStyles };
   const available = inventory.filter(({ product, onlineQty, storeQty }) => (
     product.priceCents <= input.budgetCents && (onlineQty > 0 || storeQty > 0)
   ));
-  const ranked = rankRecommendations(inScopeCustomer, available, feedback).recommendations;
+  const ranked = local && customer.beauty && history !== undefined
+    ? rankPurchaseRecommendations(inScopeCustomer, history, inventory, feedback).recommendations
+    : rankRecommendations(inScopeCustomer, available, feedback).recommendations;
   const productsById = new Map(inventory.map(({ product }) => [product.id, product]));
   return {
     proposals: ranked.slice(0, 3).flatMap(({ productId, reason }) => {
@@ -143,11 +147,21 @@ export class RecommendationExecutor implements AgentExecutor {
       await assertA2ACheckpointAuthority(principal, activeClaim);
       const freshCustomer = await getCustomer(principal.customerId);
       assertRecommendationAuthorized(input, principal, freshCustomer);
-      const inventory = await getCatalogWithStock();
+      let inventory = await getCatalogWithStock();
       const local = !isSupabaseAuthMode();
-      const feedback = local ? recommendationFeedbackSignals(await getExternalAgentRecommendationFeedback(principal), inventory) : [];
+      let feedback = local ? recommendationFeedbackSignals(await getExternalAgentRecommendationFeedback(principal), inventory) : [];
+      let scopedCustomer = freshCustomer;
+      let history: CustomerContextView['purchaseHistory'] | undefined;
+      if (local && freshCustomer.beauty) {
+        // Read-only scope adaptation; the checkpoint authority is checked on both sides.
+        const snapshot = await getCustomerRecommendationSnapshot({ actorId: principal.customerId, customerId: principal.customerId,
+          role: 'customer', orgId: principal.orgId, expiresAt: Date.now() }, principal.customerId);
+        scopedCustomer = snapshot.context.customer;
+        assertRecommendationAuthorized(input, principal, scopedCustomer);
+        inventory = snapshot.inventory; feedback = snapshot.feedback; history = snapshot.context.purchaseHistory;
+      }
       await assertA2ACheckpointAuthority(principal, activeClaim);
-      const response = buildProposals(freshCustomer, input, inventory, feedback, local);
+      const response = buildProposals(scopedCustomer, input, inventory, feedback, local, history);
       const completed = await advanceA2ACheckpoint(principal, activeClaim, 'proposals_ready', response);
       eventBus.publish(AgentEvent.artifactUpdate({
         taskId: completed.task.id,

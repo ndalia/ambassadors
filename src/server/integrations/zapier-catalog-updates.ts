@@ -1,11 +1,12 @@
 import { z } from 'zod';
+import { beautyProductPatch } from '../beauty-validation';
 import type { ZapierCatalogRevision, ZapierCatalogSource, ZapierCatalogUpdateReceipt } from '../../contracts';
 import type { Principal } from '../auth';
 import { ORG_ID, isDbConfigured, rpc } from '../db';
 import { AppError } from '../errors';
 import { id } from '../validation';
 const tag = z.string().trim().min(1).max(40).transform(value => value.toLowerCase());
-const patch = z.object({ priceCents: z.number().int().min(1).max(1_000_000).optional(), isSale: z.boolean().optional(),
+const patch = z.object({ beauty: beautyProductPatch.optional(), priceCents: z.number().int().min(1).max(1_000_000).optional(), isSale: z.boolean().optional(),
   tags: z.array(tag).max(12).transform(values => [...new Set(values)].sort((a, b) => Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8')))).optional() }).strict().refine(value => Object.keys(value).length > 0);
 export const zapierCatalogUpdateInput = z.object({ eventId: z.string().min(8).max(160).refine(value => value === value.trim()), productId: id,
   occurredAt: z.string().datetime({ offset: true }).transform(value => new Date(value).toISOString()), expectedRevision: z.number().int().min(0).max(2_147_483_647), patch }).strict();
@@ -13,9 +14,9 @@ const timestamp = z.string().datetime({ offset: true });
 const revision = z.object({ productId: id, revision: z.number().int().nonnegative().max(2_147_483_647) });
 const receipt = z.object({ id: z.uuid(), eventId: z.string().min(8).max(160), productId: id, status: z.enum(['applied', 'ignored_stale', 'conflict']),
   reason: z.enum(['SOURCE_EVENT_NOT_NEWER', 'REVISION_MISMATCH', 'EVENT_TIME_IN_FUTURE', 'CATALOG_DRIFT']).nullable(), expectedRevision: z.number().int().nonnegative().max(2_147_483_647),
-  revision: z.number().int().nonnegative().max(2_147_483_647), appliedFields: z.array(z.enum(['priceCents', 'isSale', 'tags'])).max(3), occurredAt: timestamp, receivedAt: timestamp, appliedAt: timestamp.nullable() });
+  revision: z.number().int().nonnegative().max(2_147_483_647), appliedFields: z.array(z.enum(['priceCents', 'isSale', 'tags', 'beauty'])).max(4), occurredAt: timestamp, receivedAt: timestamp, appliedAt: timestamp.nullable() });
 const product = z.object({ id, name: z.string().min(1).max(300), category: z.string().min(1).max(160), color: z.string().min(1).max(160), tags: z.array(z.string()).max(100),
-  priceCents: z.number().int().positive().safe(), isSale: z.boolean(), imageHint: z.string().max(500) });
+  priceCents: z.number().int().positive().safe(), isSale: z.boolean(), imageHint: z.string().max(500), beauty: beautyProductPatch.extend({ launch: z.object({ campaignId: id, earlyAccessAt: timestamp, publicReleaseAt: timestamp }).optional() }).optional() });
 const source = z.object({ products: z.array(z.object({ product, revision: revision.shape.revision, lastSourceAt: timestamp.nullable() })).max(200), total: z.number().int().nonnegative().safe(), limit: z.literal(200), receipts: z.array(receipt).max(20) });
 function verify<T>(schema: z.ZodType<T>, value: unknown): T { const parsed = schema.safeParse(value); if (!parsed.success) throw new AppError('INTERNAL_ERROR', 'The catalog source could not be verified.'); return parsed.data; }
 function verifyReceipt(value: z.infer<typeof receipt>): ZapierCatalogUpdateReceipt {

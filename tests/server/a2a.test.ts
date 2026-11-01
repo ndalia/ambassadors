@@ -733,6 +733,38 @@ describe('local A2A feedback generation', () => {
     if (!('status' in task)) throw new Error('Missing task');
     return { client, task };
   }
+  it('uses canonical skincare purchase exclusions for new execution and preserves committed replay', async () => {
+    const beautyCustomer = { ...customer, preferredStyles: [], preferredColors: [], beauty: { routineInterests: ['cleanse', 'hydration'],
+      productPreferences: ['lightweight'], vipEarlyAccess: false, source: 'customer_confirmation', updatedAt: new Date().toISOString() } };
+    const skincareInventory = [
+      { product: { ...inventory[0].product, id: 'dew-cleanser', name: 'Soft Reset Cleanser', priceCents: 2800,
+        beauty: { routineStep: 'cleanse', benefits: ['cleanse'], features: ['lightweight'] } }, onlineQty: 10, storeQty: 10 },
+      { product: { ...inventory[1].product, id: 'dew-essence', name: 'Daily Dew Essence', priceCents: 3200,
+        beauty: { routineStep: 'essence', benefits: ['hydration'], features: ['lightweight'] } }, onlineQty: 10, storeQty: 10 },
+    ];
+    mocks.getCustomer.mockResolvedValue(beautyCustomer);
+    mocks.getCatalogWithStock.mockResolvedValue(skincareInventory);
+    let history = [{ orderId: 'old-order', productId: 'dew-cleanser', productName: 'Soft Reset Cleanser', totalCents: 2800, purchasedAt: new Date().toISOString() }];
+    const original = mocks.rpc.getMockImplementation()!;
+    mocks.rpc.mockImplementation(async (name, args) => {
+      if (name === 'ambassadors_local_context_get') return { customer: beautyCustomer, purchaseHistory: history, revision: 1,
+        updatedAt: new Date().toISOString(), source: 'customer_confirmation', notes: '', messagePreference: 'proactive' };
+      if (name === 'ambassadors_local_recommendation_feedback_get') return mocks.feedback(args);
+      if (name === 'ambassadors_local_merchant_order_history') return [];
+      return original(name, args);
+    });
+    const client = await makeClient(bearerToken);
+    const request = sendRequest({ messageId: 'skincare-purchase-parity' }, recommendationRequest({ preferredStyles: [] }));
+    const task = await client.sendMessage(request);
+    if (!('status' in task)) throw new Error('Missing task');
+    expect(proposals(task).map(value => value.productId)).toEqual(['dew-essence']);
+    history = [];
+    const replay = await client.sendMessage(request);
+    if (!('status' in replay)) throw new Error('Missing replay task');
+    expect(proposals(replay)).toEqual(proposals(task));
+    expect(mocks.rpc.mock.calls.filter(([name]) => name === 'ambassadors_local_context_get')).toHaveLength(1);
+  });
+
   it('preserves no-feedback ranking and applies likes/clear without exposing private explanations', async () => {
     const baseline = await send();
     expect(proposals(baseline.task).map(p => p.productId)).toEqual(['denim-wide-01', 'cardigan-cream-01']);

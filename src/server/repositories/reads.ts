@@ -29,6 +29,7 @@ function mapCustomer(row: Record<string, unknown>): Customer {
     budgetCents: Number(row.budget_cents),
     ...(row.last_purchased ? { lastPurchased: String(row.last_purchased) } : {}),
     consented: Boolean(row.consented),
+    ...(row.beauty ? { beauty: row.beauty as Customer['beauty'] } : {}),
   };
 }
 
@@ -42,6 +43,7 @@ function mapProduct(row: Record<string, unknown>): Product {
     priceCents: Number(row.price_cents),
     isSale: Boolean(row.is_sale),
     imageHint: `${String(row.color)} ${String(row.category)}`,
+    ...(row.beauty ? { beauty: row.beauty as Product['beauty'] } : {}),
   };
 }
 

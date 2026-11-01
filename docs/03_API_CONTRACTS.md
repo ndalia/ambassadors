@@ -2778,3 +2778,11 @@ the existing event ledgers, revisions and conflict rules. The seed populates the
 same canonical tables. No cloud connectivity or real merchant authority is implied.
 The scenario uses its own explicitly selected local database and preserves the
 existing apparel demo. Hosted rollout remains a separate milestone.
+
+The staff customer-context editor accepts optional `beauty` interests/preferences,
+while preserving the server-owned VIP entitlement. Zapier customer patches accept
+the same two preference arrays; catalog patches accept routine step, benefits and
+features, preserving launch authority. Neither integration can grant VIP access or
+alter a launch window through these merchandising patches. Optional outcome
+`receipt.offer` is a matching saved campaign snapshot (same customer/product,
+saved before the order), displayed as an association rather than causal attribution.

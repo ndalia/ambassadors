@@ -4,6 +4,22 @@
 
 This repository contains an integrated Next.js demo with persisted commerce workflows, operator review, approved playbook reuse, and A2A/MCP endpoints. Hosted Supabase Auth and PostgreSQL were verified through the production Next.js API running locally at `http://127.0.0.1:3012`, using five fictional demo identities and fictional, simulated commerce. No hosted login UI or public API deployment was verified. See [`src/server/README.md`](src/server/README.md) for backend setup, verification evidence, behavior, and boundaries.
 
+## Dew Edit accelerator scenario
+
+The isolated skincare demo uses 12 fictional customers, eight original products,
+server-enforced VIP early access, simulated purchases, human-reviewed fulfillment
+reuse, and shipment recovery. It preserves the original apparel database.
+
+```sh
+PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run demo -- --scenario=skincare
+# Open http://127.0.0.1:3016/demo
+```
+
+See [the skincare runbook](docs/24_SKINCARE_DEMO.md) for presentation setup,
+repeatable HTTP/database verification, authenticated Zapier-shaped updates, and
+exact verification boundaries. Public hosting and real payments are outside this
+presenter-operated milestone.
+
 ## Read first
 
 1. [`START_HERE.md`](START_HERE.md) — order of operations and copy/paste prompts.

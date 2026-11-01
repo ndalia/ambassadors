@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { beautyPreferencePatch } from '../beauty-validation';
 import type { CustomerRecommendationPreview } from '../../contracts';
 import type { Principal } from '../auth';
 import { isDbConfigured, rpc } from '../db';
@@ -14,6 +15,7 @@ const preference = z.string().min(1).max(40);
 const snapshotSchema = z.object({
   customer: z.object({ id, name: z.string(), segment: z.enum(['high_value', 'new', 'loyal']),
     preferredStyles: z.array(preference).max(12), preferredColors: z.array(preference).max(12),
+    beauty: beautyPreferencePatch.extend({ vipEarlyAccess: z.boolean(), source: z.string(), updatedAt: z.string().datetime({ offset: true }) }).optional(),
     size: z.string(), budgetCents: z.number().int().nonnegative(), consented: z.literal(true), lastPurchased: z.string().optional() }).strict(),
   profileRevision: revision, brainRevision: revision.nullable(),
   memories: z.array(z.object({ key: z.enum(['preferred_styles', 'preferred_colors']), value: z.array(preference).max(8) }).strict()).max(2),

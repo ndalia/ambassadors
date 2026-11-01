@@ -27,6 +27,9 @@ const LAUNCHED_KEY = 'ambassadors.fall-edit.launch-received';
 export default function Campaigns() {
   const { persona } = useDemoSession();
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [campaignId, setCampaignId] = useState('fall-edit');
+  const campaignTitle = campaignId === 'dew-drop' ? 'The Dew Drop' : 'The Fall Edit';
+  const launchedKey = campaignId === 'dew-drop' ? 'ambassadors.dew-drop.launch-received' : LAUNCHED_KEY;
   const [products, setProducts] = useState<Product[]>([]);
   const [previews, setPreviews] = useState<Record<string, PreviewState>>({});
   const [launchReceipt, setLaunchReceipt] = useState<CampaignLaunchReceipt | null>(null);
@@ -54,6 +57,9 @@ export default function Campaigns() {
     Promise.all([getCustomers(), getCatalog()])
       .then(async ([customerResult, catalogResult]) => {
         if (!active) return;
+        const activeCampaignId = customerResult.data.some(customer => customer.beauty) ? 'dew-drop' : 'fall-edit';
+        const activeLaunchKey = activeCampaignId === 'dew-drop' ? 'ambassadors.dew-drop.launch-received' : LAUNCHED_KEY;
+        setCampaignId(activeCampaignId);
         setCustomers(customerResult.data);
         setProducts(catalogResult.data);
         const mode = customerResult.dataMode === 'seeded' || catalogResult.dataMode === 'seeded'
@@ -66,7 +72,7 @@ export default function Campaigns() {
         setLaunchReceipt(null);
         setReadbackWarning(null);
         try {
-          setLaunchSeenInBrowser(window.localStorage.getItem(LAUNCHED_KEY) === 'true');
+          setLaunchSeenInBrowser(window.localStorage.getItem(activeLaunchKey) === 'true');
         } catch {
           setLaunchSeenInBrowser(false);
         }
@@ -75,7 +81,7 @@ export default function Campaigns() {
         if (mode === 'live_demo') {
           const savedPreviews = await Promise.all(customerResult.data.map(async (customer) => {
             try {
-              const response = await getCampaignRecommendations('fall-edit', customer.id);
+              const response = await getCampaignRecommendations(activeCampaignId, customer.id);
               return { customerId: customer.id, preview: { result: response.data } as PreviewState };
             } catch (reason) {
               if (reason instanceof ApiError && ['NOT_FOUND', 'UNAUTHORIZED'].includes(reason.code)) return null;
@@ -104,7 +110,7 @@ export default function Campaigns() {
     const previous = previews[customerId];
     setPreviews((current) => ({ ...current, [customerId]: { ...previous, busy: true } }));
     try {
-      const response = await previewCampaign({ campaignId: 'fall-edit', customerId });
+      const response = await previewCampaign({ campaignId, customerId });
       setPreviews((current) => ({ ...current, [customerId]: { result: response.data } }));
       if (response.dataMode !== 'unknown') setDataMode(response.dataMode);
     } catch (reason) {
@@ -122,18 +128,18 @@ export default function Campaigns() {
     if (launchSeenInBrowser || campaignAlreadySent || launchReceipt) return;
     setLaunching(true);
     setError(null);
-    launchKey.current ??= createIdempotencyKey('fall-edit');
+    launchKey.current ??= createIdempotencyKey(campaignId);
     try {
       const response = await launchCampaign({
-        campaignId: 'fall-edit',
+        campaignId,
         idempotencyKey: launchKey.current,
       });
       setLaunchReceipt(response.data);
       setLaunchSeenInBrowser(true);
-      try { window.localStorage.setItem(LAUNCHED_KEY, 'true'); } catch { /* current page state still prevents a repeat */ }
+      try { window.localStorage.setItem(launchedKey, 'true'); } catch { /* current page state still prevents a repeat */ }
       notifyWorkflowChanged();
     } catch (reason) {
-      if (isSentCampaignConflict(reason, 'fall-edit')) {
+      if (isSentCampaignConflict(reason, campaignId)) {
         setCampaignAlreadySent(true);
         return;
       }
@@ -165,15 +171,15 @@ export default function Campaigns() {
             </span>
           </div>
           {readbackWarning && <div className="notice" role="status">{readbackWarning}</div>}
-          {campaignAlreadySent && <div className="notice" role="status">The Fall Edit has already been sent, so previews are frozen and it cannot be launched again. No new launch was recorded. The saved campaign recommendations are shown below.</div>}
+          {campaignAlreadySent && <div className="notice" role="status">{campaignTitle} has already been sent, so previews are frozen and it cannot be launched again. No new launch was recorded. The saved campaign recommendations are shown below.</div>}
           {launchSeenInBrowser && !launchReceipt && <div className="notice" role="status">This browser already received a simulated launch response. This view does not include campaign launch readback, so previews and launch stay disabled after refresh.</div>}
-          {launchSeenInBrowser && <div className="muted-small campaign-readback-note">If another browser launched The Fall Edit, reset only the isolated UI demo seed before starting this campaign again.</div>}
+          {launchSeenInBrowser && <div className="muted-small campaign-readback-note">If another browser launched {campaignTitle}, reset only the isolated UI demo seed before starting this campaign again.</div>}
           {loading ? <div className="panel loading-state" role="status">Loading campaign customers and catalog…</div> : (
             <section className="panel">
               <div className="campaign-brief">
                 <div>
                   <div className="eyebrow">Preset simulated campaign</div>
-                  <h2>The Fall Edit</h2>
+                  <h2>{campaignTitle}</h2>
                   <p>Fresh picks, personalized for each customer. Launching records a simulated campaign event; it does not send email.</p>
                   <div className="chip-row"><span className="chip">New arrivals</span><span className="chip">Personalized by history</span><span className="chip">Inventory-aware</span></div>
                 </div>
@@ -196,7 +202,7 @@ export default function Campaigns() {
                   return (
                     <article className="campaign-customer" key={customer.id}>
                       <div className="campaign-customer-heading">
-                        <div><strong>{customer.name}</strong><small>{customer.preferredStyles.join(' · ') + ' · Budget $' + (customer.budgetCents / 100).toFixed(0)}</small></div>
+                        <div><strong>{customer.name}</strong><small>{(customer.beauty?.routineInterests ?? customer.preferredStyles).join(' · ') + ' · Budget $' + (customer.budgetCents / 100).toFixed(0)}</small></div>
                         <button
                           className="button button-secondary"
                           type="button"

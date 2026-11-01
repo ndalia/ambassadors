@@ -1,5 +1,33 @@
 # 06 — Product runbook
 
+## Dew Edit accelerator scenario
+
+Start the isolated skincare scenario with Node.js 24:
+
+```sh
+PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run demo -- --scenario=skincare
+```
+
+Open `http://127.0.0.1:3016/demo`. This scenario uses only the fixed local
+`ambassadors_skincare_demo` database, separate PostgREST ports and `.next-skincare`
+build output. Starting it preserves the existing Northline database and processes.
+Ordinary restarts preserve Dew Edit activity too.
+
+Use the three-minute story in `docs/13_DEMO_SCRIPT.md` and the full rehearsal
+instructions in `docs/24_SKINCARE_DEMO.md`. The skincare brand, catalog and
+customers are fictional; purchases are simulated and receipt-backed.
+
+Reset **only when this scenario's saved activity may be discarded**:
+
+```sh
+PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run demo -- --scenario=skincare --reset-only
+```
+
+Clear this scenario origin's browser storage before presenting a fresh story.
+Do not run the apparel reset command against the skincare database.
+
+## Original Northline scenario
+
 Start with `PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run demo`. State persists across restarts. The staff workspace, customer storefront, and Telegram chat are separate surfaces over the same saved customer relationship.
 
 1. Open `/customers` as Operator. Create a fictional customer, add styles, colors, budget and context, and record their permission for model recommendations. Inspect the visible ranking factors and select another customer without changing staff role.

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { productVisuals } from '../../src/fixtures/product-visuals';
 import { createHash } from 'node:crypto';
 import { AppError } from '../../src/server/errors';
 import { createLocalOutreachTelegramService, TelegramApiError } from '../../src/server/notifications/local-outreach-telegram';
@@ -705,6 +706,19 @@ describe('local Telegram outreach', () => {
     expect((await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-ready-no-key' })).status).toBe('accepted');
     expect(f.api.sendPhoto).toHaveBeenCalledTimes(3);
   });
+  it('previews and reserves an allowlisted repo-local product photo without requiring a public URL', async () => {
+    const visual = productVisuals['denim-wide-01'];
+    const original = visual.imageUrl;
+    try {
+      visual.imageUrl = '/ui/dew-edit/dew-lip-drop.png';
+      const f = fixture(task, true);
+      expect((await f.service.getPreview(request('GET'), taskId)).productCards?.[0]?.imageUrl).toBe(visual.imageUrl);
+      expect((await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-local-asset' })).status).toBe('accepted');
+      expect(f.api.sendPhoto.mock.calls[0]?.[1]).toBe(visual.imageUrl);
+      expect(f.store.childReserve).toHaveBeenCalledTimes(3);
+    } finally { visual.imageUrl = original; }
+  });
+
   it('previews and sends three personalized photo cards with signed per-item actions', async () => {
     const f = fixture(task, true);
     const preview = await f.service.getPreview(request('GET'), taskId);

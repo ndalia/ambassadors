@@ -133,7 +133,8 @@ export async function sendPurchaseConfirmation(principal: Principal, receiptId: 
     return { status: 'skipped', reason: 'No current Telegram contact is configured for this customer.', receiptId: run.id };
   }
   const total = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(run.totalCents / 100);
-  const message = `Hi ${run.customerName.split(' ')[0]}, your Northline order is recorded: ${run.quantity} × ${run.productName}, ${total} total. Order ${run.orderId}. Your Ambassador will keep you updated.`;
+  const brand = process.env.AMBASSADORS_DEMO_SCENARIO === 'skincare' ? 'Dew Edit' : 'Northline';
+  const message = `Hi ${run.customerName.split(' ')[0]}, your ${brand} order is recorded: ${run.quantity} × ${run.productName}, ${total} total. Order ${run.orderId}. Your Ambassador will keep you updated.`;
   if (!(await authorizePurchaseWorkflow(principal, run))) return { status: 'skipped', reason: 'The current workflow or contact preference prevents this message.', receiptId: run.id };
   const currentContact = await resolveWorkflowContact(principal.customerId!, 'transactional', { contactId: contact.id, contactRevision: contact.revision });
   if (!currentContact || currentContact.id !== contact.id || currentContact.revision !== contact.revision) {

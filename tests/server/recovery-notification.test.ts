@@ -53,6 +53,24 @@ describe('recovery offer Telegram notification', () => {
     expect(settle.mock.calls[0]![0]).not.toHaveProperty('p_bot_digest');
   });
 
+  it('uploads an original Dew Edit photo as multipart and preserves the recovery receipt', async () => {
+    const reserve = vi.fn(async () => receipt('sending', true));
+    const settle = vi.fn(async (_input: Record<string, unknown>) => receipt('accepted'));
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => Response.json({ ok: true, result: { message_id: 99, chat: { id: 987654321 } } }));
+    const service = createRecoveryOfferTelegramService({ env, now: () => now,
+      resolveContact: async () => contact, store: { reserve, settle }, fetchImpl });
+    expect(await service.send({ ...input, offerProductId: 'dew-lip-clear', offerProductName: 'Everyday Lip Veil' })).toMatchObject({ status: 'accepted' });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(String(fetchImpl.mock.calls[0]![0])).toContain('/sendPhoto');
+    const body = fetchImpl.mock.calls[0]![1]!.body as FormData;
+    expect(body).toBeInstanceOf(FormData);
+    expect(body.get('photo')).toBeInstanceOf(Blob);
+    expect((body.get('photo') as Blob).size).toBeGreaterThan(0);
+    expect(body.get('caption')).toContain('Everyday Lip Veil');
+    expect(body.get('chat_id')).toBe(contact.chatId);
+    expect(settle).toHaveBeenCalledWith(expect.objectContaining({ p_status: 'accepted', p_message_id: '99' }));
+  });
+
   it('fails closed on a relinked contact before reserving or calling Telegram', async () => {
     const reserve = vi.fn();
     const sendPhoto = vi.fn(async (_config: unknown, _url: string, _caption: string) => ({ messageId: '99' }));

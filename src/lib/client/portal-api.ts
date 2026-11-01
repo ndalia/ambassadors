@@ -18,6 +18,11 @@ export async function openPortalSession(customerId: string) {
 }
 export const getPortalCustomers = () => portalRequest<{ id: string; name: string }[]>('/customers');
 export const getPortalCatalog = () => portalRequest<Product[]>('/catalog');
+export async function getPortalSkincareContext(customerId: string) {
+  const context = await portalRequest<import('../../contracts').SkincareContext>('/skincare/context?customerId=' + encodeURIComponent(customerId));
+  if (context.customerId !== customerId || context.access && (typeof context.access.eligible !== 'boolean' || !Number.isFinite(Date.parse(context.access.checkedAt)))) throw new ApiError('INVALID_RESPONSE', 'The drop access snapshot does not match this customer.');
+  return context;
+}
 export async function getPortalCatalogAvailability(customerId: string) {
   const result = await portalRequest<import('../../contracts').PortalCatalogAvailability>('/catalog-availability?customerId=' + encodeURIComponent(customerId));
   if (result.customerId !== customerId) throw new ApiError('UNAUTHORIZED', 'The availability snapshot does not match this customer.');

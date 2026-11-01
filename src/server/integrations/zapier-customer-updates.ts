@@ -1,12 +1,13 @@
 import { timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
+import { beautyPreferencePatch } from '../beauty-validation';
 import type { ZapierCustomerRevision, ZapierCustomerSource, ZapierCustomerUpdateReceipt } from '../../contracts';
 import type { Principal } from '../auth';
 import { isDbConfigured, ORG_ID, rpc } from '../db';
 import { AppError } from '../errors';
 
 const preference = z.string().trim().min(1).max(40).transform(value => value.toLowerCase());
-const patch = z.object({ preferredStyles: z.array(preference).max(12).optional(), preferredColors: z.array(preference).max(12).optional(),
+const patch = z.object({ beauty: beautyPreferencePatch.optional(), preferredStyles: z.array(preference).max(12).optional(), preferredColors: z.array(preference).max(12).optional(),
   size: z.string().trim().min(1).max(12).optional(), budgetCents: z.number().int().min(0).max(1_000_000).optional() }).strict()
   .refine(value => Object.keys(value).length > 0, 'At least one preference is required.');
 export const zapierCustomerUpdateInput = z.object({ eventId: z.string().min(8).max(160).refine(value => value === value.trim()),

@@ -12,7 +12,7 @@ export type SkincareOverview = {
   brand: { name: 'Dew Edit'; fictional: true }; asOf: string; campaign: SkincareCampaign;
   audience: { total: number; vip: number; returning: number; new: number; eligible: number };
   customers: { customer: Customer; access: DropAccess; recommendations: { product: Product; score: number; reason: string }[] }[];
-  outcomes: { seedHistoryOrders: number; completedOrders: number; revenueCents: number; resolvedCases: number; playbookReuses: number; receipts: { id: ID; runId: ID; productId: ID; totalCents: number; completedAt: string }[] };
+  outcomes: { seedHistoryOrders: number; completedOrders: number; revenueCents: number; resolvedCases: number; playbookReuses: number; receipts: { id: ID; runId: ID; productId: ID; totalCents: number; completedAt: string; offer?: { campaignId: ID; generatedAt: string } }[] };
   scenarioStartedAt: string;
 };
 export type PortalCatalogAvailability = {
@@ -197,6 +197,7 @@ export type CustomerTaskReasoning = {
 
 export type CustomerContextInput = {
   name: string;
+  beauty?: Pick<BeautyPreferences, 'routineInterests' | 'productPreferences'>;
   preferredStyles: string[];
   preferredColors: string[];
   size: string;
@@ -585,8 +586,8 @@ export type CustomerReplyResponseWorkspace = {
   };
 };
 
-export type ZapierCustomerPreferencePatch = Partial<Pick<Customer, 'preferredStyles' | 'preferredColors' | 'size' | 'budgetCents'>>;
-export type ZapierCatalogPatch = Partial<Pick<Product, 'priceCents' | 'isSale' | 'tags'>>;
+export type ZapierCustomerPreferencePatch = Partial<Pick<Customer, 'preferredStyles' | 'preferredColors' | 'size' | 'budgetCents'>> & { beauty?: Pick<BeautyPreferences, 'routineInterests' | 'productPreferences'> };
+export type ZapierCatalogPatch = Partial<Pick<Product, 'priceCents' | 'isSale' | 'tags'>> & { beauty?: Omit<BeautyProductAttributes, 'launch'> };
 export type ZapierCatalogRevision = { productId: ID; revision: number };
 export type ZapierCatalogUpdateReceipt = {
   id: ID; eventId: string; productId: ID;
