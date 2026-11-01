@@ -34,7 +34,7 @@ function unknown(intent, stage, error) {
     ...(intent.httpStatus === undefined ? {} : { httpStatus: intent.httpStatus, contentType: intent.contentType }) }; save();
 }
 async function request(path, jar, body, expectedCode) {
-  const effect = path.startsWith('/api/v1/auth/') ? 'authentication' : body === undefined ? 'read' : 'business_mutation';
+  const effect = body === undefined ? 'read' : path.startsWith('/api/v1/auth/') ? 'authentication' : 'business_mutation';
   const intent = { path, method: body === undefined ? 'GET' : 'POST', effect, status: 'started', ...(body?.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : {}) };
   journal.requests.push(intent); if (effect === 'business_mutation') journal.businessMutationsAttempted++; save();
   let response;
@@ -58,7 +58,12 @@ const api = (path, jar, body, code) => request('/api/v1' + path, jar, body, code
 const portal = (path, jar, body, code) => request('/api/v1/portal' + path, jar, body, code);
 async function login(actor) { const jar = new Map(); sessions.push(jar); const account = users.get(actor); const session = await api('/auth/login', jar, { email: account.email, password: account.password }); check(session.actorId === actor && session.simulated === false, `verified_identity_${actor}`); return jar; }
 try {
-  journal.status = 'running'; save(); const operator = await login('operator_demo'); const manager = await login('manager_demo'); const maya = await login('maya'); const secondVip = await login(noor); const jordan = await login('jordan');
+  journal.status = 'running'; save();
+  const config = await api('/auth/config');
+  check(config?.mode === 'supabase' && config.configured === true, 'hosted_auth_ready_before_credentials');
+  const health = await request('/api/health');
+  check(health?.service === 'ambassadors' && health.mode === 'hosted_simulated' && health.ready === true, 'persisted_hosted_workspace_ready_before_credentials');
+  const operator = await login('operator_demo'); const manager = await login('manager_demo'); const maya = await login('maya'); const secondVip = await login(noor); const jordan = await login('jordan');
   const before = await api('/demo/skincare/overview', operator); const catalog = await api('/catalog', operator); const drop = catalog.find(product => product.id === 'dew-lip-drop');
   check(before.brand?.name === 'Dew Edit' && before.audience.total === 12 && catalog.length === 8, 'canonical_dew_edit_scenario');
   check(before.outcomes.completedOrders === 0 && before.outcomes.seedHistoryOrders === 2 && (await api('/cases', operator)).length === 0 && (await api('/playbooks', operator)).length === 0, 'fresh_two_history_scenario_required_before_story_mutations');
