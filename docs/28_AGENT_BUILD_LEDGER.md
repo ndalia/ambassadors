@@ -14,7 +14,7 @@ hosted evidence are recorded separately.
 | Governed execution | Typed capability, explicit authority, persisted intent and receipt; no model-derived privilege | C51 one-shot grants, canonical draft receipts and Manager/customer handoff verified locally |
 | Outcome-driven replanning | Actual resolution/redemption updates the next decision without repeating the completed work | C51 two clean worker journeys plus a real built-app purchase and natural follow-up wake |
 | Evaluation loop | Deterministic act/wait/stop cases, adversarial model results, real isolated SQL/restart/concurrency tests, visible operational status | C48–C51 verified locally; final execution suite 2,429 tests and 2×40 SQL/worker cases |
-| Hosted readiness | Source-based compatibility matrix, required migrations/auth/worker changes and deployment gates; actual hosted proof only if exercised | C49 baseline plus C50/C51 local-module assessment in docs/31_HOSTED_READINESS.md; hosted runtime unverified |
+| Hosted readiness | Source-based compatibility matrix, required migrations/auth/worker changes and deployment gates; actual hosted proof only if exercised | C52 invited workspace deployed; real Auth, Chrome commerce/approval/reuse journey and natural Supabase Cron wakes verified; details in docs/33_HOSTED_MVP.md |
 
 ## Verified foundation
 
@@ -49,11 +49,16 @@ See `docs/27_RELATIONSHIP_AGENTS.md` and ignored local proof in
    memory, all five orders/receipts and all commerce fingerprints. Sends/payments
    remain disabled. Simulated purchase ages in tests are not weeks of real-world
    operation; the actual natural wakes and restarts are identified separately.
-5. The concrete hosted assessment is complete in `docs/31_HOSTED_READINESS.md`.
-   Managed schema/upgrade, real hosted UI sessions and customer storefront,
-   tenant/identity mapping, hosted worker supervision/credentials and target
-   runtime proof remain a separate invited-hosted release. No cloud deployment
-   is claimed by the local agent milestone.
+5. C52 implements the separate invited-hosted release identified by the historical
+   assessment in `docs/31_HOSTED_READINESS.md`. Managed compatibility migrations,
+   customer-owned Auth sessions, fourteen explicitly bound fictional accounts,
+   the public storefront/workspace and independent private Supabase Cron jobs
+   are deployed. A real Chrome journey completed three new simulated orders,
+   separate Manager approval, one automatic procedure reuse and fixed-price
+   recovery, with saved receipts. Natural observer wakes were verified separately
+   from browser polling. See `docs/33_HOSTED_MVP.md` for exact evidence and the
+   uncompleted standalone HTTP story-script limitation. Hosted model generation,
+   customer sends, live imports and external-agent execution remain disabled.
 
 ## Invariants throughout
 

@@ -10,7 +10,7 @@ import { RecoveryApprovalQueue } from '../../src/components/RecoveryApprovalQueu
 import { RecoveryCasePanel } from '../../src/components/RecoveryCasePanel';
 import { customerRecoveryOffer as offer, recoveryConsent, recoveryDetail, recoveryOrder, errorResponse, okResponse } from './recovery-fixtures';
 
-const session = vi.hoisted(() => ({ persona: 'manager_demo' as string | null, workspaceRole: 'manager', selectedCustomerId: 'maya' }));
+const session = vi.hoisted(() => ({ authMode: 'local-demo', persona: 'manager_demo' as string | null, workspaceRole: 'manager', selectedCustomerId: 'maya' }));
 vi.mock('../../src/components/DemoSessionProvider', () => ({ useDemoSession: () => session }));
 let root: Root;
 let container: HTMLDivElement;
@@ -20,7 +20,7 @@ async function checkbox() { await act(async () => container.querySelector<HTMLIn
 async function enterNotes(text: string) {
   await act(async () => { const area = container.querySelector('textarea')!; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, text); area.dispatchEvent(new Event('input', { bubbles: true })); });
 }
-beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); session.persona = 'manager_demo'; session.workspaceRole = 'manager'; session.selectedCustomerId = 'maya'; });
+beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); session.authMode = 'local-demo'; session.persona = 'manager_demo'; session.workspaceRole = 'manager'; session.selectedCustomerId = 'maya'; });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it('requires a new one-item net-price approval and resets it when the server offer version or price changes', async () => {
@@ -94,7 +94,8 @@ it('requires scope and notes for manager review, uses the offer version, and pre
   const writes = fetchMock.mock.calls.filter((call) => call[1].method === 'POST'); expect(writes).toHaveLength(1); expect(JSON.parse(writes[0][1].body)).toMatchObject({ decision: 'approve', expectedVersion: 1, reviewNotes: 'Reviewed exact item, net total, evidence and expiry.' });
 });
 
-it('reports only a selected completed order with evidence, then explicitly proposes a matched item with case CAS', async () => {
+it.each(['local-demo', 'supabase'])('reports a selected completed order and proposes a matched item with truthful %s channel copy', async authMode => {
+  session.authMode = authMode;
   session.persona = 'operator_demo'; session.workspaceRole = 'operator';
   const reported = { ...recoveryDetail, recoveryCase: { ...recoveryDetail.recoveryCase, state: 'reported', version: 1, offer: undefined } };
   const fetchMock = vi.fn().mockImplementation(async (path: string, init?: RequestInit) => {
@@ -106,7 +107,9 @@ it('reports only a selected completed order with evidence, then explicitly propo
   }); vi.stubGlobal('fetch', fetchMock);
   await act(async () => root.render(createElement(RecoveryCasePanel)));
   expect(button('Report shipment delay').disabled).toBe(true); expect(fetchMock.mock.calls.every((call) => call[1].method === 'GET')).toBe(true);
-  expect(container.textContent).toContain('A new delay report records an order-update workflow.'); expect(container.textContent).toContain('Any matching-item goodwill offer is separate and requires manager approval.'); expect(container.textContent).not.toContain('Message accepted');
+  expect(container.textContent).toContain('Any matching-item goodwill offer is separate and requires manager approval.'); expect(container.textContent).not.toContain('Message accepted');
+  if (authMode === 'supabase') { expect(container.textContent).toContain('A new delay report saves evidence against this order.'); expect(container.textContent).toContain('No customer message is sent.'); expect(container.textContent).not.toContain('Recent workflow runs'); expect(container.textContent).not.toContain('order-update workflow'); }
+  else expect(container.textContent).toContain('A new delay report records an order-update workflow.');
   await enterNotes('Customer reported that the shipment is five days late.'); await click('Report shipment delay');
   expect(container.textContent).toContain('Shipment delay reported.'); expect(container.textContent).toContain('Same navy color');
   await click('Propose for manager review');

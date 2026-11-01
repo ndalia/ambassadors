@@ -31,6 +31,7 @@ beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); state.id = '
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 it('uses skincare preferences and verified VIP access without apparel terminology', async () => {
   await render(); expect(container.textContent).toContain('DEW EDIT'); expect(container.textContent).toContain('fragrance-free'); expect(container.textContent).toContain('A little earlier. Just for you.');
+  expect(container.querySelector('#shop-message-preference')).not.toBeNull();
   expect(container.textContent).not.toContain('Size N/A'); expect(container.textContent).not.toContain('Buy this piece');
   expect(container.querySelector<HTMLButtonElement>('.shop-buy')?.disabled).toBe(false); expect(state.purchase).not.toHaveBeenCalled();
 });

@@ -10,6 +10,7 @@ import { PortalSessionGate } from '../../src/components/PortalSessionGate';
 import { getAuthConfiguration, type HostedSession } from '../../src/lib/client/auth-session';
 import { getPortalCustomer, openPortalSession } from '../../src/lib/client/portal-api';
 import { getDashboard } from '../../src/lib/api-client';
+const messaging = vi.hoisted(() => ({ workflow: vi.fn() }));
 const navigation = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn(), customerId: 'maya' }));
 vi.mock('next/navigation', () => ({ useParams: () => ({ id: navigation.customerId }), usePathname: () => '/dashboard', useRouter: () => navigation }));
 vi.mock('next/link', () => ({ default: ({ children, ...props }: { children: React.ReactNode }) => createElement('a', props, children) }));
@@ -18,7 +19,7 @@ vi.mock('../../src/components/PortalFulfillmentApprovals', () => ({ PortalFulfil
 vi.mock('../../src/components/PortalOrderHistory', () => ({ PortalOrderHistory: () => null }));
 vi.mock('../../src/components/PortalOrderRequests', () => ({ PortalOrderRequests: () => null }));
 vi.mock('../../src/components/TelegramConnectionPanel', () => ({ TelegramConnectionPanel: () => createElement('p', null, 'LOCAL TELEGRAM CONTROL') }));
-vi.mock('../../src/components/PortalWorkflowStatus', () => ({ PortalWorkflowStatus: () => null }));
+vi.mock('../../src/components/PortalWorkflowStatus', () => ({ PortalWorkflowStatus: () => { messaging.workflow(); return createElement('section', { 'aria-label': 'Order follow-through' }, 'INTERNAL TELEGRAM POLICY DETAIL'); } }));
 vi.mock('../../src/components/RecommendationFeedback', () => ({ PortalRecommendationFeedback: () => null, FeedbackProductActions: () => null }));
 vi.mock('../../src/lib/client/use-portal-availability', () => ({ usePortalAvailability: () => ({ loading: false, error: null, snapshot: { products: [] }, refresh: vi.fn() }) }));
 vi.mock('../../src/lib/client/use-portal-recommendation-feedback', () => ({ usePortalRecommendationFeedback: () => ({ ready: false, available: false, busy: false, refresh: vi.fn() }) }));
@@ -33,7 +34,7 @@ async function mount(portalCustomer?: string) { await getAuthConfiguration(true)
 async function click(text: string) { await act(async () => Array.from(host.querySelectorAll('button')).find(node => node.textContent?.trim() === text)!.click()); }
 async function fill(id: string, text: string) { await act(async () => { const field = host.querySelector<HTMLInputElement>('#' + id)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, text); field.dispatchEvent(new Event('input', { bubbles: true })); }); }
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); localStorage.clear(); activeSession = session(); refreshValue = null; loginValue = session(); mode = 'supabase'; configured = true; heldSession = null; configError = false; logoutError = false; navigation.replace.mockReset(); navigation.push.mockReset();
+  messaging.workflow.mockClear(); vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); localStorage.clear(); activeSession = session(); refreshValue = null; loginValue = session(); mode = 'supabase'; configured = true; heldSession = null; configError = false; logoutError = false; navigation.replace.mockReset(); navigation.push.mockReset();
   fetchMock = vi.fn(async (url: string, input: RequestInit) => {
     if (url === '/api/v1/auth/config') { if (configError) throw new Error('offline'); return ok({ mode, configured }); }
     if (url === '/api/v1/auth/session') return heldSession ? heldSession() : activeSession ? ok(activeSession) : denied();
@@ -110,4 +111,21 @@ it('ignores an old business-request authentication denial after a new hosted acc
 });
 it('keeps sign-out available during a held initial customer read and discards its late result', async () => {
   const original = fetchMock.getMockImplementation()! as (url: string, input: RequestInit) => Promise<Response>; let finish!: (response: Response) => void; fetchMock.mockImplementation((url: string, input: RequestInit) => url === '/api/v1/customers' ? new Promise<Response>(resolve => { finish = resolve; }) : original(url, input)); await mount(); expect(host.textContent).toContain('Loading your workspace'); await click('Sign out'); await act(async () => finish(ok([{ id: 'maya', name: 'OLD PRIVATE DATA' }]))); expect(host.textContent).not.toContain('OLD PRIVATE DATA'); expect(host.querySelector('output')).toBeNull(); expect(host.textContent).toContain('Sign in');
+});
+
+it('omits hosted customer messaging traces and unavailable channel settings even with saved checkout history', async () => {
+  activeSession = session('customer', 'jordan'); navigation.customerId = 'jordan';
+  const original = fetchMock.getMockImplementation() as (url: string, input: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (url: string, input: RequestInit) => {
+    const response = await original(url, input);
+    if (!url.startsWith('/api/v1/portal/customer?')) return response;
+    const result = await response.json();
+    return ok({ ...result.data, purchaseHistory: [{ orderId: 'saved-jordan-order', productId: 'dew-cleanser', productName: 'Soft Reset Cleanser', totalCents: 2400, purchasedAt: '2026-11-01T12:00:00Z', source: 'ambassadors_checkout' }] });
+  });
+  await getAuthConfiguration(true); await act(async () => root.render(createElement(CustomerStorefront)));
+  expect(host.textContent).toContain('Your purchase history'); expect(host.textContent).toContain('Soft Reset Cleanser');
+  expect(messaging.workflow).not.toHaveBeenCalled(); expect(host.querySelector('[aria-label="Order follow-through"]')).toBeNull();
+  expect(host.querySelector('#shop-message-preference')).toBeNull(); expect(host.querySelector('.shop-contact-preferences')).toBeNull();
+  expect(host.textContent).not.toContain('INTERNAL TELEGRAM POLICY DETAIL'); expect(host.textContent).not.toContain('Stay in the loop');
+  expect(fetchMock.mock.calls.some(([url]) => url.includes('/workflow-jobs') || url.includes('/telegram') || url.endsWith('/preferences'))).toBe(false);
 });

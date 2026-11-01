@@ -5,6 +5,13 @@ workspace with simulated commerce. Keep Growth, Maya's storefront, the exception
 inbox, approvals, Jordan's recovery workspace, and Noor's storefront ready.
 The recording must show actual saved outcomes from the current run.
 
+For the invited hosted MVP, open `https://ambassadors-mvp.vercel.app` and use
+separate browser profiles signed in as Operator, Manager and the relevant
+customers. Tabs in one profile share a login. Show Maya's saved storefront offer
+in place of a new Telegram send: hosted messaging is disabled. The existing
+backup video records the earlier local run, not a fresh hosted delivery.
+See `docs/33_HOSTED_MVP.md` for access and the actual hosted receipt record.
+
 ## Opening
 
 “Creator-led brands are great at creating demand. The hard part is making every

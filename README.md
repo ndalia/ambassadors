@@ -2,7 +2,9 @@
 
 **A self-improving customer relationship OS for human customers and personal agents.**
 
-This repository contains an integrated Next.js demo with persisted commerce workflows, operator review, approved playbook reuse, and A2A/MCP endpoints. Hosted Supabase Auth and PostgreSQL were verified through the production Next.js API running locally at `http://127.0.0.1:3012`, using five fictional demo identities and fictional, simulated commerce. No hosted login UI or public API deployment was verified. See [`src/server/README.md`](src/server/README.md) for backend setup, verification evidence, behavior, and boundaries.
+The invited MVP is hosted at **[ambassadors-mvp.vercel.app](https://ambassadors-mvp.vercel.app)**. It includes customer-owned storefronts, a staff relationship workspace, persisted simulated commerce, operator resolution, separately approved procedure reuse, and independently scheduled relationship care. Sign in with an account invited by the workspace owner; there is no public registration.
+
+The hosted workspace uses fictional Dew Edit customers and products. Purchases do not charge a payment method. Outbound messaging, live merchant imports, external-agent execution and model generation remain disabled in this release. See [the hosted release runbook](docs/33_HOSTED_MVP.md) for verification, account handoff and operating boundaries. Local scenarios also include separately governed A2A/MCP capabilities; their presence in this repository does not enable them on the hosted MVP.
 
 ## Dew Edit MVP workspace
 
@@ -17,8 +19,9 @@ PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run demo -- --scenario=skincare
 
 See [the skincare runbook](docs/24_SKINCARE_DEMO.md) for presentation setup,
 repeatable HTTP/database verification, authenticated Zapier-shaped updates, and
-exact verification boundaries. Public hosting and real payments are outside this
-presenter-operated milestone.
+exact verification boundaries. The hosted invited release is documented
+separately in [the hosted runbook](docs/33_HOSTED_MVP.md); real payments remain
+outside both releases.
 
 ## Persistent relationship care
 
@@ -45,8 +48,9 @@ planning is described in [the planner runbook](docs/29_MODEL_PLANNING.md);
 [reviewed knowledge](docs/30_REVIEWED_KNOWLEDGE.md) describes sourced staff context;
 [governed recovery](docs/32_GOVERNED_RECOVERY.md) describes one-shot internal
 actions and outcome observation. [The build ledger](docs/28_AGENT_BUILD_LEDGER.md)
-records local release evidence and remaining hosted rollout work. [Hosted readiness](docs/31_HOSTED_READINESS.md) records the separate
-authentication, schema and worker compatibility gates.
+records local and hosted release evidence. [Hosted readiness](docs/31_HOSTED_READINESS.md)
+preserves the earlier source assessment; [the hosted runbook](docs/33_HOSTED_MVP.md)
+records the implemented compatibility layer and actual deployment checks.
 
 ## Read first
 

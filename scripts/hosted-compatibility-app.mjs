@@ -72,10 +72,11 @@ try {
     check(ownCustomers.result.data?.length === 1 && ownCustomers.result.data[0].id === actor, `server_owned_storefront_${actor}`);
     denied(await request('/api/v1/portal/customer?customerId=maya', { jar: customerSession }), `other_customer_cannot_open_maya_${actor}`);
   }
-  const independentSelections = [];
+  const independentSelections = []; const customerContexts = new Map();
   for (const actor of ['maya', 'jordan', 'priya', 'customer-00000000-0000-4000-8000-000000000004']) {
     const jar = customerSessions.get(actor); const skincare = (await request('/api/v1/portal/skincare/context', { jar })).result.data;
     check(skincare?.active === true && skincare.customerId === actor && skincare.brand?.name === 'Dew Edit' && skincare.campaign?.id === 'dew-drop', `owned_skincare_context_active_${actor}`);
+    customerContexts.set(actor, skincare);
     const vip = actor === 'maya' || actor.endsWith('000000000004'); check(skincare.access?.vipEligible === vip && Number.isFinite(Date.parse(skincare.access.checkedAt)), `owned_vip_entitlement_${actor}`);
     const checkedAt = Date.parse(skincare.access.checkedAt); const eligible = checkedAt >= Date.parse(skincare.campaign.publicReleaseAt) || vip && checkedAt >= Date.parse(skincare.campaign.earlyAccessAt);
     check(skincare.access.eligible === eligible, `owned_release_window_${actor}`);
@@ -92,7 +93,20 @@ try {
       check(relationship.response.ok && relationship.result.data?.customerId === actor && relationship.result.data.brain?.customer?.profile?.id === actor, `staff_relationship_workspace_loads_${actor}`);
     }
   }
-  check(new Set(independentSelections).size === 3, 'three_customer_recommendation_selections_are_distinct');
+  const comparisonActors = ['maya', 'jordan', 'priya'];
+  const savedComparisons = await Promise.all(comparisonActors.map(actor => request(`/api/v1/campaigns/${encodeURIComponent(overview.campaign.id)}/recommendations?customerId=${encodeURIComponent(actor)}`, { jar: operator })));
+  for (const [index, reply] of savedComparisons.entries()) {
+    const saved = reply.result.data;
+    check(reply.response.status === 404 && reply.result.ok === false && reply.result.error?.code === 'NOT_FOUND' && !saved
+      || reply.response.ok && reply.result.ok === true && saved?.campaignId === overview.campaign.id && saved.customerId === comparisonActors[index]
+        && typeof saved.generatedAt === 'string' && Number.isFinite(Date.parse(saved.generatedAt)) && Array.isArray(saved.recommendations) && saved.recommendations.length > 0
+        && saved.recommendations.every(item => typeof item.productId === 'string' && item.productId && Number.isFinite(item.score) && typeof item.reason === 'string' && item.reason.length > 5), `saved_campaign_comparison_scope_${comparisonActors[index]}`);
+  }
+  const allSaved = savedComparisons.every(reply => reply.response.ok);
+  const comparisonSelections = allSaved ? savedComparisons.map(reply => reply.result.data.recommendations.slice(0, 3).map(item => item.productId).join(',')) : independentSelections;
+  check(new Set(comparisonSelections).size === 3, allSaved ? 'three_saved_campaign_recommendation_selections_are_distinct' : 'three_fresh_customer_recommendation_selections_are_distinct');
+  report.recommendationComparison = { basis: allSaved ? 'saved_campaign_snapshot' : 'fresh_customer_context', savedSnapshots: savedComparisons.filter(reply => reply.response.ok).length };
+
   const ownHistory = await request('/api/v1/portal/order-history', { jar: maya }); check(ownHistory.result.data?.customerId === 'maya' && Array.isArray(ownHistory.result.data.orders), 'owned_history_uses_server_customer');
   denied(await request('/api/v1/portal/customer?customerId=jordan', { jar: maya }), 'foreign_query_customer_denied');
   denied(await request('/api/v1/portal/customer?customerId=maya&customerId=jordan', { jar: maya }), 'duplicate_customer_query_denied');
@@ -101,6 +115,17 @@ try {
   denied(await request('/api/v1/customers/maya/agent/brain', { jar: operator }), 'hosted_staff_proxy_cannot_read_private_agent_memory');
   const catalog = await request('/api/v1/portal/catalog', { jar: maya }); const product = catalog.result.data?.[0]; check(product?.id && Number.isInteger(product.priceCents), 'owned_catalog_available');
   check(catalog.result.data.length === 8 && catalog.result.data.every(item => item.beauty && /^dew-[a-z-]+$/.test(item.id)), 'canonical_catalog_has_eight_skincare_products');
+  const jordanDrop = customerContexts.get('jordan');
+  if (jordanDrop.access.eligible === false && jordanDrop.access.reason === 'NOT_RELEASED') {
+    const drop = catalog.result.data.find(item => item.id === jordanDrop.campaign.productId);
+    check(drop && Number.isInteger(drop.priceCents), 'early_access_negative_uses_canonical_drop_price');
+    // An invalid purchase token fails before the release gate; consent issuance reaches that gate and rolls back on denial.
+    const rejected = await request('/api/v1/portal/consents', { jar: customerSessions.get('jordan'), body: { productId: drop.id, maxPriceCents: drop.priceCents, idempotencyKey: 'compat-vip-denied-' + randomUUID() } });
+    check(rejected.response.status === 403 && rejected.result.ok === false && rejected.result.error?.code === 'UNAUTHORIZED'
+      && rejected.result.error.message.includes('VIP early access is required until public release.') && !rejected.result.data, 'nonvip_drop_consent_denied_by_early_access_policy');
+    report.earlyAccessNegative = { customerId: 'jordan', status: 'denied', endpoint: '/api/v1/portal/consents', code: 'UNAUTHORIZED' };
+  } else report.earlyAccessNegative = { customerId: 'jordan', status: 'not_applicable', reason: jordanDrop.access.reason };
+
   const catalogSource = await request('/api/v1/catalog-source', { jar: operator }); const stockSource = await request('/api/v1/stock-source', { jar: operator });
   check(catalogSource.response.ok && catalogSource.result.data?.total === 8 && catalogSource.result.data.products?.length === 8 && catalogSource.result.data.enabled === false && catalogSource.result.data.configured === false, 'hosted_catalog_source_is_readable_eight_products_ingress_disabled');
   check(stockSource.response.ok && stockSource.result.data?.total === 16 && stockSource.result.data.rows?.length === 16 && stockSource.result.data.enabled === false && stockSource.result.data.configured === false, 'hosted_stock_source_is_readable_sixteen_rows_ingress_disabled');
