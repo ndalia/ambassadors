@@ -17,17 +17,40 @@ assert.equal(manifest.status, 'complete'); assert.ok(Array.isArray(manifest.acco
 const users = new Map(manifest.accounts.map(account => [account.actorId, account])); const noor = 'customer-00000000-0000-4000-8000-000000000004';
 for (const actor of ['maya', 'jordan', noor, 'operator_demo', 'manager_demo']) assert.ok(users.get(actor)?.status === 'bound' && users.get(actor).email && users.get(actor).password, 'Required fictional customer and staff identities must be bound.');
 const journalPath = resolve(realpathSync(dirname(args[7])), args[7].split(sep).at(-1)); assert.ok(isAbsolute(args[7]) && outsideRepository(journalPath) && journalPath !== credentialsPath, 'Use a new private journal outside the repository.');
-const runId = randomUUID(); const journal = { runId, origin: origin.origin, projectRef: args[3], status: 'prepared', startedAt: new Date().toISOString(), requests: [], receipts: [] };
+const runId = randomUUID(); const journal = { runId, origin: origin.origin, projectRef: args[3], status: 'prepared', startedAt: new Date().toISOString(), businessMutationsAttempted: 0, requests: [], receipts: [] };
 writeFileSync(journalPath, JSON.stringify(journal, null, 2), { flag: 'wx', mode: 0o600 });
 const save = () => { const temporary = `${journalPath}.${runId}.tmp`; writeFileSync(temporary, JSON.stringify(journal, null, 2), { flag: 'wx', mode: 0o600 }); renameSync(temporary, journalPath); };
 const sessions = []; const checks = []; const key = label => `hosted-story-${runId}-${label}`;
 function check(condition, label) { if (!condition) throw new Error(`Story verification failed: ${label}.`); checks.push(label); }
+function diagnostic(error) {
+  const names = new Set(['Error', 'TypeError', 'SyntaxError', 'AbortError', 'TimeoutError']);
+  const codes = new Set(['ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'ABORT_ERR', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET', 'ERR_TLS_CERT_ALTNAME_INVALID', 'CERT_HAS_EXPIRED', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'SELF_SIGNED_CERT_IN_CHAIN']);
+  const causeCode = [error?.cause?.code, error?.cause?.cause?.code, error?.code].find(code => codes.has(code));
+  return { errorName: names.has(error?.name) ? error.name : 'UnknownError', ...(causeCode ? { causeCode } : {}) };
+}
+function unknown(intent, stage, error) {
+  intent.status = 'unknown'; intent.stage = stage; intent.diagnostic = diagnostic(error);
+  journal.unknownStage ??= { path: intent.path, method: intent.method, effect: intent.effect, stage, ...intent.diagnostic,
+    ...(intent.httpStatus === undefined ? {} : { httpStatus: intent.httpStatus, contentType: intent.contentType }) }; save();
+}
 async function request(path, jar, body, expectedCode) {
-  const intent = { path, method: body === undefined ? 'GET' : 'POST', status: 'started', ...(body?.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : {}) }; journal.requests.push(intent); save();
-  const response = await fetch(new URL(path, origin), { method: intent.method, redirect: 'error', signal: AbortSignal.timeout(30000), headers: { ...(jar?.size ? { cookie: [...jar].map(([name, value]) => `${name}=${value}`).join('; ') } : {}),
-    ...(body === undefined ? {} : { origin: origin.origin, 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-  if (jar) for (const raw of response.headers.getSetCookie()) { const pair = raw.split(';', 1)[0]; const at = pair.indexOf('='); const name = pair.slice(0, at); const value = pair.slice(at + 1); if (!value || /max-age=0/i.test(raw)) jar.delete(name); else jar.set(name, value); }
-  const result = await response.json(); intent.status = 'received'; intent.httpStatus = response.status; if (!result.ok) intent.errorCode = result.error?.code; save();
+  const effect = path.startsWith('/api/v1/auth/') ? 'authentication' : body === undefined ? 'read' : 'business_mutation';
+  const intent = { path, method: body === undefined ? 'GET' : 'POST', effect, status: 'started', ...(body?.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : {}) };
+  journal.requests.push(intent); if (effect === 'business_mutation') journal.businessMutationsAttempted++; save();
+  let response;
+  try { response = await fetch(new URL(path, origin), { method: intent.method, redirect: 'error', signal: AbortSignal.timeout(30000), headers: { ...(jar?.size ? { cookie: [...jar].map(([name, value]) => `${name}=${value}`).join('; ') } : {}),
+    ...(body === undefined ? {} : { origin: origin.origin, 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }); }
+  catch (error) { unknown(intent, 'transport_unknown', error); throw new Error('The request outcome is unknown.'); }
+  intent.status = 'response_received'; intent.httpStatus = response.status;
+  intent.contentType = (response.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase(); save();
+  let result; let stage = 'response_headers_unknown';
+  try {
+    if (jar) for (const raw of response.headers.getSetCookie()) { const pair = raw.split(';', 1)[0]; const at = pair.indexOf('='); const name = pair.slice(0, at); const value = pair.slice(at + 1); if (!value || /max-age=0/i.test(raw)) jar.delete(name); else jar.set(name, value); }
+    stage = 'response_body_unknown'; result = await response.json();
+  } catch (error) { unknown(intent, stage, error); throw new Error('The response outcome is unknown.'); }
+  if (!result || typeof result.ok !== 'boolean') { unknown(intent, 'invalid_envelope', new TypeError()); throw new Error('The response envelope is unconfirmed.'); }
+  const apiCodes = new Set(['NOT_CONFIGURED', 'NOT_FOUND', 'INVALID_INPUT', 'UNAUTHORIZED', 'CONSENT_REQUIRED', 'INSUFFICIENT_STOCK', 'STORE_FULFILLMENT_RULE_MISSING', 'APPROVAL_REQUIRED', 'CONFLICT', 'IDEMPOTENCY_REPLAY', 'RATE_LIMITED', 'INTERNAL_ERROR']);
+  intent.status = 'received'; if (!result.ok) intent.errorCode = apiCodes.has(result.error?.code) ? result.error.code : 'UNKNOWN_ERROR'; save();
   if (expectedCode) { check(!result.ok && result.error?.code === expectedCode, `negative_${path}_${expectedCode}`); return result.error; }
   check(response.ok && result.ok, `http_${path}`); return result.data;
 }
@@ -96,6 +119,7 @@ finally {
   for (const jar of sessions) if (jar.size) try { await api('/auth/logout', jar, {}); } catch { /* No raw cookies or tokens enter either evidence file. */ }
   journal.finishedAt = new Date().toISOString(); journal.checks = checks; save(); mkdirSync(`${root}/output/hosted-compatibility`, { recursive: true });
   writeFileSync(`${root}/output/hosted-compatibility/journey.json`, JSON.stringify({ status: journal.status, origin: origin.origin, projectRef: args[3], runId, recordedAt: journal.finishedAt,
-    checks, receipts: journal.receipts, outcomes: journal.outcomes ?? null, modelOrMessagingActionsRequested: 0, ...(journal.failure ? { failure: journal.failure } : {}) }, null, 2) + '\n');
+    checks, receipts: journal.receipts, outcomes: journal.outcomes ?? null, modelOrMessagingActionsRequested: 0, businessMutationsAttempted: journal.businessMutationsAttempted,
+    ...(journal.unknownStage ? { unknownStage: journal.unknownStage } : {}), ...(journal.failure ? { failure: journal.failure } : {}) }, null, 2) + '\n');
   console.log(JSON.stringify({ status: journal.status, checks: checks.length, completedReceipts: journal.receipts.length }));
 }

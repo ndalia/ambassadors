@@ -84,6 +84,12 @@ try {
       check(context?.customer?.id === actor && context.recommendations?.length >= 1 && context.recommendations.every(item => Number.isFinite(item.score) && typeof item.reason === 'string' && item.reason.length > 5), `independently_computed_recommendations_${actor}`);
       const selection = context.recommendations.slice(0, 3).map(item => item.product.id);
       check(JSON.stringify(selection) === JSON.stringify(staff.recommendations.map(item => item.product.id)), `staff_customer_recommendation_parity_${actor}`); independentSelections.push(selection.join(','));
+      const staffContext = await request(`/api/v1/customers/${actor}/context`, { jar: operator });
+      const staffFeedback = await request(`/api/v1/customers/${actor}/recommendation-feedback`, { jar: operator });
+      const relationship = await request(`/api/v1/customers/${actor}/relationship-objective`, { jar: operator });
+      check(staffContext.response.ok && staffContext.result.data?.customer?.id === actor && staffContext.result.data.revision === context.revision, `staff_profile_context_loads_${actor}`);
+      check(staffFeedback.response.ok && staffFeedback.result.data?.customerId === actor && staffFeedback.result.data.revision === staffContext.result.data.feedbackRevision, `staff_feedback_matches_profile_revision_${actor}`);
+      check(relationship.response.ok && relationship.result.data?.customerId === actor && relationship.result.data.brain?.customer?.profile?.id === actor, `staff_relationship_workspace_loads_${actor}`);
     }
   }
   check(new Set(independentSelections).size === 3, 'three_customer_recommendation_selections_are_distinct');
@@ -95,6 +101,11 @@ try {
   denied(await request('/api/v1/customers/maya/agent/brain', { jar: operator }), 'hosted_staff_proxy_cannot_read_private_agent_memory');
   const catalog = await request('/api/v1/portal/catalog', { jar: maya }); const product = catalog.result.data?.[0]; check(product?.id && Number.isInteger(product.priceCents), 'owned_catalog_available');
   check(catalog.result.data.length === 8 && catalog.result.data.every(item => item.beauty && /^dew-[a-z-]+$/.test(item.id)), 'canonical_catalog_has_eight_skincare_products');
+  const catalogSource = await request('/api/v1/catalog-source', { jar: operator }); const stockSource = await request('/api/v1/stock-source', { jar: operator });
+  check(catalogSource.response.ok && catalogSource.result.data?.total === 8 && catalogSource.result.data.products?.length === 8 && catalogSource.result.data.enabled === false && catalogSource.result.data.configured === false, 'hosted_catalog_source_is_readable_eight_products_ingress_disabled');
+  check(stockSource.response.ok && stockSource.result.data?.total === 16 && stockSource.result.data.rows?.length === 16 && stockSource.result.data.enabled === false && stockSource.result.data.configured === false, 'hosted_stock_source_is_readable_sixteen_rows_ingress_disabled');
+  function secretFields(value) { return value && typeof value === 'object' && Object.entries(value).some(([name, child]) => /^(?:token|secret|password|apiKey|authorizationToken|serviceRoleKey|workerToken)$/i.test(name) || secretFields(child)); }
+  check(!secretFields(catalogSource.result.data) && !secretFields(stockSource.result.data), 'source_dtos_exclude_secret_fields');
   report.images = await Promise.all(catalog.result.data.map(async item => {
     const image = await fetch(new URL(`/ui/dew-edit/${item.id}.png`, origin), { redirect: 'error', signal: AbortSignal.timeout(20000) }); const bytes = Buffer.from(await image.arrayBuffer());
     check(image.status === 200 && image.headers.get('content-type')?.startsWith('image/png') && bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a', `canonical_product_image_${item.id}`);
