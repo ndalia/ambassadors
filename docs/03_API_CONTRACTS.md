@@ -3200,3 +3200,11 @@ apparel behavior, retained outcomes and disabled outbound channels. Mounted UI
 and real built-app checks verify authorization versus offer approval, exact
 receipt recovery, historical outcomes and phone widths. Typecheck, relevant/full
 tests, production build and exact-head Linux CI gate the merge.
+
+## ADR C52 — Invited hosted MVP compatibility
+
+Integrator-approved 2026-11-01. The additive hosted contracts, deployment gates,
+single-tenant identity boundary, managed migration strategy and worker authority
+are specified in [33_HOSTED_MVP.md](33_HOSTED_MVP.md). Existing local commerce,
+approval, receipt and portal DTOs remain compatible. Hosted storefront authority
+comes from the verified customer session, never from URL or body identity.

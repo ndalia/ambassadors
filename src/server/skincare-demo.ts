@@ -1,3 +1,4 @@
+import { operationalRuntimeEnabled } from './runtime';
 import type { SkincareContext, SkincareOverview } from '../contracts';
 import type { Principal } from './auth';
 import { isDbConfigured, ORG_ID, rpc } from './db';
@@ -7,7 +8,7 @@ import { skincareDropAccess } from './domain/skincare';
 import { getCustomerContext } from './agents/customer-context';
 
 function requireLocal() {
-  if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) {
+  if (!operationalRuntimeEnabled() || !isDbConfigured()) {
     throw new AppError('NOT_CONFIGURED', 'The skincare scenario requires the configured local demo.');
   }
 }

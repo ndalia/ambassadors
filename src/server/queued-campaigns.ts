@@ -1,3 +1,4 @@
+import { operationalRuntimeEnabled } from './runtime';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { QueuedCampaignDetail, QueuedCampaignList, QueuedCampaignReceipt, QueuedCampaignSnapshot } from '../contracts';
@@ -19,7 +20,7 @@ const snapshotSchema = z.object({ receipt: receiptSchema, members: z.array(custo
 const detailSchema = snapshotSchema.extend({ asOf: timestamp });
 const listSchema = z.object({ asOf: timestamp, campaigns: z.array(snapshotSchema).max(20), total: z.number().int().nonnegative().safe(), limit: z.literal(20) });
 function access(principal: Principal): void {
-  if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Queued campaigns require the configured local workspace.');
+  if (!operationalRuntimeEnabled() || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Queued campaigns require the configured local workspace.');
   if (!principal || principal.orgId !== ORG_ID || !['operator', 'manager'].includes(principal.role)) throw new AppError('UNAUTHORIZED', 'A staff session is required.');
 }
 function verify<T>(schema: z.ZodType<T>, value: unknown): T {

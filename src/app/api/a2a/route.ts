@@ -26,6 +26,7 @@ function protocolError(id: unknown, code: number, message: string, status: numbe
 }
 
 function errorResponse(error: unknown): Response {
+  if (error instanceof AppError && error.code === 'RATE_LIMITED') return Response.json({ error: error.message }, { status: 429, headers: { 'Cache-Control': 'no-store', 'Retry-After': String((error.details as { retryAfterSeconds: number }).retryAfterSeconds) } });
   if (error instanceof AppError && error.code === 'UNAUTHORIZED') {
     return Response.json({ error: 'A valid unexpired demo delegation is required.' }, {
       status: 401,

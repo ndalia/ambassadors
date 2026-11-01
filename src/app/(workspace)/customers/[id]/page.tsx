@@ -7,7 +7,7 @@ import { useDemoSession } from '@/components/DemoSessionProvider';
 
 export default function CustomerPage() {
   const { id } = useParams<{ id: string }>();
-  const { persona, restoring, busy, selectedCustomerId, selectCustomer } = useDemoSession();
+  const { authMode, persona, restoring, busy, selectedCustomerId, selectCustomer } = useDemoSession();
   const [syncError, setSyncError] = useState<string | null>(null);
   useEffect(() => {
     if (!persona || selectedCustomerId === id) return;
@@ -18,5 +18,5 @@ export default function CustomerPage() {
   }, [id, persona, selectedCustomerId, selectCustomer]);
   if (syncError) return <div className="error-banner" role="alert">{syncError}</div>;
   if (restoring || !persona || selectedCustomerId !== id) return <p className="loading-state" role="status">Opening customer profile…</p>;
-  return <StaffCustomerDetail customerId={id} actorId={persona} disabled={busy} />;
+  return <StaffCustomerDetail customerId={id} actorId={persona} disabled={busy} hosted={authMode === 'supabase'} />;
 }

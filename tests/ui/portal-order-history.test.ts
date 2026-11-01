@@ -2,6 +2,9 @@
 import { StrictMode, act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+// These business-flow fixtures run in the existing local workspace. Hosted bootstrap has separate coverage.
+vi.mock('../../src/lib/client/auth-session', async importOriginal => ({ ...await importOriginal<typeof import('../../src/lib/client/auth-session')>(), getAuthConfiguration: async () => ({ mode: 'local-demo', configured: true }) }));
 import { PortalOrderHistory } from '../../src/components/PortalOrderHistory';
 import { getPortalOrderHistory } from '../../src/lib/client/portal-api';
 import type { PortalOrderHistory as History } from '../../src/contracts';

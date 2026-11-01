@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const args = process.argv.slice(2);
+assert.ok(args.length === 7 && args[0] === '--origin' && args[2] === '--project-ref' && args[4] === '--credentials' && args[6] === '--confirm-invited-hosted',
+  'Usage: node scripts/hosted-compatibility-app.mjs --origin https://selected-app.example --project-ref exact20characterrefxx --credentials /private/path/users.json --confirm-invited-hosted');
+const root = fileURLToPath(new URL('../', import.meta.url));
+const report = { status: 'RUNNING', recordedAt: null, realAuth: false, modelOrMessagingActionsRequested: 0, origin: null, projectRef: null, checks: [] };
+const sessions = [];
+const check = (value, name) => { if (!value) throw new Error(`Hosted compatibility verification failed: ${name}.`); report.checks.push(name); };
+const origin = new URL(args[1]);
+assert.ok((origin.protocol === 'https:' || origin.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(origin.hostname)) && origin.href === origin.origin + '/', 'Use an exact HTTPS app origin or loopback HTTP origin.');
+assert.match(args[3], /^[a-z0-9]{20}$/);
+const credentialPath = realpathSync(args[5]); const rel = relative(realpathSync(root), credentialPath);
+assert.ok(isAbsolute(args[5]) && rel !== '' && (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)), 'Keep credentials outside the repository.');
+assert.ok((statSync(credentialPath).mode & 0o077) === 0, 'Credentials must be private to their owner.');
+const credentials = JSON.parse(readFileSync(credentialPath, 'utf8'));
+assert.equal(credentials.projectRef, args[3]); assert.equal(new URL(credentials.supabaseUrl).href, `https://${args[3]}.supabase.co/`);
+assert.equal(credentials.status, 'complete'); assert.match(credentials.runId, /^[a-f0-9-]{36}$/);
+const actors = ['maya', 'jordan', 'priya', ...Array.from({ length: 9 }, (_, index) => `customer-00000000-0000-4000-8000-${String(index + 4).padStart(12, '0')}`), 'operator_demo', 'manager_demo'];
+assert.ok(Array.isArray(credentials.accounts) && credentials.accounts.length === actors.length && new Set(credentials.accounts.map(account => account.actorId)).size === actors.length, 'The private completed manifest must contain exactly fourteen invited identities.');
+const users = new Map(credentials.accounts.map(account => [account.actorId, account]));
+for (const actor of actors) {
+  const account = users.get(actor); assert.ok(account && account.status === 'bound' && typeof account.email === 'string' && account.email && typeof account.password === 'string' && account.password && typeof account.userId === 'string', 'Every account must be fully bound.');
+  assert.equal(account.role, actor === 'operator_demo' ? 'operator' : actor === 'manager_demo' ? 'manager' : 'customer');
+}
+report.origin = origin.origin; report.projectRef = args[3];
+const cookieHeader = jar => [...jar].map(([name, value]) => `${name}=${value}`).join('; ');
+async function request(path, { jar, body, headers = {}, method = body === undefined ? 'GET' : 'POST' } = {}) {
+  const response = await fetch(new URL(path, origin), { method, redirect: 'error', signal: AbortSignal.timeout(20000), headers: { ...(jar?.size ? { cookie: cookieHeader(jar) } : {}),
+    ...(method === 'POST' ? { origin: origin.origin, 'content-type': 'application/json' } : {}), ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const cookies = response.headers.getSetCookie();
+  if (jar) for (const raw of cookies) {
+    const pair = raw.split(';', 1)[0]; const equal = pair.indexOf('='); const name = pair.slice(0, equal); const value = pair.slice(equal + 1);
+    if (/max-age=0/i.test(raw) || !value) jar.delete(name); else jar.set(name, value);
+  }
+  let result; try { result = await response.json(); } catch { throw new Error('The selected app returned a non-JSON API response.'); }
+  check(response.headers.get('cache-control')?.includes('no-store'), `no_store_${path.split('?')[0]}`);
+  return { response, cookies, result };
+}
+const denied = (result, name) => check(result.response.status >= 400 && result.result.ok === false && !result.result.data, name);
+async function login(actor) {
+  const jar = new Map(); sessions.push(jar);
+  const reply = await request('/api/v1/auth/login', { jar, body: { email: users.get(actor).email, password: users.get(actor).password } });
+  check(reply.response.ok && reply.result.ok && reply.result.data.actorId === actor && reply.result.data.simulated === false, `server_bound_login_${actor}`);
+  for (const name of ['ambassadors_auth_access', 'ambassadors_auth_refresh']) {
+    const raw = reply.cookies.find(cookie => cookie.startsWith(name + '='));
+    check(raw && /;\s*HttpOnly/i.test(raw) && /;\s*Path=\/api\/v1(?:;|$)/i.test(raw) && /;\s*SameSite=(Lax|Strict)/i.test(raw) && (origin.protocol !== 'https:' || /;\s*Secure/i.test(raw)), `private_cookie_${actor}_${name}`);
+  }
+  const current = await request('/api/v1/auth/session', { jar }); check(current.result.data?.actorId === actor && current.result.data.simulated === false, `verified_session_${actor}`);
+  return jar;
+}
+try {
+  const config = await request('/api/v1/auth/config'); check(config.result.data?.mode === 'supabase' && config.result.data.configured === true && Object.keys(config.result.data).sort().join(',') === 'configured,mode', 'hosted_config_no_secret_or_persona_authority');
+  denied(await request('/api/v1/auth/session'), 'anonymous_session_denied');
+  denied(await request('/api/v1/portal/order-history', { headers: { 'x-user-id': 'maya', 'x-customer-id': 'maya' } }), 'headers_cannot_create_customer_session');
+  denied(await request('/api/v1/auth/login', { body: { email: users.get('maya').email, password: randomUUID() } }), 'wrong_password_denied');
+  const maya = await login('maya'); const operator = await login('operator_demo'); const manager = await login('manager_demo');
+  const customers = await request('/api/v1/portal/customers', { jar: maya }); check(customers.result.data?.length === 1 && customers.result.data[0].id === 'maya', 'storefront_exposes_only_owned_customer');
+  for (const actor of ['jordan', 'priya', 'customer-00000000-0000-4000-8000-000000000004']) {
+    const customerSession = await login(actor); const ownCustomers = await request('/api/v1/portal/customers', { jar: customerSession });
+    check(ownCustomers.result.data?.length === 1 && ownCustomers.result.data[0].id === actor, `server_owned_storefront_${actor}`);
+    denied(await request('/api/v1/portal/customer?customerId=maya', { jar: customerSession }), `other_customer_cannot_open_maya_${actor}`);
+  }
+  const ownHistory = await request('/api/v1/portal/order-history', { jar: maya }); check(ownHistory.result.data?.customerId === 'maya' && Array.isArray(ownHistory.result.data.orders), 'owned_history_uses_server_customer');
+  denied(await request('/api/v1/portal/customer?customerId=jordan', { jar: maya }), 'foreign_query_customer_denied');
+  denied(await request('/api/v1/portal/customer?customerId=maya&customerId=jordan', { jar: maya }), 'duplicate_customer_query_denied');
+  denied(await request('/api/v1/portal/order-history', { jar: operator }), 'staff_cannot_impersonate_storefront_customer');
+  denied(await request('/api/v1/portal/order-history', { jar: manager }), 'manager_cannot_impersonate_storefront_customer');
+  denied(await request('/api/v1/customers/maya/agent/brain', { jar: operator }), 'hosted_staff_proxy_cannot_read_private_agent_memory');
+  const catalog = await request('/api/v1/portal/catalog', { jar: maya }); const product = catalog.result.data?.[0]; check(product?.id && Number.isInteger(product.priceCents), 'owned_catalog_available');
+  denied(await request('/api/v1/portal/consents', { jar: maya, body: { customerId: 'jordan', productId: product.id, maxPriceCents: product.priceCents, idempotencyKey: 'compat-foreign-' + randomUUID() } }), 'foreign_body_customer_denied_before_consent');
+  denied(await request('/api/v1/portal/consents', { jar: maya, headers: { origin: 'https://untrusted.example' }, body: { productId: product.id, maxPriceCents: product.priceCents, idempotencyKey: 'compat-csrf-' + randomUUID() } }), 'cross_origin_mutation_denied');
+  denied(await request('/api/v1/portal/orders', { jar: maya, body: { productId: product.id, qty: 1, authorizationToken: randomUUID(), idempotencyKey: 'compat-no-consent-' + randomUUID() } }), 'purchase_without_fresh_consent_denied');
+  denied(await request('/api/internal/relationship-agent/run', { headers: { authorization: 'Bearer ' + randomUUID() + randomUUID() } }), 'wrong_cron_credential_denied');
+  denied(await request('/api/internal/relationship-agent/run', { jar: manager }), 'manager_cookie_cannot_authorize_worker');
+  const refresh = await request('/api/v1/auth/refresh', { jar: maya, body: {} }); check(refresh.result.data?.actorId === 'maya' && refresh.result.data.simulated === false, 'refresh_preserves_server_binding');
+  const staleCookies = new Map(maya); const logout = await request('/api/v1/auth/logout', { jar: maya, body: {} }); check(logout.response.ok, 'logout_completes');
+  denied(await request('/api/v1/auth/session', { jar: staleCookies }), 'saved_access_cookie_rejected_after_server_logout');
+  const reopened = await login('maya'); check((await request('/api/v1/portal/order-history', { jar: reopened })).result.data?.customerId === 'maya', 'sign_in_after_logout_restores_owned_portal');
+  report.realAuth = true; report.status = 'PASSED';
+} catch (error) { report.status = 'FAILED'; report.failure = error instanceof Error && /^Hosted compatibility verification failed:/.test(error.message) ? error.message : 'The selected app request could not be verified.'; process.exitCode = 1; }
+finally {
+  for (const jar of sessions) if (jar.size) { try { await request('/api/v1/auth/logout', { jar, body: {} }); } catch { /* Evidence never includes tokens or provider response payloads. */ } }
+  report.recordedAt = new Date().toISOString(); mkdirSync(`${root}/output/hosted-compatibility`, { recursive: true });
+  writeFileSync(`${root}/output/hosted-compatibility/app.json`, JSON.stringify(report, null, 2) + '\n');
+  console.log(JSON.stringify({ status: report.status, realAuth: report.realAuth, checks: report.checks.length }));
+}

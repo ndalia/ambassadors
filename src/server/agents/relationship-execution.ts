@@ -1,3 +1,4 @@
+import { operationalRuntimeEnabled } from '../runtime';
 import type { RelationshipExecutionWorkspace, RelationshipObjectiveWorkspace } from '../../contracts';
 import type { Principal } from '../auth';
 import { isDbConfigured, rpc } from '../db';
@@ -5,7 +6,7 @@ import { AppError } from '../errors';
 import { getRecoveryCase } from './recovery-offers';
 
 export function relationshipExecutionEnabled(): boolean {
-  return process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true'
+  return operationalRuntimeEnabled()
     && process.env.AMBASSADORS_RELATIONSHIP_EXECUTION_ENABLED === 'true'
     && process.env.AMBASSADORS_RECOVERY_OFFERS_ENABLED === 'true' && isDbConfigured();
 }

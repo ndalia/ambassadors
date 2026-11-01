@@ -1,3 +1,4 @@
+import { operationalRuntimeEnabled } from '../runtime';
 import { z } from 'zod';
 import type { CustomerRecoveryOffer, DemoPurchaseConsent, PortalRecoveryOffers, RecoveryCase, RecoveryCaseDetail, RecoveryCaseList } from '../../contracts';
 import type { Principal } from '../auth';
@@ -16,7 +17,7 @@ export const recoveryRevokeInput = recoveryDecisionInput.omit({ decision: true }
 export const recoveryConsentInput = z.object({ customerId: id, expectedVersion: version, idempotencyKey }).strict();
 
 export function assertRecoveryOffersEnabled(): void {
-  if (process.env.AMBASSADORS_RECOVERY_OFFERS_ENABLED !== 'true' || process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true') {
+  if (process.env.AMBASSADORS_RECOVERY_OFFERS_ENABLED !== 'true' || !operationalRuntimeEnabled()) {
     throw new AppError('NOT_CONFIGURED', 'Shipment recovery offers are not enabled for this workspace.');
   }
   if (!isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Shipment recovery storage is not configured.');

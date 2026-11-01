@@ -2,11 +2,18 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { DEMO_SESSION_EXPIRED_EVENT, errorMessage, getCustomer, getCustomers, selectDemoPersona } from '@/lib/api-client';
+import { useRouter } from 'next/navigation';
+import { useApplicationSession, type ApplicationSession } from '@/lib/client/use-application-session';
+import { SignInPanel, SessionStatus, SessionUnavailable } from './SignInPanel';
+import type { HostedSession } from '@/lib/client/auth-session';
 import type { Customer } from '@/contracts';
 
 export type WorkspaceRole = 'operator' | 'manager';
 type StaffPersona = 'operator_demo' | 'manager_demo';
 type DemoSessionContextValue = {
+  authMode?: 'local-demo' | 'supabase';
+  hostedSession?: HostedSession;
+  signOut?: () => Promise<void>;
   persona: StaffPersona | null;
   workspaceRole: WorkspaceRole;
   selectedCustomerId: string;
@@ -23,6 +30,34 @@ const PERSONA_KEY = 'ambassadors.localDemoPersona';
 const CUSTOMER_KEY = 'ambassadors.selectedCustomer';
 
 export function DemoSessionProvider({ children }: { children: ReactNode }) {
+  const auth = useApplicationSession();
+  if (auth.config?.configured === false) return <SessionUnavailable retry={auth.retry} busy={auth.checking} />;
+  if (auth.config?.mode === 'local-demo' && auth.config.configured) return <LocalDemoSessionProvider>{children}</LocalDemoSessionProvider>;
+  if (!auth.session) return <SignInPanel auth={auth} />;
+  if (auth.session.role === 'customer') return <CustomerWorkspaceRedirect customerId={auth.session.customerId!} />;
+  return <HostedWorkspaceSession key={auth.session.actorId + ':' + auth.session.role} auth={auth} session={auth.session}>{children}</HostedWorkspaceSession>;
+}
+function CustomerWorkspaceRedirect({ customerId }: { customerId: string }) {
+  const router = useRouter(); useEffect(() => { router.replace('/shop/' + encodeURIComponent(customerId)); }, [customerId, router]);
+  return <SessionStatus>Opening your storefront…</SessionStatus>;
+}
+function HostedWorkspaceSession({ children, auth, session }: { children: ReactNode; auth: ApplicationSession; session: HostedSession }) {
+  const persona = session.actorId as StaffPersona; const [customers, setCustomers] = useState<Customer[]>([]); const [selectedCustomerId, setSelectedCustomerId] = useState('');
+  const [loading, setLoading] = useState(true); const [error, setError] = useState<string | null>(null); const active = useRef(false); const sequence = useRef(0);
+  const key = 'ambassadors.hosted.selectedCustomer.' + persona;
+  const refreshCustomers = useCallback(async () => {
+    const request = ++sequence.current;
+    try { const response = await getCustomers(); if (!active.current || request !== sequence.current) return; setCustomers(response.data); setSelectedCustomerId(current => response.data.some(item => item.id === current) ? current : (() => { let saved: string | null = null; try { saved = localStorage.getItem(key); } catch {} return response.data.find(item => item.id === saved)?.id ?? response.data[0]?.id ?? ''; })()); setError(null); }
+    catch (reason) { if (active.current && request === sequence.current) setError(errorMessage(reason)); }
+    finally { if (active.current && request === sequence.current) setLoading(false); }
+  }, [key]);
+  useEffect(() => { active.current = true; void refreshCustomers(); return () => { active.current = false; sequence.current++; }; }, [refreshCustomers]);
+  const selectCustomer = useCallback(async (id: string) => { if (!customers.some(item => item.id === id) || auth.busy || auth.checking) return false; setSelectedCustomerId(id); try { localStorage.setItem(key, id); } catch {} return true; }, [customers, key, auth.busy, auth.checking]);
+  if (loading) return <SessionStatus>Loading your workspace…<br /><button type="button" className="button button-secondary" disabled={auth.busy} onClick={() => void auth.signOut()}>Sign out</button></SessionStatus>;
+  if (error && !customers.length) return <SessionStatus>{error}<br /><button type="button" className="button button-secondary" onClick={() => void refreshCustomers()}>Retry workspace</button> <button type="button" className="button button-secondary" onClick={() => void auth.signOut()}>Sign out</button></SessionStatus>;
+  return <DemoSessionContext.Provider value={{ authMode: 'supabase', hostedSession: session, signOut: auth.signOut, persona, workspaceRole: session.role as WorkspaceRole, selectedCustomerId, customers, busy: auth.busy || auth.checking, restoring: false, error: auth.error ?? error, selectWorkspaceRole: async () => false, selectCustomer, refreshCustomers }}>{children}</DemoSessionContext.Provider>;
+}
+function LocalDemoSessionProvider({ children }: { children: ReactNode }) {
   const [persona, setPersona] = useState<StaffPersona | null>(null);
   const [selectedCustomerId, setSelectedCustomerId] = useState('maya');
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -114,7 +149,7 @@ export function DemoSessionProvider({ children }: { children: ReactNode }) {
     return true;
   }, [customers]);
 
-  return <DemoSessionContext.Provider value={{ persona, workspaceRole, selectedCustomerId, customers, busy, restoring, error, selectWorkspaceRole, selectCustomer, refreshCustomers }}>{children}</DemoSessionContext.Provider>;
+  return <DemoSessionContext.Provider value={{ authMode: 'local-demo', persona, workspaceRole, selectedCustomerId, customers, busy, restoring, error, selectWorkspaceRole, selectCustomer, refreshCustomers }}>{children}</DemoSessionContext.Provider>;
 }
 
 export function useDemoSession() {

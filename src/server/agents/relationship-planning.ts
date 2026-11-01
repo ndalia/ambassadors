@@ -1,3 +1,4 @@
+import { operationalRuntimeEnabled } from '../runtime';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { RelationshipPlanningAttempt } from '../../contracts';
@@ -13,7 +14,7 @@ const envelopeSchema = z.object({ providerResponseId: z.string().nullable(), mod
   outputTokensKnown: z.number().int().nonnegative().nullable(), rawDecision: z.unknown().nullable(), errorCode: z.string().nullable() }).strict();
 
 export function relationshipPlannerEnabled(): boolean {
-  return process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true'
+  return operationalRuntimeEnabled()
     && process.env.AMBASSADORS_RELATIONSHIP_PLANNER_ENABLED === 'true' && Boolean(process.env.OPENAI_API_KEY?.trim());
 }
 

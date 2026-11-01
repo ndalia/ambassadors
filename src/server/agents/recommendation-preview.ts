@@ -1,3 +1,4 @@
+import { operationalRuntimeEnabled, hostedPilotEnabled } from '../runtime';
 import { z } from 'zod';
 import { beautyPreferencePatch } from '../beauty-validation';
 import type { CustomerRecommendationPreview } from '../../contracts';
@@ -7,7 +8,7 @@ import { AppError } from '../errors';
 import { handle } from '../http';
 import { id } from '../validation';
 import { assertLocalOutreachRequest } from '../notifications/local-outreach-http';
-import { getFreshRecommendationInputs } from './customer-context';
+import { getCustomerContext, getFreshRecommendationInputs } from './customer-context';
 import { effectiveRecommendationPreferences, rankPurchaseRecommendations } from './recommendation-personalization';
 
 const revision = z.number().int().nonnegative().safe();
@@ -27,10 +28,19 @@ export async function getCustomerRecommendationPreview(principal: Principal, cus
   if (!principal || principal.orgId !== 'northline' || principal.role !== 'operator' || principal.actorId !== 'operator_demo') {
     throw new AppError('UNAUTHORIZED', 'An Operator session is required for this preview.');
   }
-  if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) {
+  if (!operationalRuntimeEnabled() || !isDbConfigured()) {
     throw new AppError('NOT_CONFIGURED', 'Recommendation preview requires the configured local demo.');
   }
   const customer = id.parse(customerId);
+  if (hostedPilotEnabled()) {
+    const context = await getCustomerContext(principal, customer);
+    if (!context.customer.consented) throw new AppError('CONSENT_REQUIRED', 'Recommendation permission is required.');
+    return { customerId: customer, checkedAt: new Date().toISOString(), profileRevision: context.revision, brainRevision: null,
+      feedbackRevision: context.feedbackRevision ?? 0, preferences: {
+        styles: { values: context.customer.preferredStyles, source: 'profile' },
+        colors: { values: context.customer.preferredColors, source: 'profile' },
+      }, recommendations: context.recommendations };
+  }
   const parsed = snapshotSchema.safeParse(await rpc('ambassadors_local_recommendation_preview_get', {
     p_org: principal.orgId, p_actor: principal.actorId, p_customer: customer,
   }));
@@ -50,10 +60,10 @@ export async function getCustomerRecommendationPreview(principal: Principal, cus
 
 export function recommendationPreviewRequest(request: Request, customerId: Promise<string>) {
   return handle(request, async principal => {
-    if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) {
+    if (!operationalRuntimeEnabled() || !isDbConfigured()) {
       throw new AppError('NOT_CONFIGURED', 'Recommendation preview is supported only in the local demo.');
     }
-    assertLocalOutreachRequest(request);
+    if (!hostedPilotEnabled()) assertLocalOutreachRequest(request);
     const url = new URL(request.url);
     const expected = process.env.AMBASSADORS_APP_ORIGIN;
     const origin = request.headers.get('origin');

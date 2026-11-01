@@ -5,6 +5,7 @@ import { isDbConfigured, ORG_ID, rpc } from '../db';
 import { AppError } from '../errors';
 import { body } from '../http';
 import { getCustomer } from '../repositories/reads';
+import { isSupabaseAuthMode } from '../auth';
 import * as agents from './customer-agent';
 import { agentView, brainView, keyInput, taskInput, taskView, transitionInput } from './customer-agent-http';
 import { getCustomerOutreach } from './customer-outreach';
@@ -30,6 +31,7 @@ async function audit(staff: Principal, customer: Principal, path: string[], inpu
 }
 
 export async function staffAgentRequest(request: Request, staff: Principal, customerId: string, path: string[]) {
+  if (isSupabaseAuthMode()) throw new AppError('NOT_CONFIGURED', 'The trusted local staff-agent proxy is disabled in the hosted workspace. Use the source-grounded relationship workspace.');
   const principal = await staffCustomerPrincipal(staff, customerId);
   const suffix = path.join('/');
   if (request.method === 'GET') {

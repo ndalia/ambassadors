@@ -1,4 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
+
+// These business-flow fixtures run in the existing local workspace. Hosted bootstrap has separate coverage.
+vi.mock('../../src/lib/client/auth-session', async importOriginal => ({ ...await importOriginal<typeof import('../../src/lib/client/auth-session')>(), getAuthConfiguration: async () => ({ mode: 'local-demo', configured: true }) }));
 import { decideRecoveryOffer, getRecoveryCases, proposeRecoveryOffer, reportRecoveryCase, revokeRecoveryOffer } from '../../src/lib/api-client';
 import { getPortalRecoveryOffers, purchasePortalProduct, purchasePortalRecoveryOffer, type PortalPendingPurchase } from '../../src/lib/client/portal-api';
 import { customerRecoveryOffer as offer, recoveryConsent, recoveryDetail, recoveryOrder, recoveryProduct, errorResponse, okResponse } from './recovery-fixtures';

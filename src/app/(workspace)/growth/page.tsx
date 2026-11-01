@@ -13,7 +13,7 @@ const money = (cents: number) => new Intl.NumberFormat('en-US', { style: 'curren
 const time = (value: string) => new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 export default function GrowthWorkspace() {
-  const { persona, selectedCustomerId, selectCustomer, busy } = useDemoSession();
+  const { authMode, persona, selectedCustomerId, selectCustomer, busy } = useDemoSession();
   const [snapshot, setSnapshot] = useState<{ persona: string; value: SkincareOverview } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -77,9 +77,10 @@ export default function GrowthWorkspace() {
           <p className={styles.access}>{access.reason === 'VIP_EARLY_ACCESS' ? 'VIP early access active' : access.reason === 'PUBLIC_RELEASE' ? 'Public access active' : `Access begins ${time(access.publicReleaseAt)}`}</p>
           <ol className={styles.recommendations}>{recommendations.slice(0, 3).map(({ product, reason }, rank) => <li key={product.id}><span className={styles.rank}>{rank + 1}</span><div><strong>{product.name}</strong><span>{money(product.priceCents)}</span><p>{reason}</p></div></li>)}</ol>
           {customer.beauty && <small className={styles.source} title={'Source: ' + customer.beauty.source}>Profile updated {time(customer.beauty.updatedAt)}</small>}
-          <div className={styles.customerLinks}><button type="button" className={styles.textLink} disabled={busy} onClick={() => void selectCustomer(customer.id)}>{selectedCustomerId === customer.id ? 'Selected customer' : 'Select customer'} <ArrowRight size={13} /></button><a className={styles.textLink} href={'/shop/' + encodeURIComponent(customer.id)} target="_blank" rel="noreferrer">Storefront <ArrowUpRight size={13} /></a></div>
+          <div className={styles.customerLinks}><button type="button" className={styles.textLink} disabled={busy} onClick={() => void selectCustomer(customer.id)}>{selectedCustomerId === customer.id ? 'Selected customer' : 'Select customer'} <ArrowRight size={13} /></button>{authMode !== 'supabase' && <a className={styles.textLink} href={'/shop/' + encodeURIComponent(customer.id)} target="_blank" rel="noreferrer">Storefront <ArrowUpRight size={13} /></a>}</div>
         </article>)}</div>
-        {selected && <div className={styles.experience}><div><h3>Engage {selected.customer.name.split(' ')[0]}</h3><p>Send a personal edit to the customer’s connected Telegram chat. Their contact and messaging preferences apply.</p><Link href={'/customers/' + encodeURIComponent(selected.customer.id)} className={styles.textLink}>Customer relationship <ArrowRight size={13} /></Link></div><CustomerExperienceControl customerId={selected.customer.id} customerName={selected.customer.name} persona={persona} disabled={busy} onSelect={selectCustomer} /></div>}
+        {selected && authMode !== 'supabase' && <div className={styles.experience}><div><h3>Engage {selected.customer.name.split(' ')[0]}</h3><p>Send a personal edit to the customer’s connected Telegram chat. Their contact and messaging preferences apply.</p><Link href={'/customers/' + encodeURIComponent(selected.customer.id)} className={styles.textLink}>Customer relationship <ArrowRight size={13} /></Link></div><CustomerExperienceControl customerId={selected.customer.id} customerName={selected.customer.name} persona={persona} disabled={busy} onSelect={selectCustomer} /></div>}
+        {selected && authMode === 'supabase' && <p className="notice">Customer messaging is unavailable in this workspace. <Link href={'/customers/' + encodeURIComponent(selected.customer.id)}>Open the customer relationship →</Link></p>}
       </section>
       <section className={styles.section} aria-labelledby="outcomes-title">
         <header className={styles.sectionHeading}><div><h2 id="outcomes-title">Recorded outcomes</h2><p>Completed orders and reviewed workflow activity.</p></div><button type="button" className="button button-secondary" disabled={loading} onClick={() => setRefresh(value => value + 1)}>Refresh outcomes</button></header>

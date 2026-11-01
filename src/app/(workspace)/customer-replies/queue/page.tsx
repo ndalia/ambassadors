@@ -1,5 +1,5 @@
+'use client';
 import { CustomerReplyQueue } from '@/components/CustomerReplyQueue';
-
-export default function CustomerReplyQueuePage() {
-  return <CustomerReplyQueue />;
-}
+import { useDemoSession } from '@/components/DemoSessionProvider';
+import { HostedFeatureNotice } from '@/components/HostedFeatureNotice';
+export default function EntryPage() { const { authMode } = useDemoSession(); return authMode === 'supabase' ? <HostedFeatureNotice /> : <CustomerReplyQueue />; }
