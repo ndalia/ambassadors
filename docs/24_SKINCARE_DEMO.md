@@ -187,3 +187,8 @@ an actual backup video of the three-minute walkthrough. Browser tools available
 in this session supplied screenshots and interaction testing, but no recording
 capability. These are not represented as completed release gates. Public hosted
 access, real merchant onboarding and real payments remain separate milestones.
+
+GitHub's Ubuntu check exposed two preexisting test portability assumptions:
+`/private/tmp` and `/opt/homebrew/bin/python3`. The tests now use the operating
+system temporary directory and `python3` from PATH. All eight affected tests
+passed locally; the exact pushed head must also pass the Linux CI merge check.

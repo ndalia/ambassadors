@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { main, localOrigin } from '../../scripts/verify-local-agent-demo.mjs';
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 function existingSession() {
-  const dir = mkdtempSync('/private/tmp/ambassadors-session-fixture-'); dirs.push(dir);
+  const dir = mkdtempSync(join(tmpdir(), 'ambassadors-session-fixture-')); dirs.push(dir);
   const file = dir + '/cookie'; writeFileSync(file, 'fixture_cookie_not_a_real_session', { mode: 0o600 }); return file;
 }
 const task = '50000000-0000-4000-8000-000000000001';
