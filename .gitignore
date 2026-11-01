@@ -6,3 +6,5 @@
 output/dew-edit/
 node_modules/
 *.tsbuildinfo
+
+output/relationship-agent/

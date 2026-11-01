@@ -693,3 +693,5 @@ export type StockIngressDiagnostic = {
   httpStatus: 400;
 };
 export type StockIngressDiagnostics = { asOf: string; limit: 20; entries: StockIngressDiagnostic[] };
+
+export type { RelationshipObjectiveState, RelationshipObjective, RelationshipCareProposal, RelationshipBrain, RelationshipObjectiveWorkspace, RelationshipObjectiveReceipt, RelationshipObjectiveMutation, RelationshipObjectiveCommand } from './relationship-agent';

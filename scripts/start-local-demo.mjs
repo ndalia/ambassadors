@@ -164,6 +164,7 @@ try {
   install(readFileSync(`${root}/scripts/local-outreach-telegram.sql`, 'utf8'));
   install(readFileSync(`${root}/scripts/local-telegram-shopping.sql`, 'utf8'));
   install(readFileSync(`${root}/scripts/local-telegram-preferences.sql`, 'utf8'));
+  const relationshipAgentEnabled = localEnv.AMBASSADORS_RELATIONSHIP_AGENT_ENABLED === 'true';
   const durableWorkflowsEnabled = localEnv.AMBASSADORS_DURABLE_WORKFLOWS_ENABLED?.trim().toLowerCase() !== 'false';
   const recoveryOffersEnabled = localEnv.AMBASSADORS_RECOVERY_OFFERS_ENABLED?.trim().toLowerCase() !== 'false';
   install(composeLocalCheckoutInstall(root));
@@ -182,6 +183,7 @@ try {
   install(readFileSync(`${root}/scripts/local-workflow-proposal-decisions.sql`, 'utf8'));
   install(readFileSync(`${root}/scripts/local-workflow-proposal-activations.sql`, 'utf8'));
   install(readFileSync(`${root}/scripts/local-worker-health.sql`, 'utf8'));
+  install(readFileSync(`${root}/scripts/local-relationship-objectives.sql`, 'utf8'));
   const customerRepliesEnabled = localEnv.AMBASSADORS_CUSTOMER_REPLIES_ENABLED?.trim().toLowerCase() !== 'false';
   const operatorRepliesEnabled = customerRepliesEnabled && durableWorkflowsEnabled && localEnv.AMBASSADORS_LOCAL_TELEGRAM_ENABLED === 'true'
     && localEnv.AMBASSADORS_OPERATOR_REPLIES_ENABLED?.trim().toLowerCase() !== 'false';
@@ -212,7 +214,7 @@ try {
     const payload = Buffer.from(JSON.stringify({ role: 'service_role', exp: Math.floor(Date.now() / 1000) + 86400 })).toString('base64url');
     const unsigned = `${header}.${payload}`;
     const serviceToken = `${unsigned}.${createHmac('sha256', secret).update(unsigned).digest('base64url')}`;
-    const env = { ...localEnv, AMBASSADORS_AUTH_MODE: 'local', AMBASSADORS_LOCAL_DEMO: 'true', AMBASSADORS_CONTEXT_LAYER_ENABLED: 'true', AMBASSADORS_ZAPIER_CUSTOMER_UPDATES_ENABLED: String(zapierCustomerUpdatesEnabled), AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED: String(zapierOrderEventsEnabled), AMBASSADORS_ZAPIER_SHIPMENT_DELAYS_ENABLED: String(zapierShipmentDelaysEnabled), AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED: String(zapierCatalogUpdatesEnabled), AMBASSADORS_ZAPIER_STOCK_ADJUSTMENTS_ENABLED: String(zapierStockAdjustmentsEnabled), AMBASSADORS_DURABLE_WORKFLOWS_ENABLED: String(durableWorkflowsEnabled), AMBASSADORS_RECOVERY_OFFERS_ENABLED: String(recoveryOffersEnabled), AMBASSADORS_CUSTOMER_REPLIES_ENABLED: String(customerRepliesEnabled), AMBASSADORS_OPERATOR_REPLIES_ENABLED: String(operatorRepliesEnabled), AMBASSADORS_APP_ORIGIN: `http://127.0.0.1:${port}`, AMBASSADORS_SESSION_SECRET: randomBytes(48).toString('hex'), SUPABASE_URL: `http://127.0.0.1:${proxyPort}`, SUPABASE_SERVICE_ROLE_KEY: serviceToken, AMBASSADORS_AGENT_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_AGENT_CUSTOMER_ID: 'maya', AMBASSADORS_AGENT_EXPIRES_AT: new Date(Date.now() + 86400000).toISOString(), AMBASSADORS_AGENT_ALLOW_PURCHASES: 'false', AMBASSADORS_POSTGREST_PORT: postgrestPort, AMBASSADORS_PROXY_PORT: proxyPort, AMBASSADORS_DEMO_SCENARIO: scenario, AMBASSADORS_NEXT_DIST_DIR: nextDistDir, AMBASSADORS_TELEGRAM_WORKER_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_WORKFLOW_WORKER_TOKEN: randomBytes(48).toString('hex') };
+    const env = { ...localEnv, AMBASSADORS_AUTH_MODE: 'local', AMBASSADORS_LOCAL_DEMO: 'true', AMBASSADORS_CONTEXT_LAYER_ENABLED: 'true', AMBASSADORS_ZAPIER_CUSTOMER_UPDATES_ENABLED: String(zapierCustomerUpdatesEnabled), AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED: String(zapierOrderEventsEnabled), AMBASSADORS_ZAPIER_SHIPMENT_DELAYS_ENABLED: String(zapierShipmentDelaysEnabled), AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED: String(zapierCatalogUpdatesEnabled), AMBASSADORS_ZAPIER_STOCK_ADJUSTMENTS_ENABLED: String(zapierStockAdjustmentsEnabled), AMBASSADORS_DURABLE_WORKFLOWS_ENABLED: String(durableWorkflowsEnabled), AMBASSADORS_RELATIONSHIP_AGENT_ENABLED: String(relationshipAgentEnabled), AMBASSADORS_RELATIONSHIP_AGENT_WORKER_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_RECOVERY_OFFERS_ENABLED: String(recoveryOffersEnabled), AMBASSADORS_CUSTOMER_REPLIES_ENABLED: String(customerRepliesEnabled), AMBASSADORS_OPERATOR_REPLIES_ENABLED: String(operatorRepliesEnabled), AMBASSADORS_APP_ORIGIN: `http://127.0.0.1:${port}`, AMBASSADORS_SESSION_SECRET: randomBytes(48).toString('hex'), SUPABASE_URL: `http://127.0.0.1:${proxyPort}`, SUPABASE_SERVICE_ROLE_KEY: serviceToken, AMBASSADORS_AGENT_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_AGENT_CUSTOMER_ID: 'maya', AMBASSADORS_AGENT_EXPIRES_AT: new Date(Date.now() + 86400000).toISOString(), AMBASSADORS_AGENT_ALLOW_PURCHASES: 'false', AMBASSADORS_POSTGREST_PORT: postgrestPort, AMBASSADORS_PROXY_PORT: proxyPort, AMBASSADORS_DEMO_SCENARIO: scenario, AMBASSADORS_NEXT_DIST_DIR: nextDistDir, AMBASSADORS_TELEGRAM_WORKER_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_WORKFLOW_WORKER_TOKEN: randomBytes(48).toString('hex') };
     delete env.TELEGRAM_BOT_USERNAME;
     delete env.TELEGRAM_BOT_ID;
     if (telegramBot) Object.assign(env, { TELEGRAM_BOT_USERNAME: telegramBot.username, TELEGRAM_BOT_ID: telegramBot.botId });
@@ -227,6 +229,7 @@ try {
     launch(process.execPath, ['node_modules/next/dist/bin/next', ...(production ? ['start'] : ['dev', '--webpack']), '--hostname', '127.0.0.1', '--port', port], env);
     await waitFor(`http://127.0.0.1:${port}/api/health`);
     if (durableWorkflowsEnabled) launchWorkflowWorker(env);
+    if (relationshipAgentEnabled) launch(process.execPath, ['scripts/relationship-agent-worker.mjs'], env);
     if (env.AMBASSADORS_LOCAL_TELEGRAM_ENABLED === 'true' && env.TELEGRAM_BOT_TOKEN) {
       launch(process.execPath, ['scripts/telegram-poll.mjs'], env);
     }
