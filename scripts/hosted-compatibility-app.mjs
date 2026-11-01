@@ -59,12 +59,34 @@ try {
   denied(await request('/api/v1/portal/order-history', { headers: { 'x-user-id': 'maya', 'x-customer-id': 'maya' } }), 'headers_cannot_create_customer_session');
   denied(await request('/api/v1/auth/login', { body: { email: users.get('maya').email, password: randomUUID() } }), 'wrong_password_denied');
   const maya = await login('maya'); const operator = await login('operator_demo'); const manager = await login('manager_demo');
+  const customerSessions = new Map([['maya', maya]]);
+  const overviewReply = await request('/api/v1/demo/skincare/overview', { jar: operator }); const overview = overviewReply.result.data;
+  check(overviewReply.response.ok && overview?.brand?.name === 'Dew Edit' && overview.brand.fictional === true, 'staff_growth_loads_canonical_dew_edit');
+  check(overview.audience?.total === 12 && overview.audience.vip === 4 && overview.customers?.length === 12 && overview.campaign?.id === 'dew-drop', 'staff_growth_has_saved_twelve_customer_audience');
+  check(overview.audience.eligible === overview.customers.filter(item => item.access?.eligible).length && overview.customers.filter(item => item.customer.beauty?.vipEarlyAccess).length === 4, 'staff_audience_eligibility_matches_per_customer_rules');
+  report.scenario = { brand: overview.brand.name, campaignId: overview.campaign.id, audience: overview.audience };
   const customers = await request('/api/v1/portal/customers', { jar: maya }); check(customers.result.data?.length === 1 && customers.result.data[0].id === 'maya', 'storefront_exposes_only_owned_customer');
   for (const actor of ['jordan', 'priya', 'customer-00000000-0000-4000-8000-000000000004']) {
     const customerSession = await login(actor); const ownCustomers = await request('/api/v1/portal/customers', { jar: customerSession });
+    customerSessions.set(actor, customerSession);
     check(ownCustomers.result.data?.length === 1 && ownCustomers.result.data[0].id === actor, `server_owned_storefront_${actor}`);
     denied(await request('/api/v1/portal/customer?customerId=maya', { jar: customerSession }), `other_customer_cannot_open_maya_${actor}`);
   }
+  const independentSelections = [];
+  for (const actor of ['maya', 'jordan', 'priya', 'customer-00000000-0000-4000-8000-000000000004']) {
+    const jar = customerSessions.get(actor); const skincare = (await request('/api/v1/portal/skincare/context', { jar })).result.data;
+    check(skincare?.active === true && skincare.customerId === actor && skincare.brand?.name === 'Dew Edit' && skincare.campaign?.id === 'dew-drop', `owned_skincare_context_active_${actor}`);
+    const vip = actor === 'maya' || actor.endsWith('000000000004'); check(skincare.access?.vipEligible === vip && Number.isFinite(Date.parse(skincare.access.checkedAt)), `owned_vip_entitlement_${actor}`);
+    const checkedAt = Date.parse(skincare.access.checkedAt); const eligible = checkedAt >= Date.parse(skincare.campaign.publicReleaseAt) || vip && checkedAt >= Date.parse(skincare.campaign.earlyAccessAt);
+    check(skincare.access.eligible === eligible, `owned_release_window_${actor}`);
+    if (['maya', 'jordan', 'priya'].includes(actor)) {
+      const context = (await request('/api/v1/portal/customer', { jar })).result.data; const staff = overview.customers.find(item => item.customer.id === actor);
+      check(context?.customer?.id === actor && context.recommendations?.length >= 1 && context.recommendations.every(item => Number.isFinite(item.score) && typeof item.reason === 'string' && item.reason.length > 5), `independently_computed_recommendations_${actor}`);
+      const selection = context.recommendations.slice(0, 3).map(item => item.product.id);
+      check(JSON.stringify(selection) === JSON.stringify(staff.recommendations.map(item => item.product.id)), `staff_customer_recommendation_parity_${actor}`); independentSelections.push(selection.join(','));
+    }
+  }
+  check(new Set(independentSelections).size === 3, 'three_customer_recommendation_selections_are_distinct');
   const ownHistory = await request('/api/v1/portal/order-history', { jar: maya }); check(ownHistory.result.data?.customerId === 'maya' && Array.isArray(ownHistory.result.data.orders), 'owned_history_uses_server_customer');
   denied(await request('/api/v1/portal/customer?customerId=jordan', { jar: maya }), 'foreign_query_customer_denied');
   denied(await request('/api/v1/portal/customer?customerId=maya&customerId=jordan', { jar: maya }), 'duplicate_customer_query_denied');
@@ -72,6 +94,12 @@ try {
   denied(await request('/api/v1/portal/order-history', { jar: manager }), 'manager_cannot_impersonate_storefront_customer');
   denied(await request('/api/v1/customers/maya/agent/brain', { jar: operator }), 'hosted_staff_proxy_cannot_read_private_agent_memory');
   const catalog = await request('/api/v1/portal/catalog', { jar: maya }); const product = catalog.result.data?.[0]; check(product?.id && Number.isInteger(product.priceCents), 'owned_catalog_available');
+  check(catalog.result.data.length === 8 && catalog.result.data.every(item => item.beauty && /^dew-[a-z-]+$/.test(item.id)), 'canonical_catalog_has_eight_skincare_products');
+  report.images = await Promise.all(catalog.result.data.map(async item => {
+    const image = await fetch(new URL(`/ui/dew-edit/${item.id}.png`, origin), { redirect: 'error', signal: AbortSignal.timeout(20000) }); const bytes = Buffer.from(await image.arrayBuffer());
+    check(image.status === 200 && image.headers.get('content-type')?.startsWith('image/png') && bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a', `canonical_product_image_${item.id}`);
+    return { productId: item.id, status: image.status, bytes: bytes.length };
+  }));
   denied(await request('/api/v1/portal/consents', { jar: maya, body: { customerId: 'jordan', productId: product.id, maxPriceCents: product.priceCents, idempotencyKey: 'compat-foreign-' + randomUUID() } }), 'foreign_body_customer_denied_before_consent');
   denied(await request('/api/v1/portal/consents', { jar: maya, headers: { origin: 'https://untrusted.example' }, body: { productId: product.id, maxPriceCents: product.priceCents, idempotencyKey: 'compat-csrf-' + randomUUID() } }), 'cross_origin_mutation_denied');
   denied(await request('/api/v1/portal/orders', { jar: maya, body: { productId: product.id, qty: 1, authorizationToken: randomUUID(), idempotencyKey: 'compat-no-consent-' + randomUUID() } }), 'purchase_without_fresh_consent_denied');

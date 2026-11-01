@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Customer, Product } from '../../src/contracts';
 import type { Principal } from '../../src/server/auth';
 import { getSkincareContext, getSkincareOverview } from '../../src/server/skincare-demo';
@@ -12,9 +12,10 @@ const customer: Customer = { id: 'maya', name: 'Maya', segment: 'loyal', preferr
 const product: Product = { id: 'dew-lip-drop', name: 'Drop', category: 'Lip care', color: 'clear', tags: [], priceCents: 2400, isSale: false, imageHint: '',
  beauty: { routineStep: 'lip', benefits: ['lip-care'], features: ['glossy'], launch: { campaignId: 'dew-drop', earlyAccessAt: new Date(Date.now()-60000).toISOString(), publicReleaseAt: new Date(Date.now()+60000).toISOString() } } };
 beforeEach(() => {
- vi.clearAllMocks(); process.env.AMBASSADORS_AUTH_MODE='local'; process.env.AMBASSADORS_LOCAL_DEMO='true'; process.env.AMBASSADORS_DEMO_SCENARIO='skincare';
+ vi.clearAllMocks(); vi.stubEnv('AMBASSADORS_AUTH_MODE','local'); vi.stubEnv('AMBASSADORS_LOCAL_DEMO','true'); vi.stubEnv('AMBASSADORS_DEMO_SCENARIO','skincare'); vi.stubEnv('AMBASSADORS_HOSTED_PILOT_ENABLED','false');
  mocks.customer.mockResolvedValue(customer); mocks.catalog.mockResolvedValue([product]);
 });
+afterEach(() => vi.unstubAllEnvs());
 describe('skincare context access', () => {
  it('derives a customer selection from its authenticated principal', async () => {
   expect(await getSkincareContext(principal)).toMatchObject({ active: true, customerId: 'maya', access: { eligible: true } });
@@ -36,5 +37,44 @@ describe('skincare context access', () => {
  it('does not fabricate a context when the launch data is missing', async () => {
   mocks.catalog.mockResolvedValue([]);
   await expect(getSkincareContext(principal)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+ });
+});
+
+describe('hosted persisted Dew Edit scenario', () => {
+ const staff: Principal = { orgId: 'northline', actorId: 'operator_demo', role: 'operator', expiresAt: Date.now()+60000 };
+ function hosted() {
+  vi.stubEnv('AMBASSADORS_AUTH_MODE','supabase'); vi.stubEnv('AMBASSADORS_LOCAL_DEMO','false');
+  vi.stubEnv('AMBASSADORS_HOSTED_PILOT_ENABLED','true'); vi.stubEnv('AMBASSADORS_APP_ORIGIN','https://invited.example.test');
+  vi.stubEnv('AMBASSADORS_DEMO_SCENARIO','');
+ }
+ it('serves owned active context and VIP access without the local scenario flag', async () => {
+  hosted();
+  expect(await getSkincareContext(principal)).toMatchObject({ active: true, customerId: 'maya', brand: { name: 'Dew Edit' }, campaign: { id: 'dew-drop' }, access: { eligible: true, reason: 'VIP_EARLY_ACCESS' } });
+ });
+ it('computes the saved 12-customer audience and three distinct canonical previews', async () => {
+  hosted();
+  const audience: Customer[] = Array.from({ length: 12 }, (_, index) => ({ ...customer, id: index===0 ? 'maya' : index===1 ? 'jordan' : index===2 ? 'priya' : `saved-customer-${index}`, segment: index>=8 ? 'new' : 'loyal', beauty: { ...beauty, vipEarlyAccess: index<4 } }));
+  mocks.customers.mockResolvedValue(audience);
+  mocks.rpc.mockResolvedValue({ scenarioStartedAt: new Date().toISOString(), outcomes: { seedHistoryOrders: 2, completedOrders: 0, revenueCents: 0, resolvedCases: 0, playbookReuses: 0, receipts: [] } });
+  mocks.context.mockImplementation(async (_principal, customerId) => ({ recommendations: [{ product: { ...product, id: `canonical-pick-${customerId}` }, score: 20, reason: `Saved preferences for ${customerId}.` }] }));
+  const value = await getSkincareOverview(staff);
+  expect(value.audience).toEqual({ total: 12, vip: 4, new: 4, returning: 4, eligible: 4 });
+  expect(value.customers.slice(0,3).map(row => row.recommendations[0]?.product.id)).toEqual(['canonical-pick-maya','canonical-pick-jordan','canonical-pick-priya']);
+  expect(mocks.rpc).toHaveBeenCalledWith('ambassadors_skincare_state', { p_org: 'northline', p_actor: 'operator_demo' });
+ });
+ it('does not invent a hosted launch when canonical catalog or persisted scenario is missing', async () => {
+  hosted(); mocks.catalog.mockResolvedValue([]);
+  expect(await getSkincareContext(principal)).toMatchObject({ active: false, campaign: null, access: null });
+  await expect(getSkincareOverview(staff)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+  expect(mocks.customers).not.toHaveBeenCalled();
+  mocks.catalog.mockResolvedValue([product]); mocks.rpc.mockRejectedValue({ code: 'NOT_CONFIGURED' });
+  await expect(getSkincareOverview(staff)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+  expect(mocks.customers).not.toHaveBeenCalled();
+ });
+ it('preserves customer ownership and staff-only overview in hosted mode', async () => {
+  hosted();
+  await expect(getSkincareContext(principal, 'jordan')).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+  await expect(getSkincareOverview(principal)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+  expect(mocks.catalog).not.toHaveBeenCalled();
  });
 });
