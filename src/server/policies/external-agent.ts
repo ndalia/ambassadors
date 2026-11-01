@@ -3,6 +3,8 @@ import { AppError } from '../errors';
 import { rpc } from '../db';
 import { getHostedAppOrigin } from '../hosted-auth';
 import { isSupabaseAuthMode } from '../auth';
+import { enforceHostedRateLimit } from '../hosted-rate-limit';
+import { hostedPilotSelected } from '../runtime';
 
 export type ExternalAgentPrincipal = {
   actorId: 'personal_agent_demo';
@@ -14,6 +16,8 @@ export type ExternalAgentPrincipal = {
 
 export async function resolveExternalAgent(request: Request): Promise<ExternalAgentPrincipal> {
   if (!isSupabaseAuthMode()) return requireExternalAgent(request);
+  if (hostedPilotSelected()) throw new AppError('NOT_CONFIGURED', 'External-agent transports are disabled in this invited hosted pilot.');
+  await enforceHostedRateLimit('agent');
   const origin = request.headers.get('origin');
   if (origin && origin !== getHostedAppOrigin()) throw new AppError('UNAUTHORIZED', 'Cross-origin agent requests are not allowed.');
   const token = request.headers.get('authorization')?.match(/^Bearer (amb_[a-f0-9]{64})$/)?.[1];

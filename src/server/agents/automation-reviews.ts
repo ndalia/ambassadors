@@ -1,3 +1,4 @@
+import { operationalRuntimeEnabled } from '../runtime';
 import { z } from 'zod';
 import type { AutomationReviewFilter, AutomationReviewItem, AutomationReviewList, AutomationReviewReceipt, AutomationSourceKind } from '../../contracts';
 import type { Principal } from '../auth';
@@ -28,7 +29,7 @@ const item = z.object({ sourceKind: automationSourceKind, sourceId: z.uuid(), so
 const list = z.object({ customerId: id.nullable(), filter: automationReviewFilter, counts: z.object({ needsReview: z.number().int().nonnegative().safe(), reviewedAttention: z.number().int().nonnegative().safe(), activity: z.number().int().nonnegative().safe(), blockedRequests: z.number().int().nonnegative().safe().optional() }),
   total: z.number().int().nonnegative().safe(), limit: z.literal(50), items: z.array(item).max(50) });
 function access(principal: Principal, mutation = false) {
-  if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Automation reviews require the local workspace.');
+  if (!operationalRuntimeEnabled() || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Automation reviews require the local workspace.');
   if (!principal || principal.orgId !== ORG_ID || !['operator', 'manager'].includes(principal.role) || (mutation && principal.role !== 'manager')) throw new AppError('UNAUTHORIZED', 'The automation review is outside this session.');
 }
 function verify<T>(schema: z.ZodType<T>, value: unknown): T { const parsed = schema.safeParse(value); if (!parsed.success) throw new AppError('INTERNAL_ERROR', 'The automation review could not be verified.'); return parsed.data; }

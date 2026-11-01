@@ -1,3 +1,4 @@
+import { operationalRuntimeEnabled } from '../runtime';
 import { z } from 'zod';
 import type { FulfillmentApproval, FulfillmentApprovalList, FulfillmentApprovalReceipt } from '../../contracts';
 import type { Principal } from '../auth';
@@ -24,7 +25,7 @@ function access(principal: Principal, expectedCustomerId?: string): void {
     : principal.role !== 'customer' || principal.customerId !== expectedCustomerId || principal.actorId !== expectedCustomerId)) {
     throw new AppError('UNAUTHORIZED', 'The fulfillment approval is outside this session.');
   }
-  if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) {
+  if (!operationalRuntimeEnabled() || !isDbConfigured()) {
     throw new AppError('NOT_CONFIGURED', 'Fulfillment approvals require the configured local database.');
   }
 }

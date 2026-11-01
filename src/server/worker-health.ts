@@ -1,3 +1,4 @@
+import { operationalRuntimeEnabled } from './runtime';
 import { z } from 'zod';
 import type { WorkerHealth } from '../contracts';
 import type { Principal } from './auth';
@@ -42,7 +43,7 @@ const snapshot = z.object({ asOf:timestamp, databaseEnabled:z.boolean(), lastSee
     return !latest||latest.observedAt===value.lastDispatch?.observedAt;
   });
 function localStorage() {
-  if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) throw new AppError('NOT_CONFIGURED','Worker health requires the configured local database.');
+  if (!operationalRuntimeEnabled() || !isDbConfigured()) throw new AppError('NOT_CONFIGURED','Worker health requires the configured local database.');
 }
 export async function recordWorkerHeartbeat(input:z.infer<typeof heartbeatInput>) {
   localStorage();

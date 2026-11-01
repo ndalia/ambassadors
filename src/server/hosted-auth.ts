@@ -38,7 +38,7 @@ type VerifiedToken = {
 };
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const customerActors = new Set(['maya', 'jordan', 'priya']);
+
 const staffActors: Record<string, Role> = { operator_demo: 'operator', manager_demo: 'manager' };
 
 function requireSupabaseMode(): void {
@@ -128,15 +128,15 @@ async function verifyToken(accessToken: string, client = authClient()): Promise<
 
 function principalFromBinding(binding: AuthBinding, expiresAt: number): Principal {
   const role = binding.role;
-  if (binding.org_id !== 'northline' || !binding.actor_id) throw new AppError('UNAUTHORIZED', 'This account is not authorized for Northline.');
+  if (binding.org_id !== 'northline' || !binding.actor_id) throw new AppError('UNAUTHORIZED', 'This account is not authorized for this workspace.');
 
-  if (role === 'customer' && customerActors.has(binding.actor_id) && binding.customer_id === binding.actor_id) {
+  if (role === 'customer' && binding.actor_id.length <= 120 && binding.customer_id === binding.actor_id) {
     return { actorId: binding.actor_id, role, customerId: binding.customer_id, orgId: 'northline', expiresAt };
   }
   if ((role === 'operator' || role === 'manager') && staffActors[binding.actor_id] === role && binding.customer_id === null) {
     return { actorId: binding.actor_id, role, orgId: 'northline', expiresAt };
   }
-  throw new AppError('UNAUTHORIZED', 'This account is not authorized for Northline.');
+  throw new AppError('UNAUTHORIZED', 'This account is not authorized for this workspace.');
 }
 
 async function principalForToken(accessToken: string, client = authClient()): Promise<Principal> {
@@ -145,7 +145,7 @@ async function principalForToken(accessToken: string, client = authClient()): Pr
     p_auth_user_id: verified.userId,
     p_session_id: verified.sessionId,
   });
-  if (!Array.isArray(rows) || rows.length !== 1) throw new AppError('UNAUTHORIZED', 'This account has no active Northline authorization.');
+  if (!Array.isArray(rows) || rows.length !== 1) throw new AppError('UNAUTHORIZED', 'This account has no active workspace authorization.');
   return principalFromBinding(rows[0], verified.expiresAt);
 }
 

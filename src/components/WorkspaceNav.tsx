@@ -7,10 +7,10 @@ import { useDemoSession } from '@/components/DemoSessionProvider';
 
 export function WorkspaceNav() {
   const pathname = usePathname();
-  const { selectedCustomerId, workspaceRole, customers: audience } = useDemoSession();
+  const { authMode, selectedCustomerId, workspaceRole, customers: audience } = useDemoSession();
   const customers = { href: '/customers', label: 'Customers', icon: ContactRound };
   const conversations = { href: '/agent-lab', label: 'Conversations', icon: MessagesSquare };
-  const workflows = { href: '/workflows', label: 'Workflows', icon: Workflow };
+  const workflows = { href: '/workflows', label: authMode === 'supabase' ? 'Recovery' : 'Workflows', icon: Workflow };
   const replies = { href: '/customer-replies', label: 'Customer replies', icon: Inbox };
   const catalog = { href: '/catalog', label: 'Catalog', icon: Layers3 };
   const campaigns = { href: '/campaigns/queued', label: 'Campaigns', icon: Megaphone };
@@ -18,10 +18,11 @@ export function WorkspaceNav() {
   const outcomes = { href: '/dashboard', label: 'Team outcomes', icon: ChartNoAxesCombined };
   const growth = { href: '/growth', label: 'Growth', icon: Megaphone };
   const growthLinks = audience?.some(customer => customer.beauty) ? [growth] : [];
-  const links = workspaceRole === 'manager' ? [
+  const roleLinks = workspaceRole === 'manager' ? [
     ...growthLinks, { href: '/approvals', label: 'Approvals', icon: CheckCheck }, workflows,
     intelligence,
     outcomes, campaigns, customers, catalog, conversations, replies,
   ] : [...growthLinks, conversations, replies, customers, campaigns, { href: '/operator', label: 'Exception inbox', icon: LifeBuoy }, workflows, intelligence, catalog, outcomes];
-  return <nav aria-label="Workspace">{links.map(({ href, label, icon: Icon }) => <Link key={href} href={href} aria-current={pathname === href || href === '/customers' && pathname.startsWith('/customers/') ? 'page' : undefined}><Icon size={17} />{label}</Link>)}<a className="storefront-nav-link" href={'/shop/' + encodeURIComponent(selectedCustomerId)} target="_blank" rel="noreferrer"><ShoppingBag size={17} />Open storefront<ArrowUpRight size={13} /></a></nav>;
+  const links = authMode === 'supabase' ? roleLinks.filter(link => !['/agent-lab', '/customer-replies', '/campaigns/queued'].includes(link.href) && !(link.href === '/workflows' && workspaceRole === 'manager')) : roleLinks;
+  return <nav aria-label="Workspace">{links.map(({ href, label, icon: Icon }) => <Link key={href} href={href} aria-current={pathname === href || href === '/customers' && pathname.startsWith('/customers/') ? 'page' : undefined}><Icon size={17} />{label}</Link>)}{authMode !== 'supabase' && <a className="storefront-nav-link" href={'/shop/' + encodeURIComponent(selectedCustomerId)} target="_blank" rel="noreferrer"><ShoppingBag size={17} />Open storefront<ArrowUpRight size={13} /></a>}</nav>;
 }

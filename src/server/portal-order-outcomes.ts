@@ -1,3 +1,4 @@
+import { operationalRuntimeEnabled } from './runtime';
 import { z } from 'zod';
 import type { PortalOrderRequestOutcome } from '../contracts';
 import type { Principal } from './auth';
@@ -14,7 +15,7 @@ const outcome = z.object({ customerId: id, productId: id, orderKey: idempotencyK
   current: z.object({ orderId: z.uuid(), runId: z.uuid(), state, totalCents: total, receipt: receipt.nullable() }).nullable() });
 
 async function portalOrderOutcome(principal: Principal, productId: string, orderKey: string, close: boolean): Promise<PortalOrderRequestOutcome> {
-  if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Saved order outcomes require the configured local database.');
+  if (!operationalRuntimeEnabled() || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Saved order outcomes require the configured local database.');
   if (!principal || principal.orgId !== ORG_ID || principal.role !== 'customer' || !principal.customerId || principal.actorId !== principal.customerId) throw new AppError('UNAUTHORIZED', 'A customer storefront session is required.');
   const product = id.parse(productId); const key = idempotencyKey.parse(orderKey);
   const parsed = outcome.safeParse(await rpc(close ? 'ambassadors_local_portal_order_close' : 'ambassadors_local_portal_order_outcome', { p_org: ORG_ID, p_customer: principal.customerId, p_product: product, p_key: key }));

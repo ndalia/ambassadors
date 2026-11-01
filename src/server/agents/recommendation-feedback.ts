@@ -1,3 +1,4 @@
+import { operationalRuntimeEnabled } from '../runtime';
 import { z } from 'zod';
 import type { RecommendationFeedbackWorkspace } from '../../contracts';
 import type { Principal } from '../auth';
@@ -18,7 +19,7 @@ function access(principal: Principal, customer: string, mutation = false) {
   if (!principal || principal.orgId !== ORG_ID || (principal.role === 'customer'
     ? principal.customerId !== customer || principal.actorId !== customer
     : mutation || !['operator', 'manager'].includes(principal.role))) throw new AppError('UNAUTHORIZED', 'This recommendation feedback is outside your session.');
-  if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) {
+  if (!operationalRuntimeEnabled() || !isDbConfigured()) {
     throw new AppError('NOT_CONFIGURED', 'Recommendation feedback requires the configured local database.');
   }
 }
@@ -39,7 +40,7 @@ export async function getExternalAgentRecommendationFeedback(principal: External
   if (!principal || principal.orgId !== ORG_ID || principal.actorId !== 'personal_agent_demo' || !id.safeParse(principal.customerId).success) {
     throw new AppError('UNAUTHORIZED', 'This recommendation feedback is outside the delegated customer scope.');
   }
-  if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) {
+  if (!operationalRuntimeEnabled() || !isDbConfigured()) {
     throw new AppError('NOT_CONFIGURED', 'Recommendation feedback requires the configured local database.');
   }
   return view(await rpc('ambassadors_local_a2a_feedback_get', { p_org: principal.orgId, p_customer: principal.customerId }), principal.customerId);

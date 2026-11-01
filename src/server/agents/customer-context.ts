@@ -1,3 +1,4 @@
+import { operationalRuntimeEnabled } from '../runtime';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { beautyPreferencePatch } from '../beauty-validation';
@@ -44,10 +45,10 @@ export async function getCustomerRecommendationSnapshot(principal: Principal, cu
   const allInventory = await getCatalogWithStock();
   const feedback = await getRecommendationFeedback(principal, customerId);
   const feedbackSignals = recommendationFeedbackSignals(feedback, allInventory);
-  const merchant = process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true'
+  const merchant = operationalRuntimeEnabled()
     ? merchantHistoryRows(await getMerchantOrderHistory(principal, customerId)) : [];
   const purchaseHistory = [...(saved.purchaseHistory ?? []), ...merchant].sort((a, b) => Date.parse(b.purchasedAt) - Date.parse(a.purchasedAt) || a.orderId.localeCompare(b.orderId));
-  const recommendations = rankPurchaseRecommendations(saved.customer, purchaseHistory, allInventory, feedbackSignals).entries;
+  const recommendations = saved.customer.consented ? rankPurchaseRecommendations(saved.customer, purchaseHistory, allInventory, feedbackSignals).entries : [];
   const context: CustomerContextView = { ...saved, purchaseHistory, messagePreference: saved.messagePreference ?? 'proactive',
     feedbackRevision: feedback.revision, recommendations };
   return { context, inventory: allInventory, feedback: feedbackSignals };
@@ -55,7 +56,7 @@ export async function getCustomerRecommendationSnapshot(principal: Principal, cu
 
 function recommendationContextEnabled() {
   return process.env.AMBASSADORS_CONTEXT_LAYER_ENABLED === 'true'
-    && process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true';
+    && operationalRuntimeEnabled();
 }
 
 export async function getFreshRecommendationInputs(principal: Principal, customerId: string, savedHistory?: CustomerContextView['purchaseHistory']) {
@@ -65,7 +66,7 @@ export async function getFreshRecommendationInputs(principal: Principal, custome
       feedbackRevision: snapshot.context.feedbackRevision };
   }
   const inventory = await getCatalogWithStock();
-  const local = process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true';
+  const local = operationalRuntimeEnabled();
   const feedback = local ? await getRecommendationFeedback(principal, customerId) : null;
   const merchant = local ? merchantHistoryRows(await getMerchantOrderHistory(principal, customerId)) : [];
   const history = [...(recommendationContextEnabled() ? savedHistory ?? [] : []), ...merchant]

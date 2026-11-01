@@ -1,3 +1,4 @@
+import { operationalRuntimeEnabled } from '../runtime';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { CustomerContextView, MerchantOrderFact, ZapierOrderEventReceipt, ZapierOrderSource } from '../../contracts';
@@ -36,7 +37,7 @@ export async function ingestZapierOrderEvent(input: z.infer<typeof zapierOrderEv
   return result;
 }
 export async function getMerchantOrderHistory(principal: Principal, customerId: string): Promise<MerchantOrderFact[]> {
-  if (!local() || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Merchant order history is unavailable.');
+  if (!operationalRuntimeEnabled() || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Merchant order history is unavailable.');
   if (!principal || principal.orgId !== ORG_ID || (principal.role === 'customer' ? principal.customerId !== customerId || principal.actorId !== customerId : !['operator', 'manager'].includes(principal.role))) throw new AppError('UNAUTHORIZED', 'The merchant order history is outside this session.');
   const result = verify(z.array(merchantOrderFactSchema), await rpc('ambassadors_local_merchant_order_history', { p_org: ORG_ID, p_actor: principal.actorId, p_customer: customerId }));
   if (result.some(item => item.customerId !== customerId)) throw new AppError('INTERNAL_ERROR', 'The merchant order history could not be verified.');

@@ -1,6 +1,9 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
+
+// These business-flow fixtures run in the existing local workspace. Hosted bootstrap has separate coverage.
+vi.mock('../../src/lib/client/auth-session', async importOriginal => ({ ...await importOriginal<typeof import('../../src/lib/client/auth-session')>(), getAuthConfiguration: async () => ({ mode: 'local-demo', configured: true }) }));
 import { getPortalTelegramConnection, issuePortalTelegramLink, confirmPortalTelegramLink, revokePortalTelegramContact, updatePortalTelegramPurpose } from '../../src/lib/client/portal-api';
 import { TelegramConnectionPanel, shouldPollTelegramConnection, telegramConnectionActionKey, telegramConnectionStage } from '../../src/components/TelegramConnectionPanel';
 import type { TelegramConnectionWorkspace } from '../../src/contracts';

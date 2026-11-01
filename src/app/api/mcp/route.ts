@@ -20,8 +20,8 @@ async function route(request: Request): Promise<Response> {
   } catch (error) {
     const typed = error instanceof AppError ? error : new AppError('INTERNAL_ERROR', 'MCP request could not complete.');
     return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32000, message: typed.message, data: { code: typed.code } } }, {
-      status: typed.code === 'NOT_CONFIGURED' ? 503 : typed.code === 'UNAUTHORIZED' ? 401 : 500,
-      headers: { 'Cache-Control': 'no-store', ...(typed.code === 'UNAUTHORIZED' ? { 'WWW-Authenticate': 'Bearer' } : {}) },
+      status: typed.code === 'RATE_LIMITED' ? 429 : typed.code === 'NOT_CONFIGURED' ? 503 : typed.code === 'UNAUTHORIZED' ? 401 : 500,
+      headers: { 'Cache-Control': 'no-store', ...(typed.code === 'RATE_LIMITED' ? { 'Retry-After': String((typed.details as { retryAfterSeconds: number }).retryAfterSeconds) } : {}), ...(typed.code === 'UNAUTHORIZED' ? { 'WWW-Authenticate': 'Bearer' } : {}) },
     });
   }
 }

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, BrainCircuit, Check, Play, RefreshCw } from 'lucide-react';
+import { HostedFeatureNotice } from '@/components/HostedFeatureNotice';
 import { PageTitle } from '@/components/PageTitle';
 import { TelegramFeedbackRefreshStatus } from '@/components/TelegramFeedbackRefreshStatus';
 import { TelegramDeliveryPanel } from '@/components/TelegramDeliveryPanel';
@@ -26,6 +27,10 @@ import type { CustomerExperience, CustomerOutreachDraft, CustomerTaskReasoning, 
 const TASK_KEY = 'ambassadors.agentTask.';
 
 export default function AgentLab() {
+  const { authMode } = useDemoSession();
+  return authMode === 'supabase' ? <HostedFeatureNotice title="Conversations" description="Messaging, Agent Lab and external-agent access are unavailable in this invited workspace." /> : <LocalAgentLab />;
+}
+function LocalAgentLab() {
   const { persona, selectedCustomerId, customers: workspaceCustomers, selectCustomer, busy: switching } = useDemoSession();
   const customerId = selectedCustomerId || null;
   const agentScope = isStaffPersona(persona) ? selectedCustomerId : undefined;

@@ -7,7 +7,7 @@ import Dashboard from '../../src/app/(workspace)/dashboard/page';
 import { getRelationshipOutcomes } from '../../src/lib/api-client';
 import type { RelationshipOutcomes } from '../../src/contracts';
 
-const session = vi.hoisted(() => ({ persona: 'operator_demo' as string | null, selectCustomer: vi.fn() }));
+const session = vi.hoisted(() => ({ authMode: 'local-demo', persona: 'operator_demo' as string | null, selectCustomer: vi.fn() }));
 const navigation = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('../../src/components/DemoSessionProvider', () => ({ useDemoSession: () => session }));
 vi.mock('next/navigation', () => ({ useRouter: () => navigation }));
@@ -25,7 +25,7 @@ let container: HTMLDivElement;
 function button(label: string) { const found = Array.from(container.querySelectorAll('button')).find((node) => node.textContent === label); if (!found) throw new Error('Missing ' + label + '\n' + container.textContent); return found; }
 async function click(label: string) { await act(async () => button(label).click()); }
 function renderPanel() { return createElement(RelationshipOperations, { key: session.persona }); }
-beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); session.persona = 'operator_demo'; session.selectCustomer.mockReset().mockResolvedValue(true); navigation.push.mockReset(); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); });
+beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); session.authMode = 'local-demo'; session.persona = 'operator_demo'; session.selectCustomer.mockReset().mockResolvedValue(true); navigation.push.mockReset(); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it('reads the authenticated workspace projection without writing or exposing integration credentials', async () => {
@@ -84,4 +84,21 @@ it('keeps manager-reviewed uncertainty visible separately from actionable review
   vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => ok({ ...outcomes, support: { ...outcomes.support, operatorRepliesAccepted: 0 }, backlog: { unresolvedReplies: 0, pendingResponses: 0, responseAttention: 0, acknowledgedResponseUncertainty: 2, pendingRecoveryApprovals: 0, fulfillmentCases: 0 }, attention: [] })));
   await act(async () => root.render(renderPanel()));
   expect(container.textContent).toContain('Response outcomes needing review0'); expect(container.textContent).toContain('Reviewed · send outcome still unknown2'); expect(container.textContent).toContain('Operator responses accepted0'); expect(container.textContent).toContain('No attention items are recorded.');
+});
+
+it('keeps hosted care actions available while hiding excluded messaging and worker links', async () => {
+  session.authMode = 'supabase';
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(async (path: string) => {
+    if (path === '/api/v1/outcomes') return ok(outcomes);
+    if (path === '/api/v1/dashboard') return ok({ totalRequests: 1, completedOutcomes: 1, orders: 1, escalations: 0, operatorMinutes: 0, automatedPlaybookReuses: 0, a2aRequests: 0, topFailureCodes: [], dataMode: 'live_demo' });
+    return ok([]);
+  }));
+  await act(async () => root.render(createElement(Dashboard)));
+  expect(container.querySelector('a[href="/customer-replies/queue"]')).toBeNull();
+  expect(container.querySelector('a[href="/workflows#worker-health"]')).toBeNull();
+  expect(container.textContent).not.toContain('Completed A2A exchanges');
+  expect(Array.from(container.querySelectorAll('button')).some(item => item.textContent === 'Review response')).toBe(false);
+  expect(Array.from(container.querySelectorAll('button')).some(item => item.textContent === 'Open reply')).toBe(false);
+  await click('Review offer'); expect(navigation.push).toHaveBeenLastCalledWith('/approvals');
+  await click('Open case'); expect(navigation.push).toHaveBeenLastCalledWith('/operator?caseId=case-1');
 });

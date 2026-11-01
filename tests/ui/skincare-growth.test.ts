@@ -5,9 +5,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import GrowthWorkspace from '../../src/app/(workspace)/growth/page';
 import type { SkincareOverview } from '../../src/contracts';
 
-const api = vi.hoisted(() => ({ getSkincareOverview: vi.fn(), persona: 'operator_demo' as string | null, selectedCustomerId: 'maya', selectCustomer: vi.fn() }));
+const api = vi.hoisted(() => ({ getSkincareOverview: vi.fn(), persona: 'operator_demo' as string | null, authMode: 'local-demo', selectedCustomerId: 'maya', selectCustomer: vi.fn() }));
 vi.mock('../../src/lib/api-client', () => ({ getSkincareOverview: api.getSkincareOverview, errorMessage: (error: Error) => error.message }));
-vi.mock('../../src/components/DemoSessionProvider', () => ({ useDemoSession: () => ({ persona: api.persona, selectedCustomerId: api.selectedCustomerId, selectCustomer: api.selectCustomer, busy: false }) }));
+vi.mock('../../src/components/DemoSessionProvider', () => ({ useDemoSession: () => ({ authMode: api.authMode, persona: api.persona, selectedCustomerId: api.selectedCustomerId, selectCustomer: api.selectCustomer, busy: false }) }));
 vi.mock('../../src/components/CustomerExperienceControl', () => ({ CustomerExperienceControl: ({ customerId }: { customerId: string }) => createElement('button', { 'data-customer': customerId }, 'Start customer experience') }));
 vi.mock('next/link', () => ({ default: ({ children, ...props }: { children: React.ReactNode }) => createElement('a', props, children) }));
 const stamp = '2026-10-31T19:00:00Z';
@@ -16,7 +16,7 @@ function overview(): SkincareOverview {
 }
 let root: Root, container: HTMLDivElement;
 async function render() { await act(async () => root.render(createElement(GrowthWorkspace))); }
-beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); api.persona = 'operator_demo'; api.selectedCustomerId = 'maya'; api.getSkincareOverview.mockReset(); api.selectCustomer.mockReset().mockImplementation(async id => { api.selectedCustomerId = id; return true; }); api.getSkincareOverview.mockResolvedValue({ data: overview(), dataMode: 'live_demo' }); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); });
+beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); api.persona = 'operator_demo'; api.authMode = 'local-demo'; api.selectedCustomerId = 'maya'; api.getSkincareOverview.mockReset(); api.selectCustomer.mockReset().mockImplementation(async id => { api.selectedCustomerId = id; return true; }); api.getSkincareOverview.mockResolvedValue({ data: overview(), dataMode: 'live_demo' }); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 it('shows actual audience, distinct routine context and receipt-backed outcomes separately from seed history', async () => {
   await render();
@@ -46,4 +46,8 @@ it('selects any audience member for a preview and routes the engagement action t
   await act(async () => { select.value = 'noor'; select.dispatchEvent(new Event('change', { bubbles: true })); });
   expect(api.selectCustomer).toHaveBeenCalledWith('noor'); expect(container.querySelector('select[aria-label="Customer preview 1"]')?.closest('article')?.textContent).toContain('Travel Hydration'); expect(container.querySelector('[data-customer="noor"]')).not.toBeNull();
   expect(Array.from(select.options).find(option => option.value === 'jordan')?.disabled).toBe(true);
+});
+
+it('keeps hosted recommendations visible without a customer impersonation or messaging action', async () => {
+  api.authMode = 'supabase'; await render(); expect(container.querySelector('[data-customer]')).toBeNull(); expect(container.querySelector('a[href^="/shop/"]')).toBeNull(); expect(container.textContent).toContain('Customer messaging is unavailable'); expect(container.querySelector('a[href="/customers/maya"]')).not.toBeNull(); expect(container.textContent).toContain('Cushion Lip Veil');
 });

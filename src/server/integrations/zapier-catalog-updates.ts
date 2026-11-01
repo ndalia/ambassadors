@@ -1,3 +1,4 @@
+import { hostedPilotEnabled, operationalRuntimeEnabled } from '../runtime';
 import { z } from 'zod';
 import { beautyProductPatch } from '../beauty-validation';
 import type { ZapierCatalogRevision, ZapierCatalogSource, ZapierCatalogUpdateReceipt } from '../../contracts';
@@ -39,12 +40,13 @@ export async function getZapierCatalogRevision(productId: string): Promise<Zapie
   return result;
 }
 export async function getZapierCatalogSource(principal: Principal): Promise<ZapierCatalogSource> {
-  if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'The catalog source requires the local workspace.');
+  if (!operationalRuntimeEnabled() || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'The catalog source requires the local workspace.');
   if (!principal || principal.orgId !== ORG_ID || !['operator', 'manager'].includes(principal.role)) throw new AppError('UNAUTHORIZED', 'Staff access is required.');
   const result = verify(source, await rpc('ambassadors_local_zapier_catalog_source', { p_org: ORG_ID, p_actor: principal.actorId }));
   if (result.products.length > result.total || new Set(result.products.map(row => row.product.id)).size !== result.products.length) throw new AppError('INTERNAL_ERROR', 'The catalog source could not be verified.');
   result.receipts.forEach(verifyReceipt);
-  const token = process.env.AMBASSADORS_ZAPIER_TOKEN;
-  return { ...result, enabled: process.env.AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED === 'true', configured: Boolean(token && token.length >= 32 && token.trim() === token),
+  const hosted = hostedPilotEnabled();
+  const token = hosted ? undefined : process.env.AMBASSADORS_ZAPIER_TOKEN;
+  return { ...result, enabled: !hosted && process.env.AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED === 'true', configured: Boolean(token && token.length >= 32 && token.trim() === token),
     endpoint: '/api/integrations/zapier/catalog-updates', revisionEndpointTemplate: '/api/integrations/zapier/catalog/{productId}/revision' };
 }

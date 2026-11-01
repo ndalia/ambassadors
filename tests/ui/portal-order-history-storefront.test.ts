@@ -2,6 +2,9 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+
+// These business-flow fixtures run in the existing local workspace. Hosted bootstrap has separate coverage.
+vi.mock('../../src/lib/client/auth-session', async importOriginal => ({ ...await importOriginal<typeof import('../../src/lib/client/auth-session')>(), getAuthConfiguration: async () => ({ mode: 'local-demo', configured: true }) }));
 import CustomerStorefront from '../../src/app/(portal)/shop/[id]/page';
 const workflowView = vi.hoisted(() => vi.fn());
 vi.mock('next/navigation', () => ({ useParams: () => ({ id: 'maya' }), useRouter: () => ({ push: vi.fn() }) }));

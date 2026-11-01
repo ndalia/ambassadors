@@ -1,3 +1,4 @@
+import { operationalRuntimeEnabled } from '../runtime';
 import { z } from 'zod';
 import type { RelationshipOutcomes } from '../../contracts';
 import type { Principal } from '../auth';
@@ -19,7 +20,7 @@ const outcomes = z.object({ asOf:timestamp,windowStart:timestamp,periodHours:z.l
 
 export async function getRelationshipOutcomes(principal: Principal): Promise<RelationshipOutcomes> {
   if (!principal || principal.orgId!==ORG_ID || !['operator','manager'].includes(principal.role)) throw new AppError('UNAUTHORIZED','A staff session is required to view relationship outcomes.');
-  if (process.env.AMBASSADORS_AUTH_MODE!=='local' || process.env.AMBASSADORS_LOCAL_DEMO!=='true' || !isDbConfigured()) throw new AppError('NOT_CONFIGURED','Relationship outcomes require the configured local database.');
+  if (!operationalRuntimeEnabled() || !isDbConfigured()) throw new AppError('NOT_CONFIGURED','Relationship outcomes require the configured local database.');
   const result = outcomes.safeParse(await rpc('ambassadors_local_relationship_outcomes',{p_org:ORG_ID,p_actor:principal.actorId}));
   if (!result.success) throw new AppError('INTERNAL_ERROR','The persisted relationship outcomes could not be verified.');
   return result.data;

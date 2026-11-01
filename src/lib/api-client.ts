@@ -60,11 +60,16 @@ export function isSentCampaignConflict(error: unknown, campaignId: string): erro
 
 export type ApiResponse<T> = { data: T; dataMode: DataMode };
 export const DEMO_SESSION_EXPIRED_EVENT = 'ambassadors:demo-session-expired';
+export const HOSTED_SESSION_CHECK_EVENT = 'ambassadors:hosted-session-check';
+let browserSessionRevision = 0;
+export const getBrowserSessionRevision = () => browserSessionRevision;
+export const advanceBrowserSessionRevision = () => ++browserSessionRevision;
 let demoSessionGeneration = 0;
 const localSessionErrors = new Set(['Select a local demo persona first.', 'Invalid demo session.', 'Invalid or expired demo session.']);
 
 async function request<T>(path: string, input?: unknown, method?: 'POST' | 'PUT', signal?: AbortSignal): Promise<ApiResponse<T>> {
   const sessionGeneration = demoSessionGeneration;
+  const hostedRevision = browserSessionRevision;
   let response: Response;
   try {
     response = await fetch('/api/v1' + path, {
@@ -77,26 +82,27 @@ async function request<T>(path: string, input?: unknown, method?: 'POST' | 'PUT'
         : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }),
     });
   } catch {
-    throw new ApiError('NETWORK_ERROR', 'Could not reach the local demo server. Check that it is running and try again.');
+    throw new ApiError('NETWORK_ERROR', 'Could not reach the workspace. Try again.');
   }
 
   let result: Result<T>;
   try {
     result = (await response.json()) as Result<T>;
   } catch {
-    throw new ApiError('INVALID_RESPONSE', 'The local demo server returned an unreadable response.');
+    throw new ApiError('INVALID_RESPONSE', 'The workspace returned an unreadable response.');
   }
 
   if (!result || typeof result !== 'object' || !('ok' in result)) {
-    throw new ApiError('INVALID_RESPONSE', 'The local demo server returned an unexpected response.');
+    throw new ApiError('INVALID_RESPONSE', 'The workspace returned an unexpected response.');
   }
   if (!result.ok) {
     if (path !== '/demo/session' && sessionGeneration > 0 && sessionGeneration === demoSessionGeneration && result.error.code === 'UNAUTHORIZED' && localSessionErrors.has(result.error.message) && typeof window !== 'undefined') {
       window.dispatchEvent(new Event(DEMO_SESSION_EXPIRED_EVENT));
     }
+    if (!path.startsWith('/auth/') && result.error.code === 'UNAUTHORIZED' && hostedRevision === browserSessionRevision && typeof window !== 'undefined') window.dispatchEvent(new Event(HOSTED_SESSION_CHECK_EVENT));
     throw new ApiError(result.error.code, result.error.message, result.error.details);
   }
-  if (!response.ok) throw new ApiError('HTTP_ERROR', 'The local demo server could not complete the request.');
+  if (!response.ok) throw new ApiError('HTTP_ERROR', 'The workspace could not complete the request.');
 
   const header = response.headers.get('x-data-mode')?.toLowerCase();
   const dataMode: DataMode = header === 'seeded' || header === 'live_demo' ? header : 'unknown';

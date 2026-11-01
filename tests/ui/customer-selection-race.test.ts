@@ -2,6 +2,9 @@
 import { act, createElement, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+// These business-flow fixtures run in the existing local workspace. Hosted bootstrap has separate coverage.
+vi.mock('../../src/lib/client/auth-session', async importOriginal => ({ ...await importOriginal<typeof import('../../src/lib/client/auth-session')>(), getAuthConfiguration: async () => ({ mode: 'local-demo', configured: true }) }));
 import { DemoSessionProvider, useDemoSession } from '../../src/components/DemoSessionProvider';
 import type { Customer } from '../../src/contracts';
 

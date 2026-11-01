@@ -1,3 +1,4 @@
+import { operationalRuntimeEnabled } from '../runtime';
 import { z } from 'zod';
 import type { KnowledgeDetailWorkspace, KnowledgeListWorkspace, KnowledgeMutation, KnowledgeReceipt, KnowledgeScope, KnowledgeSourceCatalog } from '../../contracts';
 import type { Principal } from '../auth';
@@ -21,7 +22,7 @@ const detailQuery = z.object({ beforeRevision: z.coerce.number().int().positive(
 const receiptSchema = z.object({ id: z.uuid(), noteId: z.uuid(), revisionId: z.uuid(), scope, headVersion: z.number().int().positive(), actorId: actor, idempotencyKey, createdAt: z.iso.datetime({ offset: true }), action: z.enum(['propose', 'correct', 'review', 'retract']), decision: z.enum(['approve', 'reject']).nullable() }).strict();
 
 function access(principal: Principal, role?: 'operator' | 'manager') {
-  if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Reviewed knowledge requires the configured local workspace.');
+  if (!operationalRuntimeEnabled() || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Reviewed knowledge requires the configured local workspace.');
   if (!principal || principal.orgId !== 'northline' || !['operator', 'manager'].includes(principal.role) || principal.actorId !== `${principal.role}_demo` || role && principal.role !== role) throw new AppError('UNAUTHORIZED', 'This knowledge action is outside your staff authority.');
 }
 function queryValues(url: string) {

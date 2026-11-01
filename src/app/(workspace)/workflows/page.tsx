@@ -15,6 +15,10 @@ import { productVisuals } from '@/fixtures/product-visuals';
 import type { ShipmentRecoveryPreview, WorkflowId, WorkflowWorkspace } from '@/contracts';
 
 export default function WorkflowsPage() {
+  const { authMode } = useDemoSession();
+  return authMode === 'supabase' ? <><PageTitle eyebrow="CUSTOMER CARE" title="Recovery workspace" description="Review saved delivery issues and prepare offers for separate approval." /><p className="notice">Customer messaging workflows are unavailable in this invited workspace.</p><div id="shipment-recovery-cases"><RecoveryCasePanel /></div></> : <LocalWorkflowsPage />;
+}
+function LocalWorkflowsPage() {
   const { persona, workspaceRole, selectedCustomerId, customers } = useDemoSession();
   const scope = persona + ':' + workspaceRole;
   const scopeGeneration = useRef({ scope, generation: 0 });

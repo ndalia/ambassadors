@@ -1,3 +1,4 @@
+import { operationalRuntimeEnabled, hostedPilotEnabled, assertHostedRuntimeReady } from '../runtime';
 import { timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { RelationshipObjectiveCommand, RelationshipObjectiveMutation, RelationshipObjectiveReceipt, RelationshipObjectiveWorkspace } from '../../contracts';
@@ -33,14 +34,14 @@ const receiptInput = z.object({
 }).strict();
 
 function access(principal: Principal): void {
-  if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true') {
+  if (!operationalRuntimeEnabled()) {
     throw new AppError('NOT_CONFIGURED', 'Relationship observation is available only in the local workspace.');
   }
   if (!principal || principal.orgId !== 'northline' || !['operator', 'manager'].includes(principal.role)
     || principal.actorId !== (principal.role === 'manager' ? 'manager_demo' : 'operator_demo')) {
     throw new AppError('UNAUTHORIZED', 'Staff access is required for relationship observation.');
   }
-  if (!isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Relationship observation requires the local database.');
+  if (!isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Relationship observation requires the configured database.');
 }
 
 export async function getRelationshipObjective(principal: Principal, customerId: string): Promise<RelationshipObjectiveWorkspace> {
@@ -119,24 +120,30 @@ export async function runRelationshipObjectiveTick(request: Request): Promise<{ 
   const host = request.headers.get('host') || url.host;
   const loopback = new Set(['127.0.0.1', 'localhost', '[::1]']);
   const forwardedFor = request.headers.get('x-forwarded-for');
-  const expectedToken = process.env.AMBASSADORS_RELATIONSHIP_AGENT_WORKER_TOKEN;
+  const hosted = hostedPilotEnabled();
+  const expectedToken = hosted ? (request.method === 'GET' ? process.env.CRON_SECRET : process.env.AMBASSADORS_HOSTED_RELATIONSHIP_WORKER_TOKEN) : process.env.AMBASSADORS_RELATIONSHIP_AGENT_WORKER_TOKEN;
   const authorization = request.headers.get('authorization');
   const supplied = authorization?.startsWith('Bearer ') ? authorization.slice(7) : undefined;
   const tokenMatches = Boolean(expectedToken && expectedToken.length >= 32 && supplied && Buffer.byteLength(expectedToken) === Buffer.byteLength(supplied)
     && timingSafeEqual(Buffer.from(expectedToken), Buffer.from(supplied)));
-  if (request.method !== 'POST' || process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true'
-    || process.env.AMBASSADORS_RELATIONSHIP_AGENT_ENABLED !== 'true' || !tokenMatches
-    || expected.protocol !== 'http:' || expected.username || expected.password || expected.pathname !== '/' || expected.search || expected.hash
-    || !loopback.has(expected.hostname) || !loopback.has(url.hostname) || `${url.protocol}//${host}` !== origin
-    || (request.headers.has('x-forwarded-host') && request.headers.get('x-forwarded-host') !== host)
-    || (forwardedFor !== null && !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(forwardedFor))
-    || (request.headers.has('origin') && request.headers.get('origin') !== origin)) {
-    throw new AppError('UNAUTHORIZED', 'The private loopback relationship worker credential is required.');
+  const localTransport = !hosted && request.method === 'POST' && process.env.AMBASSADORS_AUTH_MODE === 'local'
+    && process.env.AMBASSADORS_LOCAL_DEMO === 'true' && expected.protocol === 'http:' && loopback.has(expected.hostname) && loopback.has(url.hostname)
+    && `${url.protocol}//${host}` === origin && (!request.headers.has('x-forwarded-host') || request.headers.get('x-forwarded-host') === host)
+    && (forwardedFor === null || ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(forwardedFor))
+    && (!request.headers.has('origin') || request.headers.get('origin') === origin);
+  const hostedTransport = hosted && ['GET', 'POST'].includes(request.method) && expected.protocol === 'https:' && url.origin === expected.origin && host === expected.host
+    && (!request.headers.has('x-forwarded-host') || request.headers.get('x-forwarded-host') === expected.host)
+    && (!request.headers.has('x-forwarded-proto') || request.headers.get('x-forwarded-proto') === 'https')
+    && !request.headers.has('cookie') && !request.headers.has('origin');
+  if ((!localTransport && !hostedTransport) || process.env.AMBASSADORS_RELATIONSHIP_AGENT_ENABLED !== 'true' || !tokenMatches
+    || expected.username || expected.password || expected.pathname !== '/' || expected.search || expected.hash) {
+    throw new AppError('UNAUTHORIZED', 'The private relationship worker credential and configured origin are required.');
   }
   if (url.search) throw new AppError('INVALID_INPUT', 'The relationship worker does not accept a body or query.');
   // Next may represent an empty POST as a non-null stream. Permit zero bytes only.
   if (request.body !== null) await readBodyText(request, 0);
-  if (!isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Relationship observation requires the local database.');
+  if (!isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Relationship observation requires the configured database.');
+  if (hosted) await assertHostedRuntimeReady();
   // A bounded atomic execution slot precedes provider work, so it cannot starve behind early returns.
   const execution = await processNextRelationshipExecution();
   const pending = await processNextRelationshipPlanningAttempt();

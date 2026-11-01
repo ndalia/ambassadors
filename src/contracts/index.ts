@@ -1,4 +1,5 @@
 /** Integrator-owned, FROZEN shared DTOs. No unilateral changes. */
+export type { AuthConfiguration } from './hosted';
 export type ID = string;
 export type Result<T> = { ok: true; data: T } | { ok: false; error: { code: string; message: string; details?: unknown } };
 export type BeautyPreferences = { routineInterests: string[]; productPreferences: string[]; vipEarlyAccess: boolean; updatedAt: string; source: string };

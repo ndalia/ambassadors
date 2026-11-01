@@ -1,18 +1,26 @@
 import type { ActionReceipt, CustomerContextView, DemoPurchaseConsent, PortalOrderResult, Product, Result, WorkflowJobList } from '../../contracts';
 import type { PortalOrderRequestEntry, PortalPurchaseJournal } from './portal-order-journal';
-import { ApiError, createIdempotencyKey } from '../api-client';
+import { getAuthConfiguration } from './auth-session';
+import { ApiError, createIdempotencyKey, getBrowserSessionRevision, HOSTED_SESSION_CHECK_EVENT } from '../api-client';
 
 async function portalRequest<T>(path: string, input?: unknown): Promise<T> {
-  const response = await fetch('/api/portal' + path, { method: input === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store',
+  const mode = await getAuthConfiguration();
+  if (!mode.configured) throw new ApiError('NOT_CONFIGURED', 'This workspace is not ready for sign-in yet.');
+  const revision = getBrowserSessionRevision();
+  const response = await fetch((mode.mode === 'supabase' ? '/api/v1/portal' : '/api/portal') + path, { method: input === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store',
     ...(input === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }) });
   let result: Result<T>;
   try { result = await response.json() as Result<T>; } catch { throw new ApiError('INVALID_RESPONSE', 'The store returned an unreadable response.'); }
-  if (!result.ok) throw new ApiError(result.error.code, result.error.message, result.error.details);
+  if (!result.ok) {
+    if (mode.mode === 'supabase' && result.error.code === 'UNAUTHORIZED' && revision === getBrowserSessionRevision() && typeof window !== 'undefined') window.dispatchEvent(new Event(HOSTED_SESSION_CHECK_EVENT));
+    throw new ApiError(result.error.code, result.error.message, result.error.details);
+  }
   if (!response.ok) throw new ApiError('HTTP_ERROR', 'The store could not complete this request.');
   return result.data;
 }
 export async function openPortalSession(customerId: string) {
-  const session = await portalRequest<{ customerId: string; role: 'customer'; expiresAt: string; simulated: true }>('/session', { customerId });
+  const config = await getAuthConfiguration();
+  const session = await portalRequest<{ customerId: string; role: 'customer'; expiresAt: string; simulated: true }>(config.mode === 'supabase' ? '/session?customerId=' + encodeURIComponent(customerId) : '/session', config.mode === 'supabase' ? undefined : { customerId });
   if (session.customerId !== customerId) throw new ApiError('UNAUTHORIZED', 'The store session does not match this customer.');
   return session;
 }

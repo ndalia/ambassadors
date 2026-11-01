@@ -1,3 +1,4 @@
+import { operationalRuntimeEnabled } from './runtime';
 import { z } from 'zod';
 import type { PortalOrderHistory } from '../contracts';
 import type { Principal } from './auth';
@@ -20,7 +21,7 @@ function instant(value: string): bigint {
 }
 
 export async function getPortalOrderHistory(principal: Principal): Promise<PortalOrderHistory> {
-  if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Order history requires the configured local database.');
+  if (!operationalRuntimeEnabled() || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Order history requires the configured local database.');
   if (!principal || principal.orgId !== ORG_ID || principal.role !== 'customer' || !principal.customerId || principal.actorId !== principal.customerId) throw new AppError('UNAUTHORIZED', 'A customer storefront session is required.');
   const parsed = history.safeParse(await rpc('ambassadors_local_portal_order_history', { p_org: ORG_ID, p_customer: principal.customerId }));
   if (!parsed.success) throw new AppError('INTERNAL_ERROR', 'Order history could not be verified.');

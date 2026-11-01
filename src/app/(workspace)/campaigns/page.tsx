@@ -25,7 +25,7 @@ type PreviewState = { result?: RecommendationSet; busy?: boolean; error?: string
 const LAUNCHED_KEY = 'ambassadors.fall-edit.launch-received';
 
 export default function Campaigns() {
-  const { persona } = useDemoSession();
+  const { authMode, persona } = useDemoSession();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [campaignId, setCampaignId] = useState('fall-edit');
   const skincare = campaignId === 'dew-drop';
@@ -167,7 +167,7 @@ export default function Campaigns() {
       <PageTitle
         eyebrow="PROACTIVE OUTBOUND"
         title={skincare ? "Campaign launch" : "Campaigns that feel one-to-one."}
-        description={skincare ? "Review customer offers and save the launch. Send personal edits from Conversations." : "Preview distinct recommendations for each customer, then record a simulated campaign launch."}
+        description={skincare ? (authMode === 'supabase' ? "Review customer offers and save the launch." : "Review customer offers and save the launch. Send personal edits from Conversations.") : "Preview distinct recommendations for each customer, then record a simulated campaign launch."}
       />
       {!persona && <div className="notice" role="status">Choose Operator or Manager under View as to load campaign data.</div>}
       {persona && !isStaffPersona(persona) && <div className="notice" role="status">Choose Operator or Manager under View as to prepare a campaign.</div>}
@@ -189,7 +189,7 @@ export default function Campaigns() {
                 <div>
                   <div className="eyebrow">{skincare ? 'PRODUCT LAUNCH' : 'Preset simulated campaign'}</div>
                   <h2>{campaignTitle}</h2>
-                  <p>{skincare ? 'Prepare a personal offer for each customer. Recording this launch saves the offers; messages are sent separately from Conversations.' : 'Fresh picks, personalized for each customer. Launching records a simulated campaign event; it does not send email.'}</p>
+                  <p>{skincare ? (authMode === 'supabase' ? 'Prepare a personal offer for each customer. Recording this launch saves the offers. Customer messaging is unavailable in this workspace.' : 'Prepare a personal offer for each customer. Recording this launch saves the offers; messages are sent separately from Conversations.') : 'Fresh picks, personalized for each customer. Launching records a simulated campaign event; it does not send email.'}</p>
                   <div className="chip-row"><span className="chip">New arrivals</span><span className="chip">Personalized by history</span><span className="chip">Inventory-aware</span></div>
                 </div>
                 <ol className="step-list" aria-label="Campaign progress">
@@ -255,7 +255,7 @@ export default function Campaigns() {
               {launchReceipt && <div className="success-panel" role="status">
                 <strong>{skincare ? 'Launch recorded.' : 'Simulated campaign launch recorded.'}</strong>
                 <p>Campaign <code>{launchReceipt.campaignId}</code> · {launchReceipt.customersTargeted} customers targeted · {launchReceipt.eventIds.length} persisted event IDs · no messages were sent.</p>
-                {skincare && <Link href="/agent-lab" className="inline-link">Send personal edits <ArrowUpRight size={14} /></Link>}
+                {skincare && authMode !== 'supabase' && <Link href="/agent-lab" className="inline-link">Send personal edits <ArrowUpRight size={14} /></Link>}
                 <ul className="receipt-ids">{launchReceipt.eventIds.map((id) => <li key={id}><code>{id}</code></li>)}</ul>
               </div>}
             </section>
