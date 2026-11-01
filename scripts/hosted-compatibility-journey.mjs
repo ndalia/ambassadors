@@ -68,11 +68,13 @@ try {
   check(before.brand?.name === 'Dew Edit' && before.audience.total === 12 && catalog.length === 8, 'canonical_dew_edit_scenario');
   check(before.outcomes.completedOrders === 0 && before.outcomes.seedHistoryOrders === 2 && (await api('/cases', operator)).length === 0 && (await api('/playbooks', operator)).length === 0, 'fresh_two_history_scenario_required_before_story_mutations');
   check((await api('/recovery-cases', operator)).cases.length === 0, 'no_existing_recovery_work_to_overwrite');
-  const campaigns = await api('/campaigns', operator); check(campaigns.find(campaign => campaign.id === 'dew-drop')?.status === 'draft', 'campaign_not_previously_recorded');
+  await api('/campaigns/dew-drop/recommendations?customerId=maya', maya, undefined, 'UNAUTHORIZED');
+  await api('/campaigns/dew-drop/recommendations?customerId=maya', operator, undefined, 'NOT_FOUND');
   const mayaContext = await portal('/skincare/context', maya); const noorContext = await portal('/skincare/context', secondVip); const jordanContext = await portal('/skincare/context', jordan);
   check(mayaContext.active && mayaContext.access?.eligible && noorContext.access?.eligible && !jordanContext.access?.eligible && Date.now() < Date.parse(mayaContext.campaign.publicReleaseAt), 'live_vip_early_access_window_required');
   await portal('/consents', jordan, { productId: drop.id, maxPriceCents: drop.priceCents, idempotencyKey: key('nonvip-consent') }, 'UNAUTHORIZED');
-  for (const customerId of ['maya', 'jordan', 'priya']) check((await api('/campaigns/preview', operator, { customerId, campaignId: 'dew-drop' })).recommendations.length > 0, `saved_campaign_offer_${customerId}`);
+  check(before.customers.length === 12 && before.customers.some(item => item.customer.id === noor), 'saved_offer_audience_includes_second_vip');
+  for (const { customer: { id: customerId } } of before.customers) check((await api('/campaigns/preview', operator, { customerId, campaignId: 'dew-drop' })).recommendations.length > 0, `saved_campaign_offer_${customerId}`);
   const launchBody = { campaignId: 'dew-drop', idempotencyKey: key('campaign') }; const launch = await api('/campaigns/launch', operator, launchBody);
   check(JSON.stringify(await api('/campaigns/launch', operator, launchBody)) === JSON.stringify(launch), 'campaign_receipt_replays');
   const firstConsent = await portal('/consents', maya, { productId: drop.id, maxPriceCents: drop.priceCents, idempotencyKey: key('maya-consent') });

@@ -1,12 +1,82 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
+import ts from 'typescript';
+import { approveInput, consentInput, id, idempotencyKey, orderInput, resolveInput } from '../../src/server/validation';
+import { recoveryConsentInput, recoveryDecisionInput, recoveryProposalInput, recoveryReportInput } from '../../src/server/agents/recovery-offers';
 
 const script = fileURLToPath(new URL('../../scripts/hosted-compatibility-journey.mjs', import.meta.url));
 const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, NODE_ENV: 'test' };
+it('every journey request resolves to an implemented route and uses its current request fields', () => {
+  const source = ts.createSourceFile(script, readFileSync(script, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const variables = new Map<string, ts.Expression>(); const calls: ts.CallExpression[] = [];
+  function visit(node: ts.Node) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) variables.set(node.name.text, node.initializer);
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && ['api', 'portal', 'request'].includes(node.expression.text)) calls.push(node);
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  const routes = new Set<string>(); let validatedBodies = 0;
+  const portalSource = readFileSync(new URL('../../src/server/hosted-portal.ts', import.meta.url), 'utf8');
+  for (const call of calls) {
+    const first = call.arguments[0]; if (!first) continue;
+    const path = ts.isStringLiteral(first) ? first.text : ts.isTemplateExpression(first) ? first.head.text + first.templateSpans.map(span => '[id]' + span.literal.text).join('') : null;
+    if (!path) continue;
+    const adapter = (call.expression as ts.Identifier).text;
+    const fullPath = (adapter === 'api' ? '/api/v1' : adapter === 'portal' ? '/api/v1/portal' : '') + path;
+    const body = call.arguments[2]; const mutation = body !== undefined && !(ts.isIdentifier(body) && body.text === 'undefined'); const method = mutation ? 'POST' : 'GET';
+    const pathname = fullPath.split('?')[0];
+    let route = 'src/app';
+    if (adapter === 'portal') route = 'src/app/api/v1/portal/[...path]';
+    else for (const segment of pathname.slice(1).split('/')) route += '/' + (existsSync(new URL(`../../${route}/${segment}`, import.meta.url)) ? segment : '[id]');
+    const routeUrl = new URL(`../../${route}/route.ts`, import.meta.url);
+    expect(existsSync(routeUrl), `${method} ${fullPath}`).toBe(true);
+    expect(readFileSync(routeUrl, 'utf8'), `${method} ${fullPath}`).toMatch(new RegExp(`export (?:async function ${method}|const ${method})`));
+    routes.add(`${method} ${pathname}`);
+    if (adapter === 'portal') {
+      if (path.startsWith('/recovery-offers/[id]/')) expect(portalSource).toContain("path[0] === 'recovery-offers' && path[2] === 'consents'");
+      else expect(portalSource, path).toContain(`case '${path.slice(1).split('?')[0]}':`);
+    }
+    if (!mutation || pathname.startsWith('/api/v1/auth/')) continue;
+    const object = ts.isIdentifier(body) ? variables.get(body.text) : body;
+    expect(object && ts.isObjectLiteralExpression(object), fullPath).toBe(true);
+    if (!object || !ts.isObjectLiteralExpression(object)) continue;
+    const payload: Record<string, unknown> = {};
+    for (const property of object.properties) {
+      expect(ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)).toBe(true);
+      if (!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property)) continue;
+      const name = property.name.getText(source); const value = ts.isPropertyAssignment(property) ? property.initializer : property.name;
+      const samples: Record<string, unknown> = { customerId: 'maya', productId: 'dew-lip-drop', campaignId: 'dew-drop', maxPriceCents: 2400, authorizationToken: 'x'.repeat(64), idempotencyKey: 'hosted-story-contract-key', orderId: randomUUID(), expectedVersion: 1 };
+      payload[name] = ts.isStringLiteral(value) ? value.text : ts.isNumericLiteral(value) ? Number(value.text) : samples[name];
+    }
+    const schema = adapter === 'portal' && path === '/consents' ? consentInput.extend({ customerId: id.optional() }).strict()
+      : adapter === 'portal' && path === '/orders' ? orderInput.extend({ customerId: id.optional() }).strict()
+      : path.endsWith('/resolve') ? resolveInput
+      : path.startsWith('/playbooks/') ? approveInput
+      : path === '/recovery-cases' ? recoveryReportInput
+      : path.endsWith('/proposals') ? recoveryProposalInput
+      : path.endsWith('/decision') ? recoveryDecisionInput
+      : path.endsWith('/consents') ? recoveryConsentInput.extend({ customerId: id.optional() }).strict() : null;
+    if (schema) {
+      const parsed = schema.safeParse(payload);
+      const deliberatelyForgedPrice = Object.hasOwn(payload, 'priceCents');
+      expect(parsed.success, `${method} ${fullPath}: ${JSON.stringify(parsed.error?.issues)}`).toBe(!deliberatelyForgedPrice);
+      validatedBodies++;
+    } else {
+      expect(['/campaigns/preview', '/campaigns/launch']).toContain(path);
+      expect(Object.keys(payload).sort()).toEqual(path.endsWith('/preview') ? ['campaignId', 'customerId'] : ['campaignId', 'idempotencyKey']);
+      expect(id.safeParse(payload.campaignId).success).toBe(true);
+      if (path.endsWith('/launch')) expect(idempotencyKey.safeParse(payload.idempotencyKey).success).toBe(true);
+    }
+  }
+  expect(routes.has('GET /api/v1/campaigns')).toBe(false);
+  expect(routes.has('GET /api/v1/campaigns/dew-drop/recommendations')).toBe(true);
+  expect(routes.size).toBeGreaterThanOrEqual(20); expect(validatedBodies).toBeGreaterThanOrEqual(15);
+  expect(readFileSync(script, 'utf8')).toContain('for (const { customer: { id: customerId } } of before.customers)');
+});
 it.each([[], ['--confirm-simulated-story'], ['--origin', 'https://unselected.example', '--confirm-simulated-story']].map(args => ({ args })))
   ('hosted story requires an exact selected app/project/private manifest/new journal before any I/O: $args', ({ args }) => {
     expect(() => execFileSync(process.execPath, [script, ...args], { env, stdio: 'pipe', timeout: 5000 })).toThrow(/Usage: node scripts\/hosted-compatibility-journey/);
