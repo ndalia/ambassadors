@@ -40,8 +40,10 @@ and 2,880-check budget. Browser polling reads status; it does not run the agent.
 See [the brain and long-horizon implementation sequence](docs/27_RELATIONSHIP_AGENTS.md)
 for the current scope and reproducible verification. Optional bounded model
 planning is described in [the planner runbook](docs/29_MODEL_PLANNING.md);
-[the build ledger](docs/28_AGENT_BUILD_LEDGER.md) tracks remaining brain/retrieval
-and execution work.
+[reviewed knowledge](docs/30_REVIEWED_KNOWLEDGE.md) describes sourced staff context;
+[the build ledger](docs/28_AGENT_BUILD_LEDGER.md) tracks remaining integration and
+execution work. [Hosted readiness](docs/31_HOSTED_READINESS.md) records the separate
+authentication, schema and worker compatibility gates.
 
 ## Read first
 

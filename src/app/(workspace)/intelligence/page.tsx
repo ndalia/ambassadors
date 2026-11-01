@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { PageTitle } from '@/components/PageTitle';
+import { ReviewedKnowledge } from '@/components/ReviewedKnowledge';
 import { MetricCard } from '@/components/MetricCard';
 import { useDemoSession } from '@/components/DemoSessionProvider';
 import {
@@ -17,7 +18,7 @@ import { failureShare } from '@/lib/client/dashboard-format';
 import type { DashboardMetrics, Playbook } from '@/contracts';
 
 export default function Intelligence() {
-  const { persona } = useDemoSession();
+  const { persona, selectedCustomerId, customers, busy: sessionBusy } = useDemoSession();
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [playbooks, setPlaybooks] = useState<Playbook[]>([]);
   const [dataMode, setDataMode] = useState<DataMode>('unknown');
@@ -72,6 +73,7 @@ export default function Intelligence() {
       {error && <div className="error-banner" role="alert">{error}</div>}
       {canRead && (
         <>
+          <ReviewedKnowledge actorId={persona!} customerId={selectedCustomerId} customerName={customers.find(customer => customer.id === selectedCustomerId)?.name ?? selectedCustomerId} disabled={sessionBusy} />
           <div className="data-toolbar">
             <span className={live ? 'source-badge live' : 'source-badge'}>
               {live ? 'Event-derived persisted metrics' : dataMode === 'seeded' ? 'Seeded illustrative metrics' : 'Data source not reported'}

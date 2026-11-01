@@ -186,6 +186,7 @@ try {
   install(readFileSync(`${root}/scripts/local-worker-health.sql`, 'utf8'));
   install(readFileSync(`${root}/scripts/local-relationship-objectives.sql`, 'utf8'));
   install(readFileSync(`${root}/scripts/local-relationship-planning.sql`, 'utf8'));
+  install(readFileSync(`${root}/scripts/local-relationship-knowledge.sql`, 'utf8'));
   sql(`select public.ambassadors_relationship_planner_configure(${relationshipPlannerEnabled});`);
   const customerRepliesEnabled = localEnv.AMBASSADORS_CUSTOMER_REPLIES_ENABLED?.trim().toLowerCase() !== 'false';
   const operatorRepliesEnabled = customerRepliesEnabled && durableWorkflowsEnabled && localEnv.AMBASSADORS_LOCAL_TELEGRAM_ENABLED === 'true'

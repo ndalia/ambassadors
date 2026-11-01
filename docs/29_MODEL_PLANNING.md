@@ -68,7 +68,7 @@ Exact mode-command recovery works even after runtime/provider disablement.
 
 The final Node 24 suite passed **2,325 tests** with 112 environment-dependent
 skips. Typecheck, production build and diff checks passed. Exact-head Linux CI
-and merge status are recorded in the release pull request.
+passed on the exact release head; PR #98 merged as `c25025f`.
 
 Two clean disposable database trials passed 22 cases each, covering real
 canonical second-candidate selection, unchanged-input deduplication, source and
@@ -123,8 +123,8 @@ it again as an ordinary test; preserve the successful intent and evidence.
 
 ## Remaining work
 
-C49 uses a minimized profile, purchase/issue and workflow snapshot. Reviewed
-knowledge, feedback/reply episode retrieval, richer correction/expiry handling,
-and outcome-driven governed execution are the next increments. Current mode is
+C49 uses a minimized profile, purchase/issue and workflow snapshot. C50 adds
+[reviewed knowledge and feedback/reply retrieval](30_REVIEWED_KNOWLEDGE.md), with
+corrections and expiry. Outcome-driven governed execution is the next increment. Current mode is
 local-only; neither hosted operation nor weeks of real customer behavior is
 established by these checks.

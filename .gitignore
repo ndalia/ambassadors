@@ -9,3 +9,5 @@ node_modules/
 
 output/relationship-agent/
 output/relationship-planner/
+
+output/relationship-knowledge/

@@ -1,9 +1,9 @@
 -- Observe-only relationship care. No model, message, purchase, or approval effects.
 begin;
 do $$ begin
- if current_database() not in ('ambassadors_demo_20261028','ambassadors_skincare_demo','ambassadors_relationship_agent_test','ambassadors_relationship_planner_test')
+ if current_database() not in ('ambassadors_demo_20261028','ambassadors_skincare_demo','ambassadors_relationship_agent_test','ambassadors_relationship_planner_test','ambassadors_relationship_knowledge_test')
   or not coalesce(inet_server_addr() in ('127.0.0.1'::inet,'::1'::inet),false)
-  or (current_database() in ('ambassadors_relationship_agent_test','ambassadors_relationship_planner_test') and inet_server_port() is distinct from 54329) then
+  or (current_database() in ('ambassadors_relationship_agent_test','ambassadors_relationship_planner_test','ambassadors_relationship_knowledge_test') and inet_server_port() is distinct from 54329) then
   raise exception 'Relationship objectives require an isolated loopback demo database';
  end if;
 end $$;
@@ -213,6 +213,9 @@ begin
  if p_org is distinct from 'northline' or p_actor is null or p_actor not in ('operator_demo','manager_demo') then raise exception 'UNAUTHORIZED';end if;
  if not exists(select 1 from public.customers where id=p_customer and org_id=p_org) then raise exception 'NOT_FOUND';end if;
  b:=ambassadors_local_relationship_objectives.brain(p_org,p_customer);
+ if to_regprocedure('ambassadors_local_relationship_knowledge.retrieval(text,text,jsonb,text)') is not null then
+  b:=b||jsonb_build_object('retrieval',ambassadors_local_relationship_knowledge.retrieval(p_org,p_customer,b,null));
+ end if;
  select * into o from ambassadors_local_relationship_objectives.objectives where org_id=p_org and customer_id=p_customer order by created_at desc,id desc limit 1;
  if o.id is not null then
   select ambassadors_local_relationship_objectives.proposal_json(p,

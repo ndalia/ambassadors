@@ -697,3 +697,5 @@ export type StockIngressDiagnostics = { asOf: string; limit: 20; entries: StockI
 export type { RelationshipObjectiveState, RelationshipObjective, RelationshipCareProposal, RelationshipBrain, RelationshipObjectiveWorkspace, RelationshipObjectiveReceipt, RelationshipObjectiveMutation, RelationshipObjectiveCommand } from './relationship-agent';
 
 export type { RelationshipPlannerMode, RelationshipPlanEvidence, RelationshipPlan, RelationshipPlanningAttempt, RelationshipPlanner } from './relationship-agent';
+
+export type { KnowledgeScope, KnowledgeSourceInput, KnowledgeSource, KnowledgeRevisionSummary, KnowledgeRevision, KnowledgeHeadSummary, KnowledgeListWorkspace, KnowledgeDetailWorkspace, ProposeKnowledgeInput, CorrectKnowledgeInput, ReviewKnowledgeInput, RetractKnowledgeInput, KnowledgeReceipt, KnowledgeMutation, KnowledgeSourceCatalog, RelationshipRetrievalItem, RelationshipRetrieval } from './knowledge';
