@@ -7,6 +7,7 @@ import { recordTelegramProductSelection } from '../agents/shopping-actions';
 import { getRecommendationFeedback } from '../agents/recommendation-feedback';
 import { applyTelegramFeedback } from '../agents/telegram-feedback';
 import { telegramRequestPayload, validateTelegramPhoto } from './telegram-photo';
+import { skincareDropAccess } from '../domain/skincare';
 import { productVisuals } from '../../fixtures/product-visuals';
 import type { LocalTelegramConnectionStatus, LocalTelegramPreview, LocalTelegramReceipt, ShoppingActionName, TelegramContactPurpose, TelegramProductCard } from '../../contracts';
 import { cancelTask, getTask, advanceTask } from '../agents/customer-agent';
@@ -355,9 +356,13 @@ async function buildProductCards(
       throw new AppError('CONFLICT', 'A product card changed. Refresh recommendations before sending.');
     }
     if (visual) validateTelegramPhoto(visual.imageUrl);
+    const access = item.product.beauty?.launch ? skincareDropAccess(customer, item.product) : null;
+    if (access && !access.eligible) throw new AppError('CONFLICT', 'The product launch access changed. Refresh recommendations before sending.');
+    const rationale = access?.reason === 'VIP_EARLY_ACCESS'
+      ? `${candidate.rationale} Your VIP early access is active for this new drop.` : candidate.rationale;
     return {
       productId: item.product.id, productName: item.product.name, priceCents: item.product.priceCents,
-      rationale: candidate.rationale, imageUrl: visual?.imageUrl ?? '', imageAlt: visual?.imageAlt ?? `${item.product.name} (image unavailable)`,
+      rationale, imageUrl: visual?.imageUrl ?? '', imageAlt: visual?.imageAlt ?? `${item.product.name} (image unavailable)`,
       feedbackRevision: feedback.revision, feedbackValue: feedback.feedback.find(vote => vote.productId === item.product.id)?.value ?? null,
       keyboardRows: [['explain_product', 'choose_product'], ['feedback_more_like_this', 'feedback_not_for_me'], ['feedback_clear', freshRecommendations && index === 0 ? 'request_fresh_recommendations' : 'show_updated_picks'],
         ...(pauseRecommendations && index === 0 ? [['pause_recommendations' as const]] : []),

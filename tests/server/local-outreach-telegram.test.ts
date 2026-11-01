@@ -474,6 +474,7 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
       message: 'Maya, these five picks match the styles and colors you saved.', candidateRationales: candidates,
       metadata: { model: 'gpt-5.4-mini', responseId: 'resp_mock', inputTokens: 100, outputTokens: 80 } } };
   const getCustomerContext = vi.fn(async () => ({ messagePreference }));
+  const getCustomer = vi.fn(async () => ({ id: 'maya', name: 'Maya', consented: true, budgetCents: 15000 }));
   const getTask = vi.fn(async () => activeTask);
   const resolvePrincipal = vi.fn(async () => ({ ...principal, expiresAt: pauseOptions.principalExpiresAt ?? principal.expiresAt }));
   const getOptionalReasoning = vi.fn(async () => withShopping ? reasoning : null);
@@ -487,7 +488,7 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
     getReasoning: getReasoning as never,
     getCustomerContext: getCustomerContext as never,
     getRecommendationFeedback: (async () => ({ customerId: 'maya', revision: 0, feedback: [] })) as never,
-    getCustomer: (async () => ({ id: 'maya', name: 'Maya', consented: true, budgetCents: 15000 })) as never,
+    getCustomer: getCustomer as never,
     getInventory: (async () => catalog) as never,
     resolveContact,
     recordSelection: (async (_principal: unknown, id: string, input: { expectedVersion: number; productId: string }) => ({ id: 'selection-1',
@@ -498,7 +499,7 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
     resolvePause, applyPause: applyPause as never,
     resolveFresh, requestFresh: requestFresh as never,
   });
-  return { service, store, api, advanceTask, cancelTask, callbacks, productCallbacks, childRows, applyFeedback,
+  return { service, store, api, getCustomer, catalog, advanceTask, cancelTask, callbacks, productCallbacks, childRows, applyFeedback,
     resolvePause, applyPause, pauseReceipts, resolvePrincipal, getTask, getOptionalReasoning, getReasoning, resolveContact,
     resolveFresh, requestFresh, freshCommands, setFreshInProgress(value: boolean) { freshInProgress = value; },
     setTime(value: number) { clock = value; }, setPauseAllowed(value: boolean) { pauseAllowed = value; },
@@ -706,6 +707,30 @@ describe('local Telegram outreach', () => {
     expect((await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-ready-no-key' })).status).toBe('accepted');
     expect(f.api.sendPhoto).toHaveBeenCalledTimes(3);
   });
+  it('adds VIP launch copy only from current canonical customer and product access', async () => {
+    const f = fixture(task, true);
+    const launch = { campaignId: 'dew-drop', earlyAccessAt: new Date(Date.now() - 60000).toISOString(), publicReleaseAt: new Date(Date.now() + 60000).toISOString() };
+    Object.assign(f.catalog[0].product, { beauty: { routineStep: 'lip', benefits: ['hydration'], features: ['glossy'], launch } });
+    f.getCustomer.mockResolvedValue({ id: 'maya', name: 'Maya', consented: true, budgetCents: 15000,
+      beauty: { vipEarlyAccess: true, routineInterests: ['hydration'], productPreferences: ['glossy'], source: 'customer_confirmation', updatedAt: new Date().toISOString() } } as never);
+    const preview = await f.service.getPreview(request('GET'), taskId);
+    expect(preview.productCards?.[0]?.rationale).toContain('Your VIP early access is active for this new drop.');
+    expect(preview.productCards?.[1]?.rationale).not.toContain('VIP');
+    expect((await f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-vip-copy' })).status).toBe('accepted');
+    expect(f.api.sendPhoto.mock.calls[0]?.[2]).toContain('Your VIP early access is active for this new drop.');
+    expect(Buffer.byteLength(f.api.sendPhoto.mock.calls[0]![2], 'utf8')).toBeLessThanOrEqual(1000);
+  });
+
+  it('does not claim VIP access after public release and rejects a withdrawn entitlement before sending', async () => {
+    const f = fixture(task, true);
+    const launch = { campaignId: 'dew-drop', earlyAccessAt: new Date(Date.now() - 120000).toISOString(), publicReleaseAt: new Date(Date.now() - 60000).toISOString() };
+    Object.assign(f.catalog[0].product, { beauty: { routineStep: 'lip', benefits: [], features: [], launch } });
+    expect((await f.service.getPreview(request('GET'), taskId)).productCards?.[0]?.rationale).not.toContain('VIP');
+    launch.publicReleaseAt = new Date(Date.now() + 60000).toISOString();
+    await expect(f.service.send(request(), taskId, { expectedVersion: 2, idempotencyKey: 'telegram-vip-denied' })).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(f.api.sendMessage).not.toHaveBeenCalled(); expect(f.api.sendPhoto).not.toHaveBeenCalled();
+  });
+
   it('previews and reserves an allowlisted repo-local product photo without requiring a public URL', async () => {
     const visual = productVisuals['denim-wide-01'];
     const original = visual.imageUrl;

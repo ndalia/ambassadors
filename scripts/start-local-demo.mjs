@@ -11,6 +11,8 @@ if (existsSync(`${root}/.env.local`)) process.loadEnvFile(`${root}/.env.local`);
 const args = process.argv.slice(2);
 const scenarioArgs = args.filter(arg => arg.startsWith('--scenario='));
 const scenario = scenarioArgs[0]?.slice('--scenario='.length) || 'apparel';
+const production = args.includes('--production');
+const nextDistDir = scenario === 'skincare' ? (production ? '.next-skincare-build' : '.next-skincare') : '.next';
 const database = scenario === 'skincare' ? 'ambassadors_skincare_demo' : 'ambassadors_demo_20261028';
 const pgPort = process.env.AMBASSADORS_LOCAL_PGPORT || '54329';
 const port = process.env.AMBASSADORS_LOCAL_PORT || (scenario === 'skincare' ? '3016' : '3000');
@@ -104,10 +106,12 @@ async function waitFor(url) {
 
 try {
   if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('Use Node.js 24: PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run demo');
-  if (args.some(arg => !['--reset', '--reset-only', '--scenario=apparel', '--scenario=skincare'].includes(arg)) || scenarioArgs.length > 1)
-    throw new Error('Usage: node scripts/start-local-demo.mjs [--scenario=apparel|skincare] [--reset | --reset-only]');
+  if (args.some(arg => !['--reset', '--reset-only', '--production', '--scenario=apparel', '--scenario=skincare'].includes(arg)) || scenarioArgs.length > 1)
+    throw new Error('Usage: node scripts/start-local-demo.mjs [--scenario=apparel|skincare] [--production] [--reset | --reset-only]');
   if (![pgPort, port, postgrestPort, proxyPort].every(value => /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 65535)) throw new Error('Local ports must be numeric and between 1 and 65535.');
   if (new Set([Number(port), Number(postgrestPort), Number(proxyPort)]).size !== 3) throw new Error('App, PostgREST and proxy ports must be different.');
+  if (production && !args.includes('--reset-only') && !existsSync(`${root}/${nextDistDir}/BUILD_ID`))
+    throw new Error(`Production build is missing. Run AMBASSADORS_NEXT_DIST_DIR=${nextDistDir} npm run build first.`);
   const postgrest = process.env.AMBASSADORS_POSTGREST_BIN || (existsSync('/private/tmp/ambassadors-postgrest/postgrest') ? '/private/tmp/ambassadors-postgrest/postgrest' : 'postgrest');
   if (spawnSync(postgrest, ['--version'], { stdio: 'ignore' }).status !== 0) throw new Error('Install PostgREST or set AMBASSADORS_POSTGREST_BIN to its executable.');
   const exists = sql(`select exists(select 1 from pg_database where datname='${database}');`, 'postgres') === 't';
@@ -208,7 +212,7 @@ try {
     const payload = Buffer.from(JSON.stringify({ role: 'service_role', exp: Math.floor(Date.now() / 1000) + 86400 })).toString('base64url');
     const unsigned = `${header}.${payload}`;
     const serviceToken = `${unsigned}.${createHmac('sha256', secret).update(unsigned).digest('base64url')}`;
-    const env = { ...localEnv, AMBASSADORS_AUTH_MODE: 'local', AMBASSADORS_LOCAL_DEMO: 'true', AMBASSADORS_CONTEXT_LAYER_ENABLED: 'true', AMBASSADORS_ZAPIER_CUSTOMER_UPDATES_ENABLED: String(zapierCustomerUpdatesEnabled), AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED: String(zapierOrderEventsEnabled), AMBASSADORS_ZAPIER_SHIPMENT_DELAYS_ENABLED: String(zapierShipmentDelaysEnabled), AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED: String(zapierCatalogUpdatesEnabled), AMBASSADORS_ZAPIER_STOCK_ADJUSTMENTS_ENABLED: String(zapierStockAdjustmentsEnabled), AMBASSADORS_DURABLE_WORKFLOWS_ENABLED: String(durableWorkflowsEnabled), AMBASSADORS_RECOVERY_OFFERS_ENABLED: String(recoveryOffersEnabled), AMBASSADORS_CUSTOMER_REPLIES_ENABLED: String(customerRepliesEnabled), AMBASSADORS_OPERATOR_REPLIES_ENABLED: String(operatorRepliesEnabled), AMBASSADORS_APP_ORIGIN: `http://127.0.0.1:${port}`, AMBASSADORS_SESSION_SECRET: randomBytes(48).toString('hex'), SUPABASE_URL: `http://127.0.0.1:${proxyPort}`, SUPABASE_SERVICE_ROLE_KEY: serviceToken, AMBASSADORS_AGENT_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_AGENT_CUSTOMER_ID: 'maya', AMBASSADORS_AGENT_EXPIRES_AT: new Date(Date.now() + 86400000).toISOString(), AMBASSADORS_AGENT_ALLOW_PURCHASES: 'false', AMBASSADORS_POSTGREST_PORT: postgrestPort, AMBASSADORS_PROXY_PORT: proxyPort, AMBASSADORS_DEMO_SCENARIO: scenario, ...(scenario === 'skincare' ? { AMBASSADORS_NEXT_DIST_DIR: '.next-skincare' } : {}), AMBASSADORS_TELEGRAM_WORKER_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_WORKFLOW_WORKER_TOKEN: randomBytes(48).toString('hex') };
+    const env = { ...localEnv, AMBASSADORS_AUTH_MODE: 'local', AMBASSADORS_LOCAL_DEMO: 'true', AMBASSADORS_CONTEXT_LAYER_ENABLED: 'true', AMBASSADORS_ZAPIER_CUSTOMER_UPDATES_ENABLED: String(zapierCustomerUpdatesEnabled), AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED: String(zapierOrderEventsEnabled), AMBASSADORS_ZAPIER_SHIPMENT_DELAYS_ENABLED: String(zapierShipmentDelaysEnabled), AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED: String(zapierCatalogUpdatesEnabled), AMBASSADORS_ZAPIER_STOCK_ADJUSTMENTS_ENABLED: String(zapierStockAdjustmentsEnabled), AMBASSADORS_DURABLE_WORKFLOWS_ENABLED: String(durableWorkflowsEnabled), AMBASSADORS_RECOVERY_OFFERS_ENABLED: String(recoveryOffersEnabled), AMBASSADORS_CUSTOMER_REPLIES_ENABLED: String(customerRepliesEnabled), AMBASSADORS_OPERATOR_REPLIES_ENABLED: String(operatorRepliesEnabled), AMBASSADORS_APP_ORIGIN: `http://127.0.0.1:${port}`, AMBASSADORS_SESSION_SECRET: randomBytes(48).toString('hex'), SUPABASE_URL: `http://127.0.0.1:${proxyPort}`, SUPABASE_SERVICE_ROLE_KEY: serviceToken, AMBASSADORS_AGENT_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_AGENT_CUSTOMER_ID: 'maya', AMBASSADORS_AGENT_EXPIRES_AT: new Date(Date.now() + 86400000).toISOString(), AMBASSADORS_AGENT_ALLOW_PURCHASES: 'false', AMBASSADORS_POSTGREST_PORT: postgrestPort, AMBASSADORS_PROXY_PORT: proxyPort, AMBASSADORS_DEMO_SCENARIO: scenario, AMBASSADORS_NEXT_DIST_DIR: nextDistDir, AMBASSADORS_TELEGRAM_WORKER_TOKEN: randomBytes(48).toString('hex'), AMBASSADORS_WORKFLOW_WORKER_TOKEN: randomBytes(48).toString('hex') };
     delete env.TELEGRAM_BOT_USERNAME;
     delete env.TELEGRAM_BOT_ID;
     if (telegramBot) Object.assign(env, { TELEGRAM_BOT_USERNAME: telegramBot.username, TELEGRAM_BOT_ID: telegramBot.botId });
@@ -220,7 +224,7 @@ try {
       if (attempt === 79) throw new Error('PostgREST did not become ready.');
       await new Promise(resolve => setTimeout(resolve, 250));
     }
-    launch(process.execPath, ['node_modules/next/dist/bin/next', 'dev', '--webpack', '--hostname', '127.0.0.1', '--port', port], env);
+    launch(process.execPath, ['node_modules/next/dist/bin/next', ...(production ? ['start'] : ['dev', '--webpack']), '--hostname', '127.0.0.1', '--port', port], env);
     await waitFor(`http://127.0.0.1:${port}/api/health`);
     if (durableWorkflowsEnabled) launchWorkflowWorker(env);
     if (env.AMBASSADORS_LOCAL_TELEGRAM_ENABLED === 'true' && env.TELEGRAM_BOT_TOKEN) {

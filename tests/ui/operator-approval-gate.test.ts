@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement } from 'react';
+import { act, createElement, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Operator from '../../src/app/(workspace)/operator/page';
@@ -104,7 +104,7 @@ beforeEach(() => {
   approvals = new Map(); approvalReadErrors = new Set(); deferSecondRunARead = false; runAReads = 0; finishLateRunA = [];
   container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
 });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it.each(['expired', 'missing'] as const)('keeps final resolution disabled for %s customer approval', async (status) => {
   approvals.set(caseA.id, status === 'expired' ? approval(caseA.id, 'expired', '2000-01-01T00:00:00Z') : approval(caseA.id, 'missing', null));
@@ -181,7 +181,7 @@ it('reconciles a committed resolution after the response is lost', async () => {
   const fetchMock = installApi({ loseResolutionResponse: true }); await mountOperator(); await prepareFinalAction();
   await act(async () => finalActionButton().click());
 
-  expect(caseDetail()?.textContent).toContain('Operator resolution persisted.');
+  expect(caseDetail()?.textContent).toContain('Fulfillment completed.');
   expect(caseDetail()?.textContent).toContain('Receipt ID: receipt-a');
   expect(caseDetail()?.textContent).toContain('Proposed learning');
   expect(caseDetail()?.textContent).toContain('Transfer from store under limit');
@@ -192,4 +192,76 @@ it('reconciles a committed resolution after the response is lost', async () => {
   expect(fetchMock.mock.calls.filter(([path]) => path === '/api/v1/runs/run-a').length).toBeGreaterThan(1);
   expect(fetchMock.mock.calls.filter(([path]) => path === '/api/v1/playbooks')).toHaveLength(2);
   expect(fetchMock.mock.calls.some(([path]) => path === '/api/v1/cases/case-a/purchase-approval')).toBe(true);
+});
+
+
+it('immediately replaces a StrictMode cleanup read and ignores its late approval response', async () => {
+  approvals.set(caseA.id, approval(caseA.id, 'active', '2035-01-01T00:00:00Z'));
+  const fetchMock = installApi(); const original = fetchMock.getMockImplementation()!;
+  let finishOld!: (response: Response) => void; let reads = 0;
+  fetchMock.mockImplementation((path: string, init: RequestInit = {}) => path === '/api/v1/cases/case-a/purchase-approval' && ++reads === 1
+    ? new Promise<Response>(resolve => { finishOld = resolve; }) : original(path, init));
+  await act(async () => root.render(createElement(StrictMode, null, createElement(Operator))));
+  expect(reads).toBe(2);
+  await prepareFinalAction(); expect(finalActionButton().disabled).toBe(false);
+  const approvalCalls = fetchMock.mock.calls.filter(([path]) => path === '/api/v1/cases/case-a/purchase-approval');
+  expect(approvalCalls[0][1].signal?.aborted).toBe(true);
+  await act(async () => finishOld(ok(approval(caseA.id, 'expired', '2000-01-01T00:00:00Z'))));
+  expect(finalActionButton().disabled).toBe(false);
+  expect(fetchMock.mock.calls.some(([path, init]) => path.endsWith('/resolve') && init.method === 'POST')).toBe(false);
+});
+
+it('keeps the current StrictMode read in flight when an abandoned read settles', async () => {
+  vi.useFakeTimers();
+  const fetchMock = installApi(); const original = fetchMock.getMockImplementation()!;
+  const pending: Array<(response: Response) => void> = [];
+  fetchMock.mockImplementation((path: string, init: RequestInit = {}) => path === '/api/v1/cases/case-a/purchase-approval'
+    ? new Promise<Response>(resolve => pending.push(resolve)) : original(path, init));
+  await act(async () => root.render(createElement(StrictMode, null, createElement(Operator))));
+  expect(pending).toHaveLength(2);
+  await prepareFinalAction(); expect(finalActionButton().disabled).toBe(true);
+  await act(async () => pending[0](ok(approval(caseA.id, 'active', '2035-01-01T00:00:00Z'))));
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(pending).toHaveLength(2); expect(finalActionButton().disabled).toBe(true);
+  await act(async () => pending[1](ok(approval(caseA.id, 'active', '2035-01-01T00:00:00Z'))));
+  expect(finalActionButton().disabled).toBe(false);
+});
+
+it('aborts approval reads on case change and unmount without letting an old grant unlock another case', async () => {
+  const fetchMock = installApi(); const original = fetchMock.getMockImplementation()!;
+  const pending = new Map<string, { signal?: AbortSignal; finish: (response: Response) => void }>();
+  fetchMock.mockImplementation((path: string, init: RequestInit = {}) => path.endsWith('/purchase-approval')
+    ? new Promise<Response>(finish => pending.set(path.split('/')[4], { signal: init.signal ?? undefined, finish })) : original(path, init));
+  await mountOperator(); await chooseCase('Jordan Lee'); await prepareFinalAction();
+  expect(pending.get(caseA.id)?.signal?.aborted).toBe(true); expect(finalActionButton().disabled).toBe(true);
+  await act(async () => pending.get(caseA.id)!.finish(ok(approval(caseA.id, 'active', '2035-01-01T00:00:00Z'))));
+  expect(finalActionButton().disabled).toBe(true); expect(caseDetail()?.textContent).toContain(caseB.summary);
+  await act(async () => root.unmount()); expect(pending.get(caseB.id)?.signal?.aborted).toBe(true);
+  await act(async () => pending.get(caseB.id)!.finish(ok(approval(caseB.id, 'active', '2035-01-01T00:00:00Z'))));
+  expect(fetchMock.mock.calls.some(([path, init]) => path.endsWith('/resolve') && init.method === 'POST')).toBe(false);
+});
+
+it('can replace a held approval read explicitly without reusing its late successful result', async () => {
+  approvals.set(caseA.id, approval(caseA.id, 'missing', null));
+  const fetchMock = installApi(); const original = fetchMock.getMockImplementation()!;
+  let finishOld!: (response: Response) => void; let reads = 0; let firstSignal: AbortSignal | undefined;
+  fetchMock.mockImplementation((path: string, init: RequestInit = {}) => {
+    if (path === '/api/v1/cases/case-a/purchase-approval' && ++reads === 1) { firstSignal = init.signal ?? undefined; return new Promise<Response>(resolve => { finishOld = resolve; }); }
+    return original(path, init);
+  });
+  await mountOperator(); expect(button('Refresh approval status').disabled).toBe(false);
+  await click('Refresh approval status'); expect(firstSignal?.aborted).toBe(true); expect(reads).toBe(2);
+  await prepareFinalAction(); expect(finalActionButton().disabled).toBe(true);
+  await act(async () => finishOld(ok(approval(caseA.id, 'active', '2035-01-01T00:00:00Z'))));
+  expect(finalActionButton().disabled).toBe(true);
+});
+
+it('checks current approval immediately when a hidden case view becomes visible', async () => {
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  approvals.set(caseA.id, approval(caseA.id, 'active', '2035-01-01T00:00:00Z'));
+  const fetchMock = installApi(); await mountOperator();
+  expect(fetchMock.mock.calls.filter(([path]) => path.endsWith('/purchase-approval'))).toHaveLength(0);
+  await act(async () => { Object.defineProperty(document, 'hidden', { configurable: true, value: false }); document.dispatchEvent(new Event('visibilitychange')); });
+  expect(fetchMock.mock.calls.filter(([path]) => path.endsWith('/purchase-approval'))).toHaveLength(1);
+  await prepareFinalAction(); expect(finalActionButton().disabled).toBe(false);
 });

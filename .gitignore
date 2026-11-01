@@ -3,5 +3,6 @@
 .next/
 .next-skincare/
 .next-skincare-build/
+output/dew-edit/
 node_modules/
 *.tsbuildinfo
