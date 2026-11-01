@@ -364,3 +364,27 @@ remount, and read polling without automatic mutations. Review/dismissal must
 never appear as customer contact or operational resolution. Show a configured
 scheduler separately from a recent persisted worker check. A browser-width check
 verifies the relationship panel and expandable source evidence.
+
+## C49: bounded model planning and exact outcome accounting
+
+Verify canonical second-candidate selection before care proposal insertion,
+priority-bound capability references, urgent-wait denial, exact stored raw-output
+binding, mode/consent/source/epoch fences and immutable known usage. Count and
+generation must share one input/schema. Assert four-attempt/request caps and
+known+reserved token/cost accounting for valid, invalid, partial, failed and
+unknown outcomes. Never repeat a started generation after response loss.
+
+Exercise actual SDK transport with malformed outputs while preserving metadata,
+zero/overlimit count responses, bounded body reads, and no SDK retries. Two fresh
+disposable SQL trials must prove phase recovery, concurrent reservation, real
+worker restart and lost-response safety. Mounted UI tests require Manager-only
+mode changes, exact actor/key/mode receipt recovery after runtime disablement,
+separate model/policy attribution and deterministic fallback, stale review guards
+and unknown-result controls. Display time zones across the repeated DST hour.
+
+Provider interoperability is separate: the retained immutable live intent
+permitted exactly one count and generation against a newly created disposable
+fixture. Its saved receipt proves actual provider usage/application; it is not
+Next.js authentication proof. The production UI separately enabled Maya's mode
+and correctly used zero model requests when no new eligible action existed.
+See `docs/29_MODEL_PLANNING.md` for exact results and boundaries.

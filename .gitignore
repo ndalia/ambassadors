@@ -8,3 +8,4 @@ node_modules/
 *.tsbuildinfo
 
 output/relationship-agent/
+output/relationship-planner/

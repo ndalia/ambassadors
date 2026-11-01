@@ -24,8 +24,8 @@ presenter-operated milestone.
 
 Customer detail pages include a saved relationship objective, sourced customer
 and business evidence, care suggestions, and explicit wait/pause/stop states.
-The first slice observes and proposes only: it makes no model calls or external
-sends. Enable the independent local scheduler when starting the app:
+The default observer makes no model calls or external sends; optional bounded
+model planning is available separately. Both modes only propose care work. Enable the independent local scheduler when starting the app:
 
 ```sh
 AMBASSADORS_RELATIONSHIP_AGENT_ENABLED=true \
@@ -38,8 +38,10 @@ credential and starts the relationship worker independently of messaging workers
 Objectives have a thirty-day fixed duration, fifteen-minute evaluation cadence
 and 2,880-check budget. Browser polling reads status; it does not run the agent.
 See [the brain and long-horizon implementation sequence](docs/27_RELATIONSHIP_AGENTS.md)
-for the current scope, reproducible verification and remaining planner/retrieval
-work.
+for the current scope and reproducible verification. Optional bounded model
+planning is described in [the planner runbook](docs/29_MODEL_PLANNING.md);
+[the build ledger](docs/28_AGENT_BUILD_LEDGER.md) tracks remaining brain/retrieval
+and execution work.
 
 ## Read first
 

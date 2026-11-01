@@ -2867,3 +2867,108 @@ boundaries. Verification uses newly created disposable databases rather than the
 retained skincare recording state. Required evidence includes exact replay,
 unauthorized/foreign scope, duplicate observations, concurrent ticks, consent and
 source changes, pause/stop/expiry/budget, persisted restart and zero external effects.
+
+## C49 ADR: bounded relationship model planning (2026-11-01)
+
+Integrator-approved additive extension of C48. `RelationshipObjectiveWorkspace`
+adds optional `planner`; the observer default remains deterministic. Objective
+`modelCalls` widens from literal zero to a truthful generation-request count;
+`externalActions` remains zero. Types live in `relationship-agent.ts`.
+
+### Mode and authority
+
+Add POST `/api/v1/customers/:id/relationship-objective/planner` with
+`{objectiveId,expectedVersion,mode:'deterministic'|'model_assisted',expectedActorId,idempotencyKey}`.
+It uses action `planner_mode` in the existing immutable receipt contract and
+includes the chosen `mode` for exact response binding. Only the current Manager
+can change this mode. The mutation stores a choice and budget approval, not a
+provider call. Enabling also requires the separate server-side feature flag
+`AMBASSADORS_RELATIONSHIP_PLANNER_ENABLED` and configured OpenAI access; browser
+input never enables server capabilities or supplies pricing/budget fields.
+Mode changes never reset objective deadline or consumed/reserved budgets.
+
+Existing staff checks and due wakes use current canonical eligibility first.
+No consent, no messaging permission, truncated evidence, deadline or evaluation
+exhaustion bypass model planning. Existing pending care work is not replaced by
+a model suggestion. For new eligible sources in model mode, save a planning
+attempt instead of immediately choosing the deterministic proposal. The private
+worker claims the saved attempt and performs provider I/O outside SQL.
+
+### Planner input and output
+
+One structured generation per materially new semantic context, with policy
+version `care-planner-v1`. A stable input fingerprint covers eligible sources and
+relevant dispositions; idle wake counters and read timestamps do not create new
+turns. Mode toggles and fresh idempotency keys cannot repeat the same input.
+
+Use only the highest eligible priority class: fulfillment, delivery recovery,
+then optional post-purchase care. The model selects `propose_care(candidateRef)`
+from server-issued candidate references. Only the optional check-in class may
+select a bounded `wait` with `await_new_evidence` or `no_suitable_candidate`.
+Urgent operational work cannot select wait. No tools, arbitrary URLs, price,
+customer IDs, discounts, purchase authority or free-text factual claims are
+accepted from the model. Output is a strict schema of allowlisted references,
+capability/reason codes and cited evidence references.
+
+The server renders the public summary and short proposed/waiting checkpoints
+from the validated choice and canonical data. This records a proposed next step,
+not private chain of thought or a claim of completed execution. Evidence retains
+source IDs, revisions and observation times. Policy validation is shown
+separately from model selection. A subsequent materially changed context can
+create a revision that supersedes an earlier plan within the remaining budget.
+
+### Budget and provider boundary
+
+Pin `gpt-5.4-mini-2026-03-17`, standard service tier, `store:false`, no previous
+response/conversation state and `maxRetries:0`. Each objective permits four
+attempts, at most four count requests and four generation requests, 6,000 input
+tokens and 600 output tokens per generation, with 26,400 total generation-token
+capacity. Count the exact immutable input/instructions/schema through
+`responses.inputTokens.count` before generation. Count timeout is three seconds;
+generation timeout is eight seconds, within the existing fifteen-second worker
+request bound. Database reconciliation may outlive a lost HTTP response without
+repeating a provider step.
+
+Reserve 6,600 tokens and 7,200 estimated-cost micros before counting; narrow the
+reservation using the verified count, then settle actual known usage from the
+provider envelope. A four-turn maximum reserves at most 28,800 micros, beneath a
+30,000-micro estimated-cost ceiling. The saved rate card is
+`gpt-5.4-mini-standard-2026-11-01`: input $0.75 and output $4.50 per million text
+tokens, verified against the [official model page](https://developers.openai.com/api/docs/models/gpt-5.4-mini).
+Cached inputs are conservatively counted at the full input rate. These values
+are a versioned estimate rather than an invoice or provider billing guarantee.
+Hard request/token limits remain independently enforced. Input counting uses
+the [official counting API](https://developers.openai.com/api/docs/guides/token-counting),
+with generation-only controls added only to the generation request.
+
+### Durable attempt lifecycle
+
+Reserve before I/O, then claim with owner/fence and current mode/consent checks.
+Persist counting/generating transitions before each provider step. A stale
+worker cannot issue the next request or apply a plan. Capture known response ID,
+model and usage before validating the decision; invalid or stale output still
+consumed real provider capacity and must be accounted for. Late known evidence
+can settle the original attempt's historical record after lease loss, while
+application requires current owner/fence/objective/source applicability.
+
+Unknown results retain unresolved reservations and block automatic new model
+keys. Lost response recovery reads/reconciles the same saved attempt and never
+starts another generation. A changed mode invalidates old application authority
+without erasing its provider receipt. Definitive invalid/failed results consume
+an attempt slot and remain visible. Where deterministic operation is used
+instead, attribute it explicitly to care rules; never present it as model output.
+Unknown planning requires attention or an explicit Manager mode change before
+further planning. Existing customer consent, offer approval and purchase rules
+are unaffected.
+
+### Verification
+
+Provider fakes exercise actual SDK request shapes, identical count/generation
+inputs, strict references, urgent-wait denial, budget reservations, spend on
+invalid output, no automatic retries, late/stale proof and exact recovery.
+Disposable PostgreSQL tests cover concurrent reserve/claim, mode and consent
+withdrawal, source changes, budget exhaustion and restart/lost-response behavior.
+Mounted UI tests distinguish model choice, policy verdict and deterministic
+fallback; show known/reserved budgets, stale plans and unknown attempts without
+providing a fresh-call recovery button. A separately bounded fictional live
+check is recorded honestly before claiming provider interoperability.

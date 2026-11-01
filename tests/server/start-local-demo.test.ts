@@ -11,7 +11,7 @@ const script = fileURLToPath(new URL('../../scripts/start-local-demo.mjs', impor
 const directories: string[] = [];
 afterEach(() => { for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true }); });
 
-function run(args: string[], snapshot: { exists: boolean; initialized: boolean; tables: number; scenario?: string; productionBuild?: boolean; captureLaunch?: boolean; relationshipEnabled?: boolean } = { exists: true, initialized: false, tables: 1 }) {
+function run(args: string[], snapshot: { exists: boolean; initialized: boolean; tables: number; scenario?: string; productionBuild?: boolean; captureLaunch?: boolean; relationshipEnabled?: boolean; plannerEnabled?: boolean; plannerConfigured?: boolean } = { exists: true, initialized: false, tables: 1 }) {
   const directory = mkdtempSync(join(tmpdir(), 'ambassadors-boot-test-'));
   directories.push(directory);
   const trace = join(directory, 'trace.jsonl');
@@ -44,20 +44,20 @@ childProcess.spawnSync=(command,args,options={})=>{
 };
 childProcess.spawn=(command,args,options)=>{
  if(!state.captureLaunch) throw new Error('Unexpected service launch in boot test: '+command);
- fs.appendFileSync(process.env.BOOT_LAUNCH_TRACE,JSON.stringify({command,args,distDir:options.env.AMBASSADORS_NEXT_DIST_DIR,scenario:options.env.AMBASSADORS_DEMO_SCENARIO,relationshipEnabled:options.env.AMBASSADORS_RELATIONSHIP_AGENT_ENABLED,durableEnabled:options.env.AMBASSADORS_DURABLE_WORKFLOWS_ENABLED,hasRelationshipToken:options.env.AMBASSADORS_RELATIONSHIP_AGENT_WORKER_TOKEN?.length>=32})+'\\n');
+ fs.appendFileSync(process.env.BOOT_LAUNCH_TRACE,JSON.stringify({command,args,distDir:options.env.AMBASSADORS_NEXT_DIST_DIR,scenario:options.env.AMBASSADORS_DEMO_SCENARIO,relationshipEnabled:options.env.AMBASSADORS_RELATIONSHIP_AGENT_ENABLED,plannerEnabled:options.env.AMBASSADORS_RELATIONSHIP_PLANNER_ENABLED,durableEnabled:options.env.AMBASSADORS_DURABLE_WORKFLOWS_ENABLED,hasRelationshipToken:options.env.AMBASSADORS_RELATIONSHIP_AGENT_WORKER_TOKEN?.length>=32})+'\\n');
  const child=new EventEmitter();child.kill=()=>true;return child;
 };
 syncBuiltinESMExports();
 globalThis.fetch=async()=>new Response('{}',{status:200});
 `);
-  const result = spawnSync(process.execPath, ['--import', preload, script, ...args], { encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL', env: { ...process.env, AMBASSADORS_POSTGREST_BIN: join(directory, 'postgrest'), BOOT_TRACE: trace, BOOT_LAUNCH_TRACE: launchTrace, BOOT_SNAPSHOT: JSON.stringify(snapshot), TELEGRAM_BOT_TOKEN: '', TELEGRAM_CHAT_ID: '', OPENAI_API_KEY: '', AMBASSADORS_LOCAL_TELEGRAM_ENABLED: 'false', AMBASSADORS_DURABLE_WORKFLOWS_ENABLED: 'false', AMBASSADORS_RELATIONSHIP_AGENT_ENABLED: String(snapshot.relationshipEnabled ?? false), PGHOST: 'production.invalid', PGHOSTADDR: '203.0.113.1', PGDATABASE: 'production' } });
+  const result = spawnSync(process.execPath, ['--import', preload, script, ...args], { encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL', env: { ...process.env, AMBASSADORS_POSTGREST_BIN: join(directory, 'postgrest'), BOOT_TRACE: trace, BOOT_LAUNCH_TRACE: launchTrace, BOOT_SNAPSHOT: JSON.stringify(snapshot), TELEGRAM_BOT_TOKEN: '', TELEGRAM_CHAT_ID: '', OPENAI_API_KEY: snapshot.plannerConfigured ? 'fixture-planner-key-never-sent' : '', AMBASSADORS_RELATIONSHIP_PLANNER_ENABLED: String(snapshot.plannerEnabled ?? false), AMBASSADORS_LOCAL_TELEGRAM_ENABLED: 'false', AMBASSADORS_DURABLE_WORKFLOWS_ENABLED: 'false', AMBASSADORS_RELATIONSHIP_AGENT_ENABLED: String(snapshot.relationshipEnabled ?? false), PGHOST: 'production.invalid', PGHOSTADDR: '203.0.113.1', PGDATABASE: 'production' } });
   let calls: Array<{ input: string; host: string; database: string; hostAddress?: string }> = [];
   try { calls = readFileSync(trace, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)); } catch {}
   const diagnostics = JSON.stringify({ args, error: result.error?.message ?? null, status: result.status, signal: result.signal, mockCalls: calls.length });
   expect(result.error, diagnostics).toBeUndefined();
   expect(result.signal, diagnostics).toBeNull();
   expect(result.status, diagnostics).toBeTypeOf('number');
-  let launches: Array<{ command: string; args: string[]; distDir: string; scenario: string; relationshipEnabled: string; durableEnabled: string; hasRelationshipToken: boolean }> = [];
+  let launches: Array<{ command: string; args: string[]; distDir: string; scenario: string; relationshipEnabled: string; plannerEnabled: string; durableEnabled: string; hasRelationshipToken: boolean }> = [];
   try { launches = readFileSync(launchTrace, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)); } catch {}
   return { result, calls, launches };
 }
@@ -100,6 +100,22 @@ describe('local demo boot safety', () => {
     const merchant = enabled.calls.findIndex(call => call.input.includes('create schema if not exists ambassadors_local_merchant'));
     expect(install).toBeGreaterThan(merchant);
     expect(enabled.calls.some(call => /truncate table|delete from public.orders/i.test(call.input))).toBe(false);
+  });
+
+  it('keeps model planning disabled unless its separate flag and configured key are both present', () => {
+    const snapshot = { exists: true, initialized: true, tables: 1, scenario: 'skincare', productionBuild: true, captureLaunch: true, relationshipEnabled: true };
+    for (const settings of [{}, { plannerEnabled: true }, { plannerConfigured: true }, { plannerEnabled: true, plannerConfigured: true }]) {
+      const result = run(['--production', '--scenario=skincare'], { ...snapshot, ...settings });
+      expect(result.result.status).toBe(0);
+      const enabled = Boolean(settings.plannerEnabled && settings.plannerConfigured);
+      expect(result.calls.find(call => call.input.includes('select public.ambassadors_relationship_planner_configure('))?.input)
+        .toContain(`configure(${enabled})`);
+      expect(result.launches.find(call => call.args[0] === 'scripts/relationship-agent-worker.mjs')?.plannerEnabled).toBe(String(enabled));
+      const observerInstall = result.calls.findIndex(call => call.input.includes('create schema if not exists ambassadors_local_relationship_objectives'));
+      const plannerInstall = result.calls.findIndex(call => call.input.includes('create schema if not exists ambassadors_local_relationship_planning'));
+      expect(plannerInstall).toBeGreaterThan(observerInstall);
+      expect(result.calls.some(call => /truncate table|delete from public.orders/i.test(call.input))).toBe(false);
+    }
   });
 
   it('preserves the default development command and permits reset-only without a production build', () => {

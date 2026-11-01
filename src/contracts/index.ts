@@ -695,3 +695,5 @@ export type StockIngressDiagnostic = {
 export type StockIngressDiagnostics = { asOf: string; limit: 20; entries: StockIngressDiagnostic[] };
 
 export type { RelationshipObjectiveState, RelationshipObjective, RelationshipCareProposal, RelationshipBrain, RelationshipObjectiveWorkspace, RelationshipObjectiveReceipt, RelationshipObjectiveMutation, RelationshipObjectiveCommand } from './relationship-agent';
+
+export type { RelationshipPlannerMode, RelationshipPlanEvidence, RelationshipPlan, RelationshipPlanningAttempt, RelationshipPlanner } from './relationship-agent';

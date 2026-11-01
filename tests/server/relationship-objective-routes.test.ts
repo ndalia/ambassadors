@@ -22,7 +22,7 @@ function workspace() {
   return { customerId: 'maya', brain: { customer: { profile: { id: 'maya' } }, fingerprint: 'fingerprint' }, objective: null, proposal: null, history: [], historyLimit: 20, runtime: { enabled: false, lastWorkerCheckAt: null } };
 }
 beforeEach(() => {
-  vi.clearAllMocks(); vi.stubEnv('AMBASSADORS_AUTH_MODE', 'local'); vi.stubEnv('AMBASSADORS_LOCAL_DEMO', 'true');
+  vi.clearAllMocks(); vi.stubEnv('AMBASSADORS_RELATIONSHIP_PLANNER_ENABLED', 'false'); vi.stubEnv('AMBASSADORS_AUTH_MODE', 'local'); vi.stubEnv('AMBASSADORS_LOCAL_DEMO', 'true');
   vi.stubEnv('AMBASSADORS_SESSION_SECRET', 'session-private-secret-at-least-32-characters');
   vi.stubEnv('AMBASSADORS_APP_ORIGIN', origin); vi.stubEnv('AMBASSADORS_RELATIONSHIP_AGENT_ENABLED', 'true');
   vi.stubEnv('AMBASSADORS_RELATIONSHIP_AGENT_WORKER_TOKEN', token); vi.stubEnv('AMBASSADORS_DURABLE_WORKFLOWS_ENABLED', 'false');

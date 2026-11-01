@@ -69,9 +69,11 @@ concurrent evaluations, changed consent, restart with a persisted wake, and two
 rehearsals in newly created disposable databases. The retained skincare workspace
 must not be reset or used as a test fixture.
 
-### 2. Bounded model planner
+### 2. Bounded model planner — implemented in C49
 
-Allow the model to select among typed care capabilities and produce a short
+C49 implements bounded source selection; see `docs/29_MODEL_PLANNING.md` for
+provider/persistence proof and practical limits. The continuing target is to
+allow the model to select among typed care capabilities and produce a short
 revisable plan using retrieved evidence. Store structured decisions and tool
 results, not private chain of thought. Apply per-wake turns, token/cost limits,
 allowed-tool policy and a deterministic verifier. Start with proposed actions;

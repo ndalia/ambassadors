@@ -12,7 +12,7 @@ function workspace(version = 2): RelationshipObjectiveWorkspace {
     objective: { id: objectiveId, customerId: 'maya', kind: 'relationship_care', state: 'waiting', version, reason: 'Waiting.', lastBrainFingerprint: null, createdAt: receipt.createdAt, deadlineAt: receipt.createdAt, lastEvaluatedAt: null, nextWakeAt: null, evaluations: 0, maxEvaluations: 2880, cadenceSeconds: 900, modelCalls: 0, externalActions: 0 }, runtime: { enabled: false, lastWorkerCheckAt: null }, proposal: null, history: [], historyLimit: 20 };
 }
 beforeEach(() => {
-  vi.clearAllMocks(); mocks.configured.mockReturnValue(true);
+  vi.clearAllMocks(); vi.stubEnv('AMBASSADORS_RELATIONSHIP_PLANNER_ENABLED', 'false'); mocks.configured.mockReturnValue(true);
   vi.stubEnv('AMBASSADORS_AUTH_MODE', 'local'); vi.stubEnv('AMBASSADORS_LOCAL_DEMO', 'true'); vi.stubEnv('AMBASSADORS_RELATIONSHIP_AGENT_ENABLED', 'false');
   mocks.rpc.mockImplementation(async (name: string) => name === 'ambassadors_relationship_command' ? receipt : workspace());
 });

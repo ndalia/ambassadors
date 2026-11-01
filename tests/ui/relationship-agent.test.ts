@@ -3,7 +3,7 @@ import { act, createElement, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { RelationshipAgentPanel } from '../../src/components/RelationshipAgentPanel';
-import type { RelationshipCareProposal, RelationshipObjective, RelationshipObjectiveMutation, RelationshipObjectiveReceipt, RelationshipObjectiveWorkspace } from '../../src/contracts';
+import type { RelationshipCareProposal, RelationshipObjective, RelationshipObjectiveMutation, RelationshipObjectiveReceipt, RelationshipObjectiveWorkspace, RelationshipPlanner } from '../../src/contracts';
 
 vi.mock('next/link', () => ({ default: ({ children, ...props }: { children: React.ReactNode }) => createElement('a', props, children) }));
 const stamp = '2026-11-01T18:00:00Z';
@@ -34,18 +34,19 @@ beforeEach(() => {
     if (init.method === 'GET') return readHandler ? readHandler() : ok(current);
     const body = JSON.parse(init.body as string);
     if (postMode === 'deny') return fail('CONFLICT', 'Current evidence changed.');
-    const action = path.endsWith('/start') ? 'start' : path.endsWith('/check') ? 'check' : path.endsWith('/decision') ? body.decision : body.action;
+    const action = path.endsWith('/start') ? 'start' : path.endsWith('/check') ? 'check' : path.endsWith('/planner') ? 'planner_mode' : path.endsWith('/decision') ? body.decision : body.action;
     let receipt = ledger.get(body.idempotencyKey);
     if (!receipt) {
       if (action === 'start') current.objective = objective(customerId);
       else if (current.objective) {
         current.objective.version++;
+        if (action === 'planner_mode') current.planner!.mode = body.mode;
         if (action === 'pause') { current.objective.state = 'paused'; current.objective.nextWakeAt = null; }
         if (action === 'resume') current.objective.state = 'waiting';
         if (action === 'stop') { current.objective.state = 'stopped'; current.objective.nextWakeAt = null; }
         if ((action === 'reviewed' || action === 'dismissed') && current.proposal) { current.history.push({ ...current.proposal, state: action, decidedAt: stamp, decidedBy: body.expectedActorId }); current.proposal = null; current.objective.state = 'waiting'; }
       }
-      receipt = { id: 'receipt-' + ledger.size, idempotencyKey: body.idempotencyKey, action, actorId: body.expectedActorId, customerId: current.customerId, objectiveId: current.objective!.id, version: current.objective!.version, createdAt: stamp }; ledger.set(body.idempotencyKey, receipt);
+      receipt = { id: 'receipt-' + ledger.size, idempotencyKey: body.idempotencyKey, action, actorId: body.expectedActorId, customerId: current.customerId, objectiveId: current.objective!.id, version: current.objective!.version, createdAt: stamp, ...(action === 'planner_mode' ? { mode: body.mode } : {}) }; ledger.set(body.idempotencyKey, receipt);
     }
     if (postMode === 'lose') { postMode = 'normal'; throw new TypeError('Response lost after commit'); }
     return ok({ receipt: { ...receipt, ...(postMode === 'wrong_actor' ? { actorId: 'manager_demo' } : {}), ...receiptOverride }, workspace: current });
@@ -134,4 +135,62 @@ it('explains changed context without implying paused or ended objectives will ch
   current.objective.state = 'paused'; await click('Refresh agent'); expect(host.textContent).toContain('Resume watching to evaluate it.'); expect(button('Check now').disabled).toBe(true);
   current.objective.state = 'stopped'; await click('Refresh agent'); expect(host.textContent).toContain('This objective has ended; no further checks are scheduled.');
   current.objective.lastBrainFingerprint = current.brain.fingerprint; await click('Refresh agent'); expect(host.textContent).not.toContain('context changed since the last decision');
+});
+
+function planner(): RelationshipPlanner {
+  return { mode: 'model_assisted', enabled: true, status: 'ready', reason: 'A saved model choice passed policy checks.', policyVersion: 'care-planner-v1', latestAttempt: { id: 'attempt-1', objectiveId: 'objective-maya', customerId: 'maya', status: 'applied', createdAt: stamp, updatedAt: stamp, errorCode: null, inputTokensCounted: 1200, providerResponseId: 'private-response', model: 'pinned-model', inputTokensKnown: 1200, outputTokensKnown: 100 }, latestPlan: { id: 'plan-1', attemptId: 'attempt-1', objectiveId: 'objective-maya', customerId: 'maya', revision: 2, supersedesId: 'plan-0', brainFingerprint: 'brain-1', summary: 'Review the existing reserve fulfillment issue.', decision: { capability: 'propose_care', kind: 'fulfillment_review', source: { kind: 'fulfillment_case', id: 'case-1', revision: 'pending-v1' } }, evidence: [{ ref: 'issue-ref-1', kind: 'fulfillment_case', sourceId: 'case-1', revision: 'pending-v1', observedAt: stamp }], steps: [{ label: 'Ask staff to review reserve fulfillment', status: 'proposed' }, { label: 'Wait for the canonical case outcome', status: 'waiting' }], policy: { status: 'allowed', reason: 'Existing issue is still pending.' }, applicability: 'current', proposalId: 'proposal-1', createdAt: stamp, nextWakeAt: stamp }, budget: { maxTurns: 4, turnsUsed: 1, countRequestsUsed: 1, generationRequestsUsed: 1, maxInputTokensPerTurn: 6000, maxOutputTokensPerTurn: 600, maxTokens: 26400, inputTokensKnown: 1200, outputTokensKnown: 100, tokensReserved: 6600, maxEstimatedCostMicros: 30000, estimatedCostKnownMicros: 1350, estimatedCostReservedMicros: 7200, rateCardVersion: 'gpt-5.4-mini-standard-2026-11-01' } };
+}
+it('shows a saved model selection separately from policy, bounded budget and source evidence', async () => {
+  current.objective = { ...objective(), state: 'review_required', modelCalls: 1 }; current.planner = planner(); current.proposal = proposal();
+  await render(); expect(host.textContent).toContain('Suggested by model'); expect(host.textContent).toContain('Policy check · Allowed for staff review'); expect(host.textContent).toContain('Ask staff to review reserve fulfillment · proposed'); expect(host.textContent).toContain('case-1'); expect(host.textContent).toContain('pending-v1'); expect(host.textContent).toContain('18,500 / 26,400'); expect(host.textContent).toContain('1,300 · 6,600'); expect(host.textContent).toContain('$0.0014 · $0.0072 / $0.03 ceiling'); expect(host.textContent).not.toContain('private-response'); expect(button('Mark reviewed').disabled).toBe(false); expect(writes()).toHaveLength(0);
+});
+it('makes planner mode a manager-only exact scoped mutation without requesting generation', async () => {
+  current.objective = objective(); current.planner = { ...planner(), mode: 'deterministic', latestPlan: null, latestAttempt: null };
+  await render(); expect(host.textContent).toContain('Next steps are selected by care rules.'); expect(host.textContent).not.toContain('Enable model planning');
+  actor = 'manager_demo'; await render(); await click('Enable model planning');
+  expect(writes()).toHaveLength(1); expect(writes()[0][0]).toBe('/api/v1/customers/maya/relationship-objective/planner'); expect(JSON.parse(writes()[0][1].body as string)).toEqual({ objectiveId: 'objective-maya', expectedVersion: 1, mode: 'model_assisted', expectedActorId: 'manager_demo', idempotencyKey: expect.any(String) }); expect(localStorage.getItem('ambassadors.relationship-objective.v1.manager_demo.maya')).toBeNull(); expect(current.planner.budget.turnsUsed).toBe(1); expect(button('Use care rules').disabled).toBe(false);
+});
+it('retains and replays an uncertain planner-mode command only with a matching receipt mode', async () => {
+  actor = 'manager_demo'; current.objective = objective(); current.planner = { ...planner(), mode: 'deterministic' }; receiptOverride = { mode: 'deterministic' };
+  await render(); await click('Enable model planning'); const first = writes()[0]; expect(host.textContent).toContain('receipt does not match this request');
+  const saved = localStorage.getItem('ambassadors.relationship-objective.v1.manager_demo.maya'); expect(saved).toContain('"action":"planner_mode"'); expect(saved).toContain('"mode":"model_assisted"');
+  await act(async () => root.unmount()); root = createRoot(host); await render(); receiptOverride = null; await click('Recover saved request'); expect(writes()[1]).toEqual(first); expect(ledger.size).toBe(1); expect(localStorage.getItem('ambassadors.relationship-objective.v1.manager_demo.maya')).toBeNull();
+});
+it('keeps an unknown model result read-only while a manager can turn model mode off', async () => {
+  current.objective = { ...objective(), state: 'review_required' }; current.proposal = proposal(); current.planner = { ...planner(), status: 'unknown', reason: 'The provider outcome is not confirmed.' }; current.planner.latestAttempt!.status = 'unknown';
+  await render(); expect(host.textContent).toContain('Planning result not confirmed.'); expect(host.textContent).toContain('PREVIOUS CONFIRMED PLAN'); expect(button('Check now').disabled).toBe(true); expect(button('Mark reviewed').disabled).toBe(true); expect(host.textContent).not.toContain('Recover planning result'); await click('Refresh agent'); expect(writes()).toHaveLength(0);
+  actor = 'manager_demo'; await render(); await click('Use care rules'); expect(writes()).toHaveLength(1); expect(JSON.parse(writes()[0][1].body as string)).toMatchObject({ mode: 'deterministic', expectedActorId: 'manager_demo', expectedVersion: 1 });
+});
+it('blocks stale plan review and does not claim proposed checkpoints are completed', async () => {
+  current.objective = { ...objective(), state: 'review_required' }; current.proposal = proposal(); current.planner = planner(); current.planner.latestPlan!.applicability = 'stale';
+  await render(); expect(button('Mark reviewed').disabled).toBe(true); expect(host.textContent).toContain('no longer matches current evidence'); expect(host.textContent).toContain('· proposed'); expect(host.textContent).toContain('· waiting'); expect(host.textContent).not.toContain('· completed');
+});
+it('rejects foreign plan scope and never offers enabling when server capabilities are disabled', async () => {
+  current.objective = objective(); current.planner = planner(); current.planner.latestPlan!.customerId = 'jordan';
+  await render(); expect(host.textContent).toContain('does not match this customer');
+  current.planner.latestPlan = null; current.planner.latestAttempt = null; current.planner.mode = 'deterministic'; current.planner.enabled = false; actor = 'manager_demo'; await render(); expect(button('Enable model planning').disabled).toBe(true); expect(writes()).toHaveLength(0);
+});
+
+it('keeps care-rule checks available after mode-off despite a historical unknown model attempt', async () => {
+  current.objective = { ...objective(), modelCalls: 1 }; current.planner = { ...planner(), mode: 'deterministic', status: 'unknown', latestPlan: null }; current.planner.latestAttempt!.status = 'unknown';
+  await render(); expect(button('Check now').disabled).toBe(false); expect(host.textContent).toContain('Care rules are active; no model retry will be requested.');
+  await click('Check now'); expect(writes()).toHaveLength(1); expect(writes()[0][0]).toBe('/api/v1/customers/maya/relationship-objective/check'); expect(current.objective.modelCalls).toBe(1); expect(current.planner.budget.generationRequestsUsed).toBe(1); expect(current.planner.latestAttempt!.id).toBe('attempt-1');
+});
+
+it('attributes deterministic fallback separately from an invalid model attempt', async () => {
+  current.objective = { ...objective(), state: 'review_required' }; current.proposal = proposal(); current.planner = { ...planner(), status: 'failed', reason: 'The model choice was invalid. Care rules selected the next step.', latestPlan: null }; current.planner.latestAttempt!.status = 'invalid'; current.planner.latestAttempt!.errorCode = 'INVALID_DECISION';
+  await render(); const suggestion = host.querySelector('[aria-label="Care suggestion"]')!; expect(suggestion.textContent).toContain('Selected by care rules'); expect(suggestion.textContent).not.toContain('Model-selected'); expect(host.textContent).toContain('The model choice was invalid.'); expect(host.textContent).toContain('INVALID_DECISION'); expect(button('Mark reviewed').disabled).toBe(false);
+  current.planner = planner(); await click('Refresh agent'); expect(suggestion.isConnected).toBe(true); expect(host.querySelector('[aria-label="Care suggestion"]')!.textContent).toContain('Model-selected care suggestion');
+});
+
+it('distinguishes the two fall-back hours in the browser time zone', async () => {
+  const previousZone = process.env.TZ; process.env.TZ = 'America/Los_Angeles';
+  try {
+    current.objective = { ...objective(), lastEvaluatedAt: '2026-11-01T08:59:00Z', nextWakeAt: '2026-11-01T09:14:00Z' };
+    await render();
+    const facts = Array.from(host.querySelectorAll('dl > div'));
+    const last = facts.find(node => node.querySelector('dt')?.textContent === 'Last decision')?.querySelector('dd')?.textContent;
+    const next = facts.find(node => node.querySelector('dt')?.textContent === 'Next check')?.querySelector('dd')?.textContent;
+    expect(last).toMatch(/1:59:00.*(?:PDT|GMT-7)/); expect(next).toMatch(/1:14:00.*(?:PST|GMT-8)/);
+  } finally { if (previousZone === undefined) delete process.env.TZ; else process.env.TZ = previousZone; }
 });
