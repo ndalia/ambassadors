@@ -37,7 +37,7 @@ it('loads a fresh recovery queue through manager/operator switches while the old
     expect(container.textContent).toContain('Read-only. A manager applies this decision.');
     session.persona = 'manager_demo'; session.workspaceRole = 'manager';
     await act(async () => root.render(createElement(ApprovalsPage)));
-    expect(container.textContent).toContain('shipment recovery offers awaiting review');
+    expect(container.textContent).toContain('1 shipment recovery offer awaiting review');
     expect(container.textContent).not.toContain('Recording decision…');
     expect(findButton('Refresh offers').disabled).toBe(false);
     expect(container.querySelector<HTMLTextAreaElement>('textarea')!.disabled).toBe(false);

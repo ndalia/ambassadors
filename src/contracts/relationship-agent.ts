@@ -1,5 +1,6 @@
 import type { Customer, ID } from './index';
 import type { RelationshipRetrieval } from './knowledge';
+import type { RelationshipExecutionWorkspace } from './relationship-execution';
 
 export type RelationshipObjectiveState = 'waiting' | 'review_required' | 'paused' | 'stopped' | 'expired' | 'budget_exhausted' | 'consent_withdrawn';
 export type RelationshipObjective = {
@@ -35,14 +36,18 @@ export type RelationshipObjectiveWorkspace = {
   customerId: ID; brain: RelationshipBrain; objective: RelationshipObjective | null;
   runtime: { enabled: boolean; lastWorkerCheckAt: string | null };
   planner?: RelationshipPlanner;
+  execution?: RelationshipExecutionWorkspace;
   proposal: RelationshipCareProposal | null; history: RelationshipCareProposal[]; historyLimit: 20;
 };
 export type RelationshipObjectiveReceipt = {
-  id: ID; action: 'start' | 'check' | 'pause' | 'resume' | 'stop' | 'reviewed' | 'dismissed' | 'planner_mode';
+  id: ID; action: 'start' | 'check' | 'pause' | 'resume' | 'stop' | 'reviewed' | 'dismissed' | 'planner_mode' | 'authorize_execution' | 'revoke_execution';
   objectiveId: ID; customerId: ID; actorId: ID; idempotencyKey: string; version: number; createdAt: string; mode?: RelationshipPlannerMode;
+  grantId?: ID; grantVersion?: number; previewRevision?: string;
 };
 export type RelationshipObjectiveMutation = { receipt: RelationshipObjectiveReceipt; workspace: RelationshipObjectiveWorkspace };
 export type RelationshipObjectiveCommand =
+  | { action: 'authorize_execution'; expectedPreviewRevision: string; objectiveId: ID; expectedVersion: number; expectedActorId: 'manager_demo'; idempotencyKey: string }
+  | { action: 'revoke_execution'; grantId: ID; expectedGrantVersion: number; objectiveId: ID; expectedVersion: number; expectedActorId: 'manager_demo'; idempotencyKey: string }
   | { action: 'planner_mode'; mode: RelationshipPlannerMode; objectiveId: ID; expectedVersion: number; expectedActorId: 'operator_demo' | 'manager_demo'; idempotencyKey: string }
   | { action: 'start'; expectedActorId: 'operator_demo' | 'manager_demo'; idempotencyKey: string }
   | { action: 'check' | 'pause' | 'resume' | 'stop'; objectiveId: ID; expectedVersion: number; expectedActorId: 'operator_demo' | 'manager_demo'; idempotencyKey: string }

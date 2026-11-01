@@ -11,3 +11,7 @@ output/relationship-agent/
 output/relationship-planner/
 
 output/relationship-knowledge/
+
+.next-execution-verification-build/
+
+output/relationship-execution/

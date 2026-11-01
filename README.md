@@ -25,7 +25,9 @@ presenter-operated milestone.
 Customer detail pages include a saved relationship objective, sourced customer
 and business evidence, care suggestions, and explicit wait/pause/stop states.
 The default observer makes no model calls or external sends; optional bounded
-model planning is available separately. Both modes only propose care work. Enable the independent local scheduler when starting the app:
+model planning is available separately. Both planning modes propose care work;
+a separate Manager grant can permit one internal recovery draft. Enable the
+independent local scheduler when starting the app:
 
 ```sh
 AMBASSADORS_RELATIONSHIP_AGENT_ENABLED=true \
@@ -41,8 +43,9 @@ See [the brain and long-horizon implementation sequence](docs/27_RELATIONSHIP_AG
 for the current scope and reproducible verification. Optional bounded model
 planning is described in [the planner runbook](docs/29_MODEL_PLANNING.md);
 [reviewed knowledge](docs/30_REVIEWED_KNOWLEDGE.md) describes sourced staff context;
-[the build ledger](docs/28_AGENT_BUILD_LEDGER.md) tracks remaining integration and
-execution work. [Hosted readiness](docs/31_HOSTED_READINESS.md) records the separate
+[governed recovery](docs/32_GOVERNED_RECOVERY.md) describes one-shot internal
+actions and outcome observation. [The build ledger](docs/28_AGENT_BUILD_LEDGER.md)
+records local release evidence and remaining hosted rollout work. [Hosted readiness](docs/31_HOSTED_READINESS.md) records the separate
 authentication, schema and worker compatibility gates.
 
 ## Read first

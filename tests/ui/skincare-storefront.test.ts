@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import CustomerStorefront from '../../src/app/(portal)/shop/[id]/page';
 import type { CustomerContextView, PortalOrderResult, Product, SkincareContext } from '../../src/contracts';
 
-const state = vi.hoisted(() => ({ id: 'maya', getAccess: vi.fn(), purchase: vi.fn(), refresh: vi.fn(), result: null as PortalOrderResult | null }));
+const state = vi.hoisted(() => ({ id: 'maya', getAccess: vi.fn(), openSession: vi.fn(), online: true, reserve: true, purchase: vi.fn(), refresh: vi.fn(), result: null as PortalOrderResult | null }));
 vi.mock('next/navigation', () => ({ useParams: () => ({ id: state.id }), useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('../../src/components/PortalRecoveryOffers', () => ({ PortalRecoveryOffers: ({ onPurchased }: { onPurchased: (result: PortalOrderResult) => void }) => state.result ? createElement('button', { onClick: () => onPurchased(state.result!) }, 'Apply saved receipt') : null }));
 vi.mock('../../src/components/PortalFulfillmentApprovals', () => ({ PortalFulfillmentApprovals: () => null }));
@@ -14,17 +14,17 @@ vi.mock('../../src/components/PortalOrderRequests', () => ({ PortalOrderRequests
 vi.mock('../../src/components/TelegramConnectionPanel', () => ({ TelegramConnectionPanel: () => null }));
 vi.mock('../../src/components/PortalWorkflowStatus', () => ({ PortalWorkflowStatus: () => null }));
 vi.mock('../../src/components/RecommendationFeedback', () => ({ PortalRecommendationFeedback: () => null, FeedbackProductActions: () => null }));
-vi.mock('../../src/lib/client/use-portal-availability', () => ({ usePortalAvailability: () => ({ loading: false, error: null, snapshot: { checkedAt: '2026-10-31T19:00:00Z', products: [{ productId: 'dew-lip-drop', onlineAvailable: true, storeAvailable: true }] }, refresh: state.refresh }) }));
+vi.mock('../../src/lib/client/use-portal-availability', () => ({ usePortalAvailability: () => ({ loading: false, error: null, snapshot: { checkedAt: '2026-10-31T19:00:00Z', products: [{ productId: 'dew-lip-drop', onlineAvailable: state.online, storeAvailable: state.reserve }] }, refresh: state.refresh }) }));
 vi.mock('../../src/lib/client/use-portal-recommendation-feedback', () => ({ usePortalRecommendationFeedback: () => ({ ready: true, available: true, busy: false, refreshing: false, readError: null, workspace: { customerId: state.id, revision: 0, feedback: [] }, refresh: state.refresh }) }));
 vi.mock('../../src/lib/client/use-portal-order-recovery', () => ({ usePortalOrderRecovery: () => ({ entries: [], outcomes: [], blocksProduct: () => false, busyKeys: [], journal: {}, refresh: state.refresh }) }));
 const stamp = '2026-10-31T19:00:00Z';
 const product: Product = { id: 'dew-lip-drop', name: 'Cushion Lip Veil', category: 'Lip care', color: '', tags: [], priceCents: 2400, isSale: false, imageHint: '', beauty: { routineStep: 'lip', benefits: ['hydration'], features: ['fragrance-free'], launch: { campaignId: 'dew-drop', earlyAccessAt: stamp, publicReleaseAt: '2026-11-02T19:00:00Z' } } };
 function profile(id: string): CustomerContextView { return { customer: { id, name: id === 'maya' ? 'Maya Chen' : 'Jordan Lee', segment: 'loyal', preferredStyles: [], preferredColors: [], size: 'N/A', budgetCents: 9000, consented: true, beauty: { routineInterests: ['hydration'], productPreferences: ['fragrance-free'], vipEarlyAccess: id === 'maya', source: 'customer_confirmation', updatedAt: stamp } }, notes: '', revision: 0, feedbackRevision: 0, updatedAt: stamp, source: 'seeded', messagePreference: 'proactive', purchaseHistory: [], recommendations: [{ product, score: 80, reason: 'Matches hydration preferences.', factors: { style: 0, color: 0, budget: 18, sale: 0, stock: 8, feedback: 0 } }] }; }
 function access(id: string, eligible = id === 'maya'): SkincareContext { return { active: true, brand: { name: 'Dew Edit', fictional: true }, campaign: { id: 'dew-drop', title: 'The Dew Drop', productId: product.id, earlyAccessAt: stamp, publicReleaseAt: '2026-11-02T19:00:00Z' }, customerId: id, access: { campaignId: 'dew-drop', productId: product.id, opensAt: stamp, publicReleaseAt: '2026-11-02T19:00:00Z', vipEligible: eligible, eligible, reason: eligible ? 'VIP_EARLY_ACCESS' : 'NOT_RELEASED', checkedAt: stamp } }; }
-vi.mock('../../src/lib/client/portal-api', () => ({ openPortalSession: async (id: string) => ({ customerId: id }), getPortalCustomer: async (id: string) => profile(id), getPortalCatalog: async () => [product], getPortalCustomers: async () => [{ id: 'maya', name: 'Maya Chen' }, { id: 'jordan', name: 'Jordan Lee' }], getPortalSkincareContext: state.getAccess, purchasePortalProduct: state.purchase, updatePortalPreferences: vi.fn() }));
+vi.mock('../../src/lib/client/portal-api', () => ({ openPortalSession: state.openSession, getPortalCustomer: async (id: string) => profile(id), getPortalCatalog: async () => [product], getPortalCustomers: async () => [{ id: 'maya', name: 'Maya Chen' }, { id: 'jordan', name: 'Jordan Lee' }], getPortalSkincareContext: state.getAccess, purchasePortalProduct: state.purchase, updatePortalPreferences: vi.fn() }));
 let root: Root, container: HTMLDivElement;
 async function render() { await act(async () => root.render(createElement(CustomerStorefront))); }
-beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); state.id = 'maya'; state.getAccess.mockReset(); state.getAccess.mockImplementation(async (id: string) => access(id)); state.purchase.mockReset(); state.result = null; container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); });
+beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); state.id = 'maya'; state.online = true; state.reserve = true; state.openSession.mockReset(); state.openSession.mockImplementation(async (id: string) => ({ customerId: id })); state.getAccess.mockReset(); state.getAccess.mockImplementation(async (id: string) => access(id)); state.purchase.mockReset(); state.result = null; container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 it('uses skincare preferences and verified VIP access without apparel terminology', async () => {
   await render(); expect(container.textContent).toContain('DEW EDIT'); expect(container.textContent).toContain('fragrance-free'); expect(container.textContent).toContain('A little earlier. Just for you.');
@@ -72,4 +72,11 @@ it('keeps failed or uncertain messaging visible once while retaining the confirm
   expect(receipt.textContent).toContain('Your order is confirmed.');
   expect(Array.from(receipt.querySelectorAll('.shop-message-status')).map(node => node.textContent)).toEqual(['We couldn’t confirm the Telegram update.']);
   expect(receipt.textContent).not.toContain('PROVIDER_'); expect(receipt.textContent).not.toContain('Telegram accepted');
+});
+
+it('shows a neutral collection label while the skincare customer profile is still loading', async () => {
+  let finish!: (value: { customerId: string }) => void; state.openSession.mockReturnValueOnce(new Promise(resolve => { finish = resolve; })); await render(); expect(container.textContent).toContain('Explore the collection'); expect(container.textContent).not.toContain('Explore all pieces'); await act(async () => finish({ customerId: 'maya' })); expect(container.textContent).toContain('DEW EDIT');
+});
+it('warns about reserve review only when online stock is unavailable and reserve stock exists', async () => {
+  await render(); expect(container.textContent).toContain('Online available'); expect(container.textContent).not.toContain('Fulfillment may need team review'); state.online = false; await render(); expect(container.textContent).toContain('Available from our reserve location. Fulfillment may need team review.'); state.reserve = false; await render(); expect(container.textContent).not.toContain('Fulfillment may need team review'); expect(state.purchase).not.toHaveBeenCalled();
 });

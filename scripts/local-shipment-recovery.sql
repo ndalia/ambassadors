@@ -51,7 +51,7 @@ end $$;
 drop trigger if exists recovery_audit_immutable on ambassadors_local_recovery.audit;
 create trigger recovery_audit_immutable before update or delete on ambassadors_local_recovery.audit for each row execute function public.ambassadors_reject_event_mutation();
 create or replace function ambassadors_local_recovery.product_json(p public.products) returns jsonb language sql stable security invoker set search_path=pg_catalog as $$
-  select jsonb_build_object('id',p.id,'name',p.name,'category',p.category,'color',p.color,'tags',p.tags,'priceCents',p.price_cents,'isSale',p.is_sale,'imageHint',p.color||' '||p.category);
+  select jsonb_build_object('id',p.id,'name',p.name,'category',p.category,'color',p.color,'tags',p.tags,'priceCents',p.price_cents,'isSale',p.is_sale,'imageHint',p.color||' '||p.category)||case when to_jsonb(p)->'beauty' is not null and to_jsonb(p)->'beauty'<>'null'::jsonb then jsonb_build_object('beauty',to_jsonb(p)->'beauty') else '{}'::jsonb end;
 $$;
 create or replace function ambassadors_local_recovery.offer_json(p ambassadors_local_recovery.offers) returns jsonb language sql stable security invoker set search_path=pg_catalog as $$
   select jsonb_strip_nulls(jsonb_build_object('id',p.id,'caseId',p.case_id,'customerId',p.customer_id,'product',p.product_snapshot,
@@ -66,11 +66,19 @@ create or replace function ambassadors_local_recovery.case_json(p ambassadors_lo
     'offer',case when o.id is not null then ambassadors_local_recovery.offer_json(o) end,'createdAt',p.created_at,'updatedAt',p.updated_at))
   from (select 1) one left join ambassadors_local_recovery.offers o on o.id=p.current_offer_id;
 $$;
+-- Shared release policy also guards drafts; legacy tables need no beauty column.
+create or replace function ambassadors_local_recovery.release_allowed(c public.customers,p public.products,at_time timestamptz) returns boolean language sql stable security invoker set search_path=pg_catalog as $$
+ select case when to_jsonb(p)->'beauty'->'launch' is null then true else coalesce(
+  at_time>=(to_jsonb(p)->'beauty'->'launch'->>'earlyAccessAt')::timestamptz
+  and (to_jsonb(p)->'beauty'->'launch'->>'publicReleaseAt')::timestamptz>(to_jsonb(p)->'beauty'->'launch'->>'earlyAccessAt')::timestamptz
+  and (at_time>=(to_jsonb(p)->'beauty'->'launch'->>'publicReleaseAt')::timestamptz or (to_jsonb(c)->'beauty'->>'vipEarlyAccess')::boolean),false) end;
+$$;
 create or replace function ambassadors_local_recovery.offer_eligible(p_offer uuid,p_version integer,p_require_stock boolean default true) returns boolean language sql volatile security invoker set search_path=pg_catalog as $$
   select exists(select 1 from ambassadors_local_recovery.offers o join ambassadors_local_recovery.cases k on k.id=o.case_id and k.org_id=o.org_id
     join public.products p on p.id=o.product_id and p.org_id=o.org_id join public.customers c on c.id=o.customer_id and c.org_id=o.org_id
     where o.id=p_offer and o.version=p_version and o.status='approved' and k.current_offer_id=o.id and o.expires_at>clock_timestamp()
-      and c.consented and o.price_cents<=c.budget_cents and o.product_snapshot=ambassadors_local_recovery.product_json(p)
+      and c.consented and o.price_cents<=c.budget_cents and o.product_snapshot=case when o.product_snapshot ? 'beauty' then ambassadors_local_recovery.product_json(p) else ambassadors_local_recovery.product_json(p)-'beauty' end
+      and ambassadors_local_recovery.release_allowed(c,p,clock_timestamp())
       and o.catalog_price_cents=p.price_cents and o.price_cents=round(p.price_cents::numeric*0.9)::integer
       and lower(p.color)=lower(k.order_snapshot->>'color') and p.id<>k.order_snapshot->>'productId'
       and (not p_require_stock or exists(select 1 from public.inventory i where i.org_id=o.org_id and i.product_id=o.product_id and i.location_id='ONLINE' and i.qty>=1)));
@@ -81,7 +89,7 @@ declare v_case ambassadors_local_recovery.cases%rowtype;v_offer ambassadors_loca
   select * into v_offer from ambassadors_local_recovery.offers where id=p_offer;
   insert into ambassadors_local_recovery.audit(case_id,offer_id,actor_id,action,case_version,offer_version,evidence)
     values(p_case,p_offer,p_actor,p_action,v_case.version,v_offer.version,p_evidence);
-  perform public.ambassadors_emit_event(v_case.org_id,v_case.source_run_id,'recovery_'||p_action,case when p_actor='operator_demo' then 'operator' when p_actor='manager_demo' then 'manager' else 'customer' end,'ok','recovery.'||p_action,null,null,
+  perform public.ambassadors_emit_event(v_case.org_id,v_case.source_run_id,'recovery_'||p_action,case when p_actor='operator_demo' then 'operator' when p_actor='manager_demo' then 'manager' when p_actor='brand_agent' then 'brand_agent' else 'customer' end,'ok','recovery.'||p_action,null,null,
     'A simulated shipment-recovery transition was recorded.',jsonb_build_object('recoveryCaseId',p_case,'offerId',p_offer,'caseVersion',v_case.version,'offerVersion',v_offer.version));
 end $$;
 create or replace function public.ambassadors_local_recovery_cases_list(p_org text,p_actor text,p_customer text default null) returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$ begin
@@ -115,12 +123,12 @@ declare v_case ambassadors_local_recovery.cases%rowtype;v_order record;v_request
   end if;
   v_result:=ambassadors_local_recovery.case_json(v_case);perform public.ambassadors_save_mutation(p_org,'recovery_report',p_key,v_request,v_result);return v_result;
 end $$;
-create or replace function public.ambassadors_local_recovery_offer_propose(p_org text,p_actor text,p_case uuid,p_product text,p_expected_version integer,p_key text) returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
-declare v_case ambassadors_local_recovery.cases%rowtype;v_offer ambassadors_local_recovery.offers%rowtype;v_product public.products%rowtype;v_customer public.customers%rowtype;v_request jsonb;v_result jsonb;v_price integer;begin
-  if p_org is distinct from 'northline' or p_actor is distinct from 'operator_demo' then raise exception 'UNAUTHORIZED';end if;
-  if p_case is null or p_product is null or p_expected_version is null or p_key is null or length(p_key) not between 8 and 160 then raise exception 'INVALID_INPUT';end if;
-  v_request:=jsonb_build_object('actor',p_actor,'case',p_case,'product',p_product,'expectedVersion',p_expected_version);
-  v_result:=public.ambassadors_mutation_replay(p_org,'recovery_propose',p_key,v_request);if v_result is not null then return v_result;end if;
+-- Both the Operator wrapper and a scoped brand-agent grant use one effect.
+create or replace function ambassadors_local_recovery.prepare_offer(p_org text,p_actor text,p_case uuid,p_product text,p_expected_version integer,p_expires_at timestamptz default null) returns uuid language plpgsql security invoker set search_path=pg_catalog,public as $$
+declare v_case ambassadors_local_recovery.cases;v_offer ambassadors_local_recovery.offers;v_product public.products;v_customer public.customers;v_price integer;
+begin
+ if p_org is distinct from 'northline' or p_actor is null or p_actor not in ('operator_demo','brand_agent') then raise exception 'UNAUTHORIZED';end if;
+ if current_setting('transaction_isolation')<>'read committed' then raise exception 'CONFLICT';end if;
   perform pg_advisory_xact_lock(hashtextextended('recovery-case:'||p_case::text,0));
   select * into v_case from ambassadors_local_recovery.cases where id=p_case and org_id=p_org for update;
   if not found then raise exception 'NOT_FOUND';end if;if v_case.version<>p_expected_version then raise exception 'CONFLICT';end if;
@@ -132,11 +140,24 @@ declare v_case ambassadors_local_recovery.cases%rowtype;v_offer ambassadors_loca
   v_price:=round(v_product.price_cents::numeric*0.9)::integer;
   if not v_customer.consented or v_price>v_customer.budget_cents then raise exception 'CONSENT_REQUIRED';end if;
   if p_product=v_case.order_snapshot->>'productId' or lower(v_product.color)<>lower(v_case.order_snapshot->>'color') then raise exception 'INVALID_INPUT';end if;
+  perform 1 from public.inventory where org_id=p_org and product_id=p_product and location_id='ONLINE' for share;
   if not exists(select 1 from public.inventory where org_id=p_org and product_id=p_product and location_id='ONLINE' and qty>=1) then raise exception 'INSUFFICIENT_STOCK';end if;
+  if not ambassadors_local_recovery.release_allowed(v_customer,v_product,clock_timestamp()) then raise exception 'UNAUTHORIZED';end if;
+  if p_expires_at is not null and p_expires_at<=clock_timestamp() then raise exception 'CONFLICT';end if;
   insert into ambassadors_local_recovery.offers(org_id,case_id,customer_id,product_id,product_snapshot,catalog_price_cents,price_cents,expires_at,proposed_by)
-    values(p_org,p_case,v_case.customer_id,p_product,ambassadors_local_recovery.product_json(v_product),v_product.price_cents,v_price,clock_timestamp()+interval '24 hours',p_actor) returning * into v_offer;
+    values(p_org,p_case,v_case.customer_id,p_product,ambassadors_local_recovery.product_json(v_product),v_product.price_cents,v_price,least(clock_timestamp()+interval '86400 seconds',coalesce(p_expires_at,'infinity'::timestamptz)),p_actor) returning * into v_offer;
   update ambassadors_local_recovery.cases set current_offer_id=v_offer.id,version=version+1,updated_at=clock_timestamp() where id=p_case returning * into v_case;
   perform ambassadors_local_recovery.record_audit(p_case,v_offer.id,p_actor,'proposed',jsonb_build_object('product',v_offer.product_snapshot,'priceCents',v_price));
+  return v_offer.id;
+end $$;
+create or replace function public.ambassadors_local_recovery_offer_propose(p_org text,p_actor text,p_case uuid,p_product text,p_expected_version integer,p_key text) returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
+declare v_case ambassadors_local_recovery.cases%rowtype;v_request jsonb;v_result jsonb;begin
+  if p_org is distinct from 'northline' or p_actor is distinct from 'operator_demo' then raise exception 'UNAUTHORIZED';end if;
+  if p_case is null or p_product is null or p_expected_version is null or p_key is null or length(p_key) not between 8 and 160 then raise exception 'INVALID_INPUT';end if;
+  v_request:=jsonb_build_object('actor',p_actor,'case',p_case,'product',p_product,'expectedVersion',p_expected_version);
+  v_result:=public.ambassadors_mutation_replay(p_org,'recovery_propose',p_key,v_request);if v_result is not null then return v_result;end if;
+  perform ambassadors_local_recovery.prepare_offer(p_org,p_actor,p_case,p_product,p_expected_version,null);
+  select * into v_case from ambassadors_local_recovery.cases where id=p_case;
   v_result:=ambassadors_local_recovery.case_json(v_case);perform public.ambassadors_save_mutation(p_org,'recovery_propose',p_key,v_request,v_result);return v_result;
 end $$;
 create or replace function public.ambassadors_local_recovery_offer_decide(p_org text,p_actor text,p_offer uuid,p_decision text,p_expected_version integer,p_notes text,p_key text) returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$

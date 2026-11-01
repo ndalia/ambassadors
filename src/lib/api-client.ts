@@ -320,6 +320,14 @@ function relationshipWorkspaceScope(value: import('../contracts').RelationshipOb
     || [value.brain?.retrieval, value.planner?.latestPlan?.retrieval].some(retrieval => retrieval && (retrieval.customerId !== customerId || retrieval.items.some(item => item.scope.kind === 'customer' && item.scope.customerId !== customerId || item.authority !== 'context_only')))
     || !Array.isArray(value.history) || value.history.some(item => item.customerId !== customerId)
     || typeof value.runtime?.enabled !== 'boolean') throw new ApiError('INVALID_RESPONSE', 'The relationship snapshot does not match this customer.');
+  if (value.execution) {
+    const preview = value.execution.preview;
+    if (typeof value.execution.enabled !== 'boolean' || !Array.isArray(value.execution.history)
+      || preview && (preview.customerId !== customerId || preview.objectiveId !== value.objective?.id || preview.proposalId !== value.proposal?.id)
+      || [value.execution.latest, ...value.execution.history].some(item => item && (item.grant.customerId !== customerId || item.grant.objectiveId !== value.objective?.id
+        || item.receipt && (item.receipt.customerId !== customerId || item.receipt.grantId !== item.grant.id || item.receipt.objectiveId !== item.grant.objectiveId || item.receipt.proposalId !== item.grant.proposalId || item.receipt.caseId !== item.grant.caseId)
+        || item.offer && (!item.receipt || item.offer.id !== item.receipt.offerId)))) throw new ApiError('INVALID_RESPONSE', 'The recovery execution snapshot does not match this customer and grant.');
+  }
   return value;
 }
 export async function getRelationshipObjective(customerId: string, signal?: AbortSignal) {
@@ -332,6 +340,7 @@ export async function submitRelationshipObjective(customerId: string, command: i
   let path = '/customers/' + encodeURIComponent(customerId) + '/relationship-objective';
   let body: unknown;
   if (action === 'start' || action === 'check') { path += '/' + action; body = fields; }
+  else if (action === 'authorize_execution' || action === 'revoke_execution') { path += '/execution' + (action === 'revoke_execution' ? '/revoke' : ''); body = fields; }
   else if (action === 'planner_mode') { path += '/planner'; body = fields; }
   else if (action === 'reviewed' || action === 'dismissed') {
     const { proposalId, ...decision } = fields as Omit<Extract<import('../contracts').RelationshipObjectiveCommand, { action: 'reviewed' | 'dismissed' }>, 'action'>;
@@ -343,8 +352,17 @@ export async function submitRelationshipObjective(customerId: string, command: i
     || !Number.isSafeInteger(receipt.version) || receipt.version < 1 || typeof receipt.createdAt !== 'string' || !Number.isFinite(Date.parse(receipt.createdAt))
     || receipt.idempotencyKey !== command.idempotencyKey || receipt.customerId !== customerId || receipt.actorId !== command.expectedActorId || receipt.action !== action
     || 'objectiveId' in command && receipt.objectiveId !== command.objectiveId
-    || action === 'planner_mode' && receipt.mode !== command.mode) throw new ApiError('INVALID_RESPONSE', 'The saved relationship receipt does not match this request.');
+    || action === 'planner_mode' && receipt.mode !== command.mode
+    || (action === 'authorize_execution' || action === 'revoke_execution') && (receipt.version !== command.expectedVersion + 1 || typeof receipt.grantId !== 'string' || !receipt.grantId.trim() || typeof receipt.previewRevision !== 'string' || !receipt.previewRevision.trim() || !Number.isSafeInteger(receipt.grantVersion) || receipt.grantVersion! < 1)
+    || action === 'authorize_execution' && (receipt.previewRevision !== command.expectedPreviewRevision || receipt.grantVersion !== 1)
+    || action === 'revoke_execution' && (receipt.grantId !== command.grantId || receipt.grantVersion !== command.expectedGrantVersion + 1)) throw new ApiError('INVALID_RESPONSE', 'The saved relationship receipt does not match this request.');
   relationshipWorkspaceScope(result.data.workspace, customerId);
+  if (action === 'authorize_execution' || action === 'revoke_execution') {
+    const execution = result.data.workspace.execution;
+    const grant = [execution?.latest, ...(execution?.history ?? [])].find(item => item?.grant.id === receipt.grantId)?.grant;
+    if (grant && (grant.previewRevision !== receipt.previewRevision || grant.version < receipt.grantVersion! || grant.objectiveId !== command.objectiveId || grant.customerId !== customerId)
+      || !grant && action === 'authorize_execution' && result.data.workspace.objective?.id === command.objectiveId && result.data.workspace.objective.version === receipt.version) throw new ApiError('INVALID_RESPONSE', 'The saved authorization receipt does not match its grant.');
+  }
   return result;
 }
 export type KnowledgeCommand =

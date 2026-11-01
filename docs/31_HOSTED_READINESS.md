@@ -1,6 +1,6 @@
 # Ambassadors hosted readiness — source assessment
 
-**Inspected 2026-11-01; merged C49 baseline `c25025f` (PR #98).** Read-only source assessment. No deployment, cloud query/mutation, provider call, credential-value inspection, or retained database access was performed. Line numbers identify the inspected baseline and may move in later increments. C50 is being implemented separately and is outside the verified baseline below.
+**Inspected 2026-11-01; merged C49 baseline `c25025f` (PR #98).** Read-only source assessment. No deployment, cloud query/mutation, provider call, credential-value inspection, or retained database access was performed. Line numbers identify the inspected baseline and may move in later increments. The detailed source-line inventory below retains its C49 inspection baseline. C50 subsequently merged in PR #99 (`fc9c9dc`), adding the guarded `local-relationship-knowledge.sql` installer (34 runtime installers total) and local-only staff knowledge routes/service. C51 adds `local-relationship-execution.sql` (35 runtime installers total), local-only Manager grants and an internal draft worker using the same loopback transport. These releases do not remove the hosted compatibility gates below.
 
 ## Decision
 

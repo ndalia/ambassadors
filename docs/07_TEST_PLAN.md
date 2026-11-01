@@ -410,3 +410,28 @@ show provenance and context-only authority, and preserve actor/version/key
 bindings across pending commands and role/customer changes. Run two clean
 provider-free database trials and the production UI flow; verify retained
 commerce fingerprints before and after upgrading the local app.
+
+## C51: governed execution and outcome-driven replanning
+
+Run two clean actual-worker journeys through canonical order → delay evidence →
+care suggestion → Manager one-shot grant → brand-agent draft → separate Manager
+offer approval → fresh customer consent → simulated purchase receipt → observer
+wait. Prove no duplicate care while its exact linked offer awaits action, no
+notification from draft preparation, and no unsupported claim about the original
+shipment. Current and historical grant/offer/order receipts must remain distinct.
+
+Exercise two workers, lost responses and process restart; exact authorization and
+cancellation replay after disablement; immutable grant terms; stopped/paused/
+expired objectives; consent, feedback, product, price, stock and VIP changes;
+real lock waits in both orders against canonical recovery and control actions.
+Known failures save a terminal result; later polls cannot repeat them. Context
+corrections and model-mode changes must not silently revoke canonical authority.
+
+Preserve legacy offer snapshots and apparel behavior. Standalone observer SQL
+reinstall must not replace the installed exact-offer suppression predicate with
+its optional-module placeholder. Verify old planner/knowledge harnesses against
+the new SQL. Mounted UI checks include relevance, runtime-off explanations,
+Manager-only exact-preview confirmation, historical unused cancellation, scoped
+receipts and same-command recovery after remount. Real built-app browser proof
+uses a new owned database and separate localhost origin, then removes only that
+fixture. Recheck phone/display widths and retained commerce after upgrade.

@@ -117,6 +117,18 @@ language sql stable security invoker set search_path=pg_catalog as $$
   'createdAt',p.created_at,'decidedAt',p.decided_at,'decidedBy',p.decided_by);
 $$;
 
+-- Installed as a no-op until the optional execution module supplies exact-offer suppression.
+create schema if not exists ambassadors_local_relationship_execution;
+do $install$ begin
+ if to_regprocedure('ambassadors_local_relationship_execution.awaiting_offer(text,text,text)') is null then
+  execute 'create function ambassadors_local_relationship_execution.awaiting_offer(p_org text,p_customer text,p_case text) returns boolean language sql volatile security invoker set search_path=pg_catalog as ''select false;''';
+ end if;
+end $install$;
+revoke all on schema ambassadors_local_relationship_execution from public,anon,authenticated;
+grant usage on schema ambassadors_local_relationship_execution to service_role;
+revoke all on function ambassadors_local_relationship_execution.awaiting_offer(text,text,text) from public,anon,authenticated;
+grant execute on function ambassadors_local_relationship_execution.awaiting_offer(text,text,text) to service_role;
+
 -- Proposals are review suggestions. They never approve or perform an operational action.
 create or replace function ambassadors_local_relationship_objectives.candidates(b jsonb,p_org text,p_customer text) returns setof jsonb
 language sql stable security invoker set search_path=pg_catalog,public as $$
@@ -129,7 +141,7 @@ language sql stable security invoker set search_path=pg_catalog,public as $$
    'issueIds',jsonb_build_array(i->>'id'),'procedureIds','[]'::jsonb))
  from jsonb_array_elements(b->'issues') i
  where coalesce((b->'customer'->'profile'->>'consented')::boolean,false) and b->'customer'->>'messagePreference'<>'none' and not (b->'limits'->>'truncated')::boolean
-  and (i->>'kind'='fulfillment_case' or i->>'state' in ('reported','proposed','rejected','revoked','expired'))
+  and (i->>'kind'='fulfillment_case' or (i->>'state' in ('reported','proposed','rejected','revoked','expired') and not ambassadors_local_relationship_execution.awaiting_offer(p_org,p_customer,i->>'id')))
  union all
  select jsonb_build_object('kind','post_purchase_check_in','title','Plan a post-purchase check-in',
   'rationale','A recorded purchase is at least seven days old, proactive contact is permitted, and no supported issue is open. Review whether a personal check-in would help; no message is sent by this proposal.',

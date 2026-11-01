@@ -1,12 +1,11 @@
 import { z } from 'zod';
-import type { CustomerRecoveryOffer, DemoPurchaseConsent, PortalRecoveryOffers, RecoveryCase, RecoveryCaseDetail, RecoveryCaseList, ShipmentRecoveryPreview } from '../../contracts';
+import type { CustomerRecoveryOffer, DemoPurchaseConsent, PortalRecoveryOffers, RecoveryCase, RecoveryCaseDetail, RecoveryCaseList } from '../../contracts';
 import type { Principal } from '../auth';
 import { isDbConfigured, ORG_ID, rpc } from '../db';
 import { AppError } from '../errors';
 import { id, idempotencyKey } from '../validation';
 import { getCustomerRecommendationSnapshot } from './customer-context';
-import { applyPurchaseSignals } from '../domain/purchase-signals';
-import { rankRecommendations } from '../domain/recommendation-ranking';
+import { rankRecoveryOfferMatches } from '../domain/recovery-matches';
 
 const version = z.number().int().positive();
 const notes = z.string().trim().min(10).max(2000);
@@ -41,17 +40,7 @@ async function detail(principal: Principal, recoveryCase: RecoveryCase): Promise
   const originalCatalog = allInventory.find(item => item.product.id === recoveryCase.order.productId)?.product;
   if (!originalCatalog || !context.customer.consented) return { recoveryCase, matches: [] };
   const original = { ...originalCatalog, name: recoveryCase.order.productName, color: recoveryCase.order.color };
-  const signals = applyPurchaseSignals(context.customer, context.purchaseHistory, allInventory);
-  const eligible = signals.inventory.filter(item => item.product.id !== original.id && item.onlineQty > 0
-    && item.product.color.toLowerCase() === original.color.toLowerCase()
-    && Math.round(item.product.priceCents * 0.9) <= context.customer.budgetCents);
-  // Rank at the quoted price, then return the untouched catalog product and explicit discounted quote.
-  const ranked = rankRecommendations(signals.customer, eligible.map(item => ({ ...item, product: { ...item.product, priceCents: Math.round(item.product.priceCents * 0.9) } })), feedback, signals.styleSources);
-  const matches: ShipmentRecoveryPreview['matches'] = ranked.provenance.slice(0, 3).map(item => {
-    const product = eligible.find(row => row.product.id === item.productId)!.product;
-    return { product, reason: `Same ${original.color} color as your ${original.name}. ${item.reason}`, score: item.score,
-      suggestedDiscountPercent: 10, suggestedPriceCents: Math.round(product.priceCents * 0.9) };
-  });
+  const matches = rankRecoveryOfferMatches(context, allInventory, feedback, original);
   return { recoveryCase, matches };
 }
 export function listRecoveryCases(principal: Principal, customerId?: string): Promise<RecoveryCaseList> {
@@ -93,7 +82,7 @@ export async function revokeRecoveryOffer(principal: Principal, offerId: string,
 }
 function customerOffer(offer: CustomerRecoveryOffer): CustomerRecoveryOffer {
   return { id: offer.id, caseId: offer.caseId, customerId: offer.customerId, product: { id: offer.product.id, name: offer.product.name,
-    category: offer.product.category, color: offer.product.color, tags: offer.product.tags, priceCents: offer.product.priceCents, isSale: offer.product.isSale, imageHint: offer.product.imageHint },
+    category: offer.product.category, color: offer.product.color, tags: offer.product.tags, priceCents: offer.product.priceCents, isSale: offer.product.isSale, imageHint: offer.product.imageHint, ...(offer.product.beauty ? { beauty: offer.product.beauty } : {}) },
     catalogPriceCents: offer.catalogPriceCents, priceCents: offer.priceCents, discountPercent: offer.discountPercent, qty: offer.qty,
     status: offer.status, version: offer.version, expiresAt: offer.expiresAt, createdAt: offer.createdAt, updatedAt: offer.updatedAt,
     originalOrderId: offer.originalOrderId, originalProductName: offer.originalProductName, canPurchase: offer.canPurchase,

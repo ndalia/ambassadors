@@ -34,19 +34,21 @@ beforeEach(() => {
     if (init.method === 'GET') return readHandler ? readHandler() : ok(current);
     const body = JSON.parse(init.body as string);
     if (postMode === 'deny') return fail('CONFLICT', 'Current evidence changed.');
-    const action = path.endsWith('/start') ? 'start' : path.endsWith('/check') ? 'check' : path.endsWith('/planner') ? 'planner_mode' : path.endsWith('/decision') ? body.decision : body.action;
+    const action = path.endsWith('/start') ? 'start' : path.endsWith('/check') ? 'check' : path.endsWith('/planner') ? 'planner_mode' : path.endsWith('/execution/revoke') ? 'revoke_execution' : path.endsWith('/execution') ? 'authorize_execution' : path.endsWith('/decision') ? body.decision : body.action;
     let receipt = ledger.get(body.idempotencyKey);
     if (!receipt) {
       if (action === 'start') current.objective = objective(customerId);
       else if (current.objective) {
         current.objective.version++;
+        if (action === 'authorize_execution') { current.execution!.latest = savedExecution(current.execution!.preview!); current.execution!.preview = null; }
+        if (action === 'revoke_execution') { const item = [current.execution!.latest, ...current.execution!.history].find(item => item?.grant.id === body.grantId)!; item.grant.version++; item.grant.state = 'revoked'; item.grant.canRevoke = false; item.status = 'revoked'; }
         if (action === 'planner_mode') current.planner!.mode = body.mode;
         if (action === 'pause') { current.objective.state = 'paused'; current.objective.nextWakeAt = null; }
         if (action === 'resume') current.objective.state = 'waiting';
         if (action === 'stop') { current.objective.state = 'stopped'; current.objective.nextWakeAt = null; }
         if ((action === 'reviewed' || action === 'dismissed') && current.proposal) { current.history.push({ ...current.proposal, state: action, decidedAt: stamp, decidedBy: body.expectedActorId }); current.proposal = null; current.objective.state = 'waiting'; }
       }
-      receipt = { id: 'receipt-' + ledger.size, idempotencyKey: body.idempotencyKey, action, actorId: body.expectedActorId, customerId: current.customerId, objectiveId: current.objective!.id, version: current.objective!.version, createdAt: stamp, ...(action === 'planner_mode' ? { mode: body.mode } : {}) }; ledger.set(body.idempotencyKey, receipt);
+      receipt = { id: 'receipt-' + ledger.size, idempotencyKey: body.idempotencyKey, action, actorId: body.expectedActorId, customerId: current.customerId, objectiveId: current.objective!.id, version: current.objective!.version, createdAt: stamp, ...(action === 'planner_mode' ? { mode: body.mode } : {}), ...(['authorize_execution', 'revoke_execution'].includes(action) ? (() => { const grant = (action === 'authorize_execution' ? current.execution!.latest! : [current.execution!.latest, ...current.execution!.history].find(item => item?.grant.id === body.grantId)!).grant; return { grantId: grant.id, grantVersion: grant.version, previewRevision: grant.previewRevision }; })() : {}) }; ledger.set(body.idempotencyKey, receipt);
     }
     if (postMode === 'lose') { postMode = 'normal'; throw new TypeError('Response lost after commit'); }
     return ok({ receipt: { ...receipt, ...(postMode === 'wrong_actor' ? { actorId: 'manager_demo' } : {}), ...receiptOverride }, workspace: current });
@@ -205,4 +207,82 @@ it('separates current retrieval preview from the exact historical context suppli
 });
 it('rejects current or historical retrieval for another customer before displaying it', async () => {
   current.brain.retrieval = { ...retrieval('FOREIGN CUSTOMER NOTE'), customerId: 'jordan' }; await render(); expect(host.textContent).toContain('does not match this customer'); expect(host.textContent).not.toContain('FOREIGN CUSTOMER NOTE'); expect(writes()).toHaveLength(0);
+});
+
+function draftPreview(): import('../../src/contracts').RecoveryDraftPreview {
+  return { revision: 'preview-exact-v1', objectiveId: 'objective-maya', proposalId: 'proposal-1', planId: null, customerId: 'maya', customerName: 'Maya Chen', caseId: 'case-1', caseVersion: 1, sourceRevision: 'pending-v1', originalProductName: 'Daily Dew Essence', product: { id: 'dew-travel-cleanser', name: 'Soft Reset Travel', category: 'Travel', color: 'clear', tags: ['travel'], priceCents: 2000, isSale: false, imageHint: 'Travel cleanser' }, catalogPriceCents: 2000, priceCents: 1800, discountPercent: 10, quantity: 1, maxEffects: 1, maxDurationSeconds: 86400, objectiveDeadlineAt: new Date(Date.now() + 30 * 86400000).toISOString(), reason: 'A travel product fits the saved routine and current fixed recovery policy.', asOf: stamp };
+}
+function savedExecution(preview = draftPreview()): import('../../src/contracts').RelationshipExecution {
+  return { id: 'execution-1', grant: { id: 'grant-1', version: 1, capability: 'prepare_recovery_offer', objectiveId: preview.objectiveId, proposalId: preview.proposalId, planId: preview.planId, customerId: preview.customerId, previewRevision: preview.revision, caseId: preview.caseId, caseVersion: preview.caseVersion, sourceRevision: preview.sourceRevision, productId: preview.product.id, catalogPriceCents: preview.catalogPriceCents, maxPriceCents: preview.priceCents, discountPercent: 10, quantity: 1, maxEffects: 1, authorizedBy: 'manager_demo', authorizedAt: stamp, expiresAt: new Date(Date.now() + 86400000).toISOString(), state: 'authorized', reason: 'One internal draft was authorized.', canRevoke: true }, receipt: null, status: 'authorized', reason: 'Waiting for the relationship worker.', observedAt: stamp, offer: null, recoveryPurchase: null };
+}
+function configureExecution() { current.objective = { ...objective(), state: 'review_required' }; current.proposal = { ...proposal(), kind: 'delivery_recovery_review', source: { kind: 'recovery_case', id: 'case-1', revision: 'pending-v1' } }; current.execution = { enabled: true, preview: draftPreview(), unavailableReason: null, latest: null, history: [], historyLimit: 20 }; }
+async function confirmDraft() { await act(async () => host.querySelector<HTMLInputElement>('[aria-label="Recovery draft"] input[type=checkbox]')!.click()); }
+async function authorizeDraft() { await act(async () => host.querySelector('[aria-label="Recovery draft"] form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))); }
+it('requires Manager confirmation of an exact preview and stores only bounded authorization fields', async () => {
+  configureExecution(); actor = 'manager_demo'; await render(); expect(button('Authorize one draft').disabled).toBe(true); expect(host.textContent).toContain('$18.00 · 10% goodwill'); expect(host.textContent).toContain('does not approve the offer or a purchase'); await confirmDraft(); await authorizeDraft();
+  expect(writes()).toHaveLength(1); expect(writes()[0][0]).toBe('/api/v1/customers/maya/relationship-objective/execution'); expect(JSON.parse(writes()[0][1].body as string)).toEqual({ objectiveId: 'objective-maya', expectedVersion: 1, expectedPreviewRevision: 'preview-exact-v1', expectedActorId: 'manager_demo', idempotencyKey: expect.any(String) }); expect(host.textContent).toContain('Draft authorization saved.'); expect(host.textContent).toContain('awaiting worker'); expect(host.textContent).not.toContain('Recovery draft prepared'); expect(localStorage.getItem('ambassadors.relationship-objective.v1.manager_demo.maya')).toBeNull();
+});
+it('keeps Operator execution read-only and shows unavailable capabilities without a fallback grant', async () => {
+  configureExecution(); await render(); expect(host.textContent).toContain('A Manager can authorize this exact draft.'); expect(host.textContent).not.toContain('Authorize one draft'); expect(writes()).toHaveLength(0);
+  current.execution!.preview = null; current.execution!.unavailableReason = 'No matching product is currently eligible.'; await click('Refresh agent'); expect(host.textContent).toContain('No matching product is currently eligible.'); expect(host.querySelector('[aria-label="Recovery draft"] form')).toBeNull();
+});
+it('clears authorization confirmation when preview scope/quote changes but ignores read time and plan provenance', async () => {
+  configureExecution(); actor = 'manager_demo'; await render(); await confirmDraft(); current.execution!.preview!.asOf = '2026-11-01T18:03:00Z'; current.execution!.preview!.planId = 'different-historical-plan'; await click('Refresh agent'); expect(button('Authorize one draft').disabled).toBe(false);
+  current.execution!.preview!.priceCents = 1900; current.execution!.preview!.revision = 'preview-changed'; await click('Refresh agent'); expect(button('Authorize one draft').disabled).toBe(true); expect(host.querySelector<HTMLInputElement>('[aria-label="Recovery draft"] input[type=checkbox]')!.checked).toBe(false);
+  current.execution!.preview!.priceCents = 1800; current.execution!.preview!.revision = 'preview-exact-v1'; await click('Refresh agent'); expect(button('Authorize one draft').disabled).toBe(true); expect(writes()).toHaveLength(0);
+});
+it('recovers one exact authorization after lost response and role restoration, never a second grant', async () => {
+  configureExecution(); actor = 'manager_demo'; postMode = 'lose'; await render(); await confirmDraft(); await authorizeDraft(); const first = writes()[0]; expect(host.textContent).toContain('Recover saved authorization');
+  actor = 'operator_demo'; await render(); expect(host.textContent).not.toContain('Recover saved authorization'); actor = 'manager_demo'; await render(); await click('Recover saved authorization'); expect(writes()[1]).toEqual(first); expect(ledger.size).toBe(1); expect(localStorage.getItem('ambassadors.relationship-objective.v1.manager_demo.maya')).toBeNull();
+});
+it.each([{ grantVersion: 2 }, { previewRevision: 'wrong-preview' }, { grantId: '' }, { version: 99 }])('retains uncertain authorization for an incorrectly bound receipt %j', async patch => {
+  configureExecution(); actor = 'manager_demo'; receiptOverride = patch; await render(); await confirmDraft(); await authorizeDraft(); expect(host.textContent).toContain('receipt does not match this request'); expect(localStorage.getItem('ambassadors.relationship-objective.v1.manager_demo.maya')).not.toBeNull(); expect(host.textContent).toContain('Recover saved authorization');
+});
+it('can cancel the exact unused grant after runtime disablement while preserving independent offer approval', async () => {
+  configureExecution(); actor = 'manager_demo'; current.execution!.latest = savedExecution(); current.execution!.preview = null; current.execution!.enabled = false; await render(); await click('Cancel unused authorization'); expect(writes()[0][0]).toBe('/api/v1/customers/maya/relationship-objective/execution/revoke'); expect(JSON.parse(writes()[0][1].body as string)).toMatchObject({ grantId: 'grant-1', expectedGrantVersion: 1, expectedVersion: 1, expectedActorId: 'manager_demo' }); expect(host.textContent).toContain('Unused authorization cancelled.'); expect(current.execution!.latest!.grant.version).toBe(2); expect(writes()).toHaveLength(1);
+});
+it('keeps receipt-backed outcomes visible after the proposal disappears and never claims shipment resolution', async () => {
+  configureExecution(); const item = savedExecution(); item.grant.state = 'consumed'; item.grant.canRevoke = false; item.status = 'redeemed'; item.receipt = { id: 'execution-receipt-1', grantId: item.grant.id, objectiveId: item.grant.objectiveId, proposalId: item.grant.proposalId, customerId: 'maya', capability: 'prepare_recovery_offer', actor: 'brand_agent', caseId: 'case-1', offerId: 'offer-1', status: 'draft_prepared', reason: 'One recovery draft was saved.', createdAt: stamp }; item.offer = { id: 'offer-1', version: 3, status: 'redeemed', expiresAt: stamp }; item.recoveryPurchase = { orderId: 'recovery-order', receiptId: 'commerce-receipt', totalCents: 1800, completedAt: stamp }; current.execution!.latest = item; current.execution!.preview = null; current.proposal = null;
+  await render(); expect(host.textContent).toContain('Recovery offer redeemed'); expect(host.textContent).toContain('Simulated recovery purchase · $18.00'); expect(host.textContent).toContain('commerce-receipt'); expect(host.textContent).toContain('brand_agent'); expect(host.textContent).toContain('does not confirm that the original shipment issue is resolved'); expect(host.textContent).not.toContain('Cancel unused authorization'); expect(host.querySelector('[aria-label="Care suggestion"]')).toBeNull(); expect(writes()).toHaveLength(0);
+});
+it('refuses a foreign execution grant before rendering its customer outcome', async () => {
+  configureExecution(); current.execution!.preview = null; current.execution!.latest = savedExecution(); current.execution!.latest!.grant.customerId = 'jordan'; await render(); expect(host.textContent).toContain('execution snapshot does not match this customer'); expect(host.textContent).not.toContain('Waiting for the relationship worker.');
+});
+
+it('recovers a cancellation by its original grant/version even beyond bounded returned history', async () => {
+  configureExecution(); actor = 'manager_demo'; current.execution!.latest = savedExecution(); current.execution!.preview = null; postMode = 'lose'; await render(); await click('Cancel unused authorization'); const first = writes()[0]; expect(host.textContent).toContain('Recover saved cancellation'); current.execution!.latest = null; current.execution!.history = []; current.objective!.version = 5;
+  await act(async () => root.unmount()); root = createRoot(host); await render(); await click('Recover saved cancellation'); expect(writes()[1]).toEqual(first); expect(ledger.size).toBe(1); expect(host.textContent).toContain('Unused authorization cancelled.'); expect(localStorage.getItem('ambassadors.relationship-objective.v1.manager_demo.maya')).toBeNull();
+});
+it.each([{ grantId: 'wrong-grant' }, { grantVersion: 1 }, { previewRevision: 'wrong-preview' }])('does not clear a cancellation journal for an incorrectly bound grant receipt %j', async patch => {
+  configureExecution(); actor = 'manager_demo'; current.execution!.latest = savedExecution(); current.execution!.preview = null; receiptOverride = patch; await render(); await click('Cancel unused authorization'); expect(host.textContent).toContain('does not match'); expect(host.textContent).toContain('Recover saved cancellation'); expect(localStorage.getItem('ambassadors.relationship-objective.v1.manager_demo.maya')).not.toBeNull();
+});
+it('blocks authorization on a failed refresh until the same scope is freshly verified', async () => {
+  configureExecution(); actor = 'manager_demo'; await render(); await confirmDraft(); readHandler = async () => { throw new Error('Failed status refresh'); }; await click('Refresh agent'); expect(host.textContent).toContain('Showing the last verified snapshot'); expect(button('Authorize one draft').disabled).toBe(true); await authorizeDraft(); expect(writes()).toHaveLength(0); readHandler = null; await click('Refresh agent'); expect(button('Authorize one draft').disabled).toBe(false);
+});
+it('validates execution history against the displayed objective while retaining outcomes without a current proposal', async () => {
+  configureExecution(); current.execution!.preview = null; current.execution!.latest = null; const foreignObjective = savedExecution(); foreignObjective.grant.objectiveId = 'other-objective'; current.execution!.history = [foreignObjective]; await render(); expect(host.textContent).toContain('execution snapshot does not match this customer and grant'); expect(host.querySelector('[aria-label="Recovery draft"]')).toBeNull();
+});
+it('cannot authorize again for a proposal already present in execution history', async () => {
+  configureExecution(); actor = 'manager_demo'; const used = savedExecution(); used.status = 'expired'; used.grant.state = 'expired'; used.grant.canRevoke = false; current.execution!.history = [used]; await render(); expect(button('Authorize one draft').disabled).toBe(true); expect(host.textContent).toContain('Recovery execution history'); expect(writes()).toHaveLength(0);
+});
+
+it('lets a Manager cancel an older unused grant by its exact history ID/version', async () => {
+  configureExecution(); actor = 'manager_demo'; const latest = savedExecution(); latest.grant.canRevoke = false; latest.grant.state = 'blocked'; latest.status = 'blocked'; const older = savedExecution(); older.id = 'execution-older'; older.grant.id = 'grant-older'; older.grant.version = 3; current.execution!.latest = latest; current.execution!.history = [older]; current.execution!.preview = null;
+  await render(); await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Cancel unused authorization grant-older"]')!.click()); expect(JSON.parse(writes()[0][1].body as string)).toMatchObject({ grantId: 'grant-older', expectedGrantVersion: 3, objectiveId: 'objective-maya', expectedVersion: 1 }); expect(older.grant.version).toBe(4); expect(latest.grant.state).toBe('blocked'); expect(writes()).toHaveLength(1);
+});
+
+it('hides empty execution projections for customers without a current delivery suggestion or saved execution', async () => {
+  current.objective = objective(); current.execution = { enabled: false, preview: null, unavailableReason: 'No eligible recovery case.', latest: null, history: [], historyLimit: 20 }; await render(); expect(host.querySelector('[aria-label="Recovery draft"]')).toBeNull(); current.proposal = proposal(); await click('Refresh agent'); expect(host.querySelector('[aria-label="Recovery draft"]')).toBeNull(); expect(writes()).toHaveLength(0);
+});
+it('explains disabled draft preparation with the manual recovery path while leaving unused cancellation available', async () => {
+  configureExecution(); actor = 'manager_demo'; current.execution!.enabled = false; current.execution!.unavailableReason = 'internal setup detail must stay hidden'; await render(); expect(host.textContent).toContain('Draft preparation is disabled for this workspace.'); expect(host.textContent).not.toContain('internal setup detail'); expect(host.querySelector('[aria-label="Recovery draft"] a[href="/workflows#shipment-recovery-cases"]')).not.toBeNull(); expect(button('Authorize one draft').disabled).toBe(true); expect(writes()).toHaveLength(0);
+  current.execution!.latest = savedExecution(); current.execution!.preview = null; current.proposal = null; await click('Refresh agent'); expect(host.querySelector('[aria-label="Recovery draft"]')).not.toBeNull(); expect(button('Cancel unused authorization').disabled).toBe(false);
+});
+
+it('suppresses no-new-grant copy for an existing execution but keeps new-proposal unavailability visible', async () => {
+  configureExecution(); current.execution!.latest = savedExecution(); current.execution!.preview = null; current.execution!.unavailableReason = 'No new grant can be prepared for this proposal.'; await render(); expect(host.textContent).not.toContain('No new grant can be prepared'); current.proposal = null; await click('Refresh agent'); expect(host.textContent).not.toContain('No new grant can be prepared'); current.proposal = { ...proposal(), id: 'new-proposal', kind: 'delivery_recovery_review' }; current.execution!.unavailableReason = 'The new delivery case has no eligible product.'; await click('Refresh agent'); expect(host.textContent).toContain('The new delivery case has no eligible product.');
+});
+it('links Managers directly to offer approvals and Operators to the existing recovery workspace', async () => {
+  configureExecution(); const item = savedExecution(); item.status = 'awaiting_manager'; item.grant.state = 'consumed'; item.grant.canRevoke = false; item.receipt = { id: 'draft-receipt', grantId: item.grant.id, objectiveId: item.grant.objectiveId, proposalId: item.grant.proposalId, customerId: 'maya', capability: 'prepare_recovery_offer', actor: 'brand_agent', caseId: item.grant.caseId, offerId: 'offer-1', status: 'draft_prepared', reason: 'Saved draft.', createdAt: stamp }; item.offer = { id: 'offer-1', version: 1, status: 'proposed', expiresAt: stamp }; current.execution!.latest = item; current.execution!.preview = null; current.proposal = null; actor = 'manager_demo'; await render(); expect(Array.from(host.querySelectorAll('a')).find(node => node.textContent === 'Open recovery offer →')?.getAttribute('href')).toBe('/approvals');
+  actor = 'operator_demo'; await render(); expect(Array.from(host.querySelectorAll('a')).find(node => node.textContent === 'Open recovery offer →')?.getAttribute('href')).toBe('/workflows#shipment-recovery-cases'); current.execution!.enabled = false; await click('Refresh agent'); expect(host.textContent).not.toContain('Draft preparation is disabled for this workspace.');
 });

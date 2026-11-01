@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RelationshipObjectiveWorkspace } from '../../src/contracts';
 const mocks = vi.hoisted(() => ({ rpc: vi.fn(), configured: vi.fn(() => true) }));
 vi.mock('../../src/server/db', () => ({ rpc: mocks.rpc, isDbConfigured: mocks.configured }));
+vi.mock('../../src/server/agents/relationship-execution', () => ({ relationshipExecutionEnabled: () => false, processNextRelationshipExecution: async () => ({ processed: false }), getRelationshipExecution: async () => ({ enabled: false, preview: null, unavailableReason: null, latest: null, history: [], historyLimit: 20 }) }));
 import { commandRelationshipObjective, getRelationshipObjective, relationshipCheckInput, relationshipControlInput, relationshipDecisionInput, relationshipStartInput } from '../../src/server/agents/relationship-objective';
 const operator = { actorId: 'operator_demo', role: 'operator' as const, orgId: 'northline' as const, expiresAt: Date.now() + 10000 };
 const objectiveId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';

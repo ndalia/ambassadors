@@ -2,8 +2,8 @@
 
 C50 adds staff-authored business guidance and customer notes with a separate
 Manager review. Knowledge supports planning as context; it never grants
-operational authority or overrides canonical commerce rules. Local verification is complete; exact-head release checks and merge status are
-recorded in the release pull request.
+operational authority or overrides canonical commerce rules. Local verification and exact-head Linux checks passed. PR #99 merged as
+`fc9c9dc`.
 
 ## Product path
 

@@ -9,12 +9,12 @@ hosted evidence are recorded separately.
 | --- | --- | --- |
 | Persistent customer relationship objective | Saved goal, finite budgets, due wake, wait/pause/stop, real restart preserving the exact objective | C48 merged in PR #97; local production observer active |
 | Bounded model planning | Model selects a permitted next action; source/policy check controls application; durable count/generation reservations, uncertainty and replanning | C49 merged in PR #98; local provider check and exact-head Linux CI passed |
-| Customer brain | Sourced preferences, purchase/support episodes, feedback and corrections, permission-aware retrieval, explicit expiry/supersession | C50 implemented and locally verified; release checks pending |
-| Business brain | Approved knowledge revisions, catalog/policy/procedure sources, task-relevant retrieval with citations | C50 reviewed revisions and exact planner retrieval verified locally; release checks pending |
-| Governed execution | Typed capability, explicit authority, persisted intent and receipt; no model-derived privilege | Existing commerce/recovery controls; relationship-plan handoff pending |
-| Outcome-driven replanning | Actual resolution/redemption updates the next decision without repeating the completed work | Source observation exists; full plan-to-execution-to-outcome rehearsal pending |
-| Evaluation loop | Deterministic act/wait/stop cases, adversarial model results, real isolated SQL/restart/concurrency tests, visible operational status | C48/C49/C50 observer, planner and brain cases verified; execution journey pending |
-| Hosted readiness | Source-based compatibility matrix, required migrations/auth/worker changes and deployment gates; actual hosted proof only if exercised | C49 source assessment complete in docs/31_HOSTED_READINESS.md; hosted runtime unverified |
+| Customer brain | Sourced preferences, purchase/support episodes, feedback and corrections, permission-aware retrieval, explicit expiry/supersession | C50 merged in PR #99; local UI/SQL proof and exact-head Linux CI passed |
+| Business brain | Approved knowledge revisions, catalog/policy/procedure sources, task-relevant retrieval with citations | C50 merged in PR #99 with reviewed revisions and exact planner retrieval |
+| Governed execution | Typed capability, explicit authority, persisted intent and receipt; no model-derived privilege | C51 one-shot grants, canonical draft receipts and Manager/customer handoff verified locally |
+| Outcome-driven replanning | Actual resolution/redemption updates the next decision without repeating the completed work | C51 two clean worker journeys plus a real built-app purchase and natural follow-up wake |
+| Evaluation loop | Deterministic act/wait/stop cases, adversarial model results, real isolated SQL/restart/concurrency tests, visible operational status | C48–C51 verified locally; final execution suite 2,429 tests and 2×40 SQL/worker cases |
+| Hosted readiness | Source-based compatibility matrix, required migrations/auth/worker changes and deployment gates; actual hosted proof only if exercised | C49 baseline plus C50/C51 local-module assessment in docs/31_HOSTED_READINESS.md; hosted runtime unverified |
 
 ## Verified foundation
 
@@ -29,28 +29,31 @@ provider was invoked. Retained commerce fingerprints matched the baseline.
 See `docs/27_RELATIONSHIP_AGENTS.md` and ignored local proof in
 `output/relationship-agent/`.
 
-## Remaining implementation sequence
+## Release evidence and rollout boundaries
 
 1. C49 released in PR #98 (`c25025f`). Choosing the second of two valid sources was
    verified to apply that exact choice. Invalid/unknown/stale outputs cannot grant
    authority or cause an automatic replacement call. Known and unresolved provider
    usage remains durably accounted for within the fixed objective budget.
-2. Complete the C50 release. Reviewed revisions, permission-aware customer
-   episodes and bounded retrieval are implemented and locally verified, including
-   the actual planner payload and real publication/expiry races. Preserve the
-   private-memory boundary and exact source/usage evidence during release.
-3. Connect approved plan capabilities to canonical internal business actions.
-   Represent authority as persisted, bounded Manager approval; keep offer
-   approval and customer purchase consent separate. Track execution receipts and
-   source outcomes so later planning closes or revises the work.
-4. Rehearse the full multi-wake journey twice with controlled source-clock
-   changes in disposable persistence. Preserve the working sample workspace and
-   exercise real UI actions separately. Never equate simulated source ages with
-   weeks of real operation.
-5. Finish a concrete hosted-readiness assessment: identify every local-only
-   gate, schema and authentication dependency, worker supervision requirement,
-   tenant boundary, credential requirement and deployment test. Implement safe
-   compatibility fixes within scope; report any unexercised hosted gates plainly.
+2. C50 released in PR #99 (`fc9c9dc`). Reviewed revisions, permission-aware
+   customer episodes and bounded retrieval are verified, including actual planner
+   payloads and real publication/expiry races. The full local suite passed 2,377
+   tests with 113 skips; production UI, build, typecheck and Linux CI passed.
+3. C51 connects Manager-authorized care proposals to one canonical recovery
+   draft, then observes its actual linked offer and purchase receipts. Two clean
+   40-case worker trials include the model-plan handoff and authorization races.
+   A separate real Next/PostgREST browser journey completed a purchase and its
+   next natural fifteen-minute wake without duplicate work. See
+   `docs/32_GOVERNED_RECOVERY.md`; release CI/merge evidence belongs to the PR.
+4. The retained local product keeps Maya's original objective/deadline, reviewed
+   memory, all five orders/receipts and all commerce fingerprints. Sends/payments
+   remain disabled. Simulated purchase ages in tests are not weeks of real-world
+   operation; the actual natural wakes and restarts are identified separately.
+5. The concrete hosted assessment is complete in `docs/31_HOSTED_READINESS.md`.
+   Managed schema/upgrade, real hosted UI sessions and customer storefront,
+   tenant/identity mapping, hosted worker supervision/credentials and target
+   runtime proof remain a separate invited-hosted release. No cloud deployment
+   is claimed by the local agent milestone.
 
 ## Invariants throughout
 

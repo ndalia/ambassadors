@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ rpc: vi.fn() }));
 vi.mock('../../src/server/db', () => ({ rpc: mocks.rpc, isDbConfigured: () => true, ORG_ID: 'northline', getDb: vi.fn() }));
+vi.mock('../../src/server/agents/relationship-execution', () => ({ relationshipExecutionEnabled: () => false, processNextRelationshipExecution: async () => ({ processed: false }), getRelationshipExecution: async () => ({ enabled: false, preview: null, unavailableReason: null, latest: null, history: [], historyLimit: 20 }) }));
 import { AppError } from '../../src/server/errors';
 import { issueSession } from '../../src/server/auth';
 import { POST } from '../../src/app/api/v1/customers/[id]/relationship-objective/planner/route';

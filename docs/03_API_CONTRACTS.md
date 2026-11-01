@@ -3072,3 +3072,131 @@ Adversarial content cannot expand allowed capabilities or override canonical
 budget/consent/commerce policy. Mounted UI tests cover role boundaries, pending
 correction versus active knowledge, exact receipt recovery and current versus
 saved retrieval. Retained commerce and prior scenarios remain unchanged.
+
+## C51 ADR: governed recovery draft and outcome replanning (2026-11-01)
+
+Integrator-approved additive extension. `RelationshipObjectiveWorkspace.execution`
+is optional; types live in `relationship-execution.ts`. This capability prepares
+one internal recovery-offer draft. It never sends customer messages, approves an
+offer, creates purchase consent, charges money or grants another capability.
+The existing independent Manager offer decision and fresh customer consent apply.
+No new model request is needed. Execution remains local-only and default-off with
+`AMBASSADORS_RELATIONSHIP_EXECUTION_ENABLED` plus a persisted Manager grant.
+
+### Canonical preview and one-shot authority
+
+For a current `delivery_recovery_review` proposal, return a server-derived preview
+of the saved case, exact eligible product, current catalog price and fixed 10%
+single-item quote. Extract the existing persisted-offer recommendation logic into
+one shared pure domain service. Preserve same-color policy for both scenarios;
+use skincare-safe copy and optional typed beauty data without relaxing eligibility.
+The canonical mutation rechecks price, budget, ONLINE stock and drop access.
+A TypeScript preview alone is not purchase/benefit enforcement.
+
+The preview revision covers the current canonical proposal/case, selected product,
+quote and relevant customer permissions. It excludes read timestamps, idle check
+counts, knowledge-note fingerprints, model mode and planner epoch. Optional model
+plan ID is provenance only. A harmless correction to context cannot revoke a
+separately approved canonical action; a material restriction belongs in canonical
+policy or an explicit revocation. The preview shows a 24-hour maximum duration
+and the objective deadline; actual expiry is saved when authorized.
+
+Add Manager-only POST `/api/v1/customers/:id/relationship-objective/execution`:
+`{objectiveId,expectedVersion,expectedPreviewRevision,expectedActorId,idempotencyKey}`.
+It uses `authorize_execution` in the common command/receipt journal. Save an
+immutable scope binding objective, proposal, optional plan, customer, case/source
+revision, product, exact catalog/maximum quote, fixed 10%, quantity one and at most
+one effect. Expiry is `min(authorization time + 24 hours, objective deadline)`.
+One grant per proposal/capability is enforced regardless of terminal state;
+a fresh key cannot renew that proposal. No caller supplies discount, expiry,
+capability scope or budget. The server computes all action terms.
+
+Add Manager-only POST `/api/v1/customers/:id/relationship-objective/execution/revoke`:
+`{objectiveId,expectedVersion,grantId,expectedGrantVersion,expectedActorId,idempotencyKey}`.
+Only an unused authorization can be cancelled. Consuming a grant cannot undo its
+saved draft; later offer revocation is a separate existing business action.
+Exact command receipts bind actor, customer/objective, action, original key and
+version plus grant ID/version/preview revision. Authorization starts at grant
+version one; revocation advances the expected grant version once. Commands advance
+objective version once. Same-key replay returns the original receipt with fresh
+workspace, including after runtime disablement. Cancellation remains available
+after disablement. Changed requests under the same key conflict.
+
+### Atomic execution, locks and canonical compatibility
+
+The private relationship worker can process one ready grant through a single SQL
+transaction. It acts as `brand_agent`, never as a fabricated Operator principal.
+Factor the existing private fixed-offer operation so its unchanged Operator
+wrapper and the grant executor share the same authoritative checks and writes.
+Correct audit attribution for `brand_agent`; do not create a fake purchase run or
+commerce receipt for a draft. Draft creation enqueues no customer notification.
+
+Use a sibling authorization RPC before the generic customer-first command RPC.
+Discover candidate grant/case without early locks. Follow the existing recovery
+case advisory/row → current offer → customer/product/stock → objective → grant
+order, with any required organization fence first. Revocation takes objective →
+grant and never then waits for a case. Fresh authorization/execution requires
+READ COMMITTED and a fresh clock after waits. No lock spans provider I/O.
+
+Check current canonical proposal/case, exact quote, customer permission, objective
+controls and grant expiry under those locks. Routine objective versions and model
+epoch changes do not revoke a grant. Pause leaves it unconsumed; resume may use
+only the original unexpired grant. Stop, withdrawal or a definitive source/policy
+failure saves one terminal blocked/expired result. Skip future-valid paused work
+so it cannot starve other customers. No automatic renewal or repeated failing
+poll action is permitted.
+
+Save the draft, its exact offer ID, execution receipt and grant consumption in one
+transaction; nudge the existing objective due so the observer can see the outcome.
+The new offer expiry cannot exceed the grant or objective deadline. Preserve the
+legacy Operator expiry behavior. Replay a completed execution receipt before
+checking the source revision changed by that execution itself. Unexpected SQL
+failure may retry the same grant only; atomic rollback/uniqueness prevents a
+second draft. Known blocked outcomes must commit rather than roll back forever.
+
+Add beauty data to new offer snapshots without invalidating old exact-equality
+snapshots. A compatible legacy comparison may omit only the newly introduced
+beauty field when it was absent in the saved snapshot; all previously captured
+fields must still match current canonical data. Never rewrite retained offers.
+Release eligibility must be rechecked in draft preparation and existing canonical
+offer/purchase validation, including direct API attempts.
+
+### Outcome visibility and renewed decisions
+
+The workspace exposes runtime availability, an eligible preview/unavailable
+reason, the latest grant/execution and a bounded 20-record history. Current status
+comes from the receipt's exact linked offer, not a later replacement on the case.
+Join redemption to its matching customer/product/run/order/action receipt and
+amount. Show authorized/paused, awaiting Manager, awaiting customer, redeemed,
+rejected/revoked/expired/blocked states with saved reasons and timestamps.
+Redemption outranks later wall-clock expiry. A recovery purchase is not proof
+that the original shipment problem was resolved.
+
+While the exact successful linked offer is current, proposed/approved and
+unexpired, the shared care-candidate service waits rather than creating another
+care suggestion for that execution. Preserve ordinary non-agent recovery policy.
+Rejection, revocation, expiry or a genuinely different source can return to human
+care but cannot create another grant automatically. A completed recovery purchase
+becomes a canonical purchase episode; the observer re-evaluates and avoids
+repeating the completed work. Keep execution history visible after its proposal
+leaves the current slot.
+
+The worker must give ready atomic execution a bounded slot without starving
+observer/model work. Do not append it only behind early returns that can make it
+unreachable, or add another provider phase to an already bounded model request.
+`externalActions` remains zero for this internal operation. Product copy describes
+the exact authorized capability instead of claiming read/propose-only behavior.
+
+### Acceptance evidence
+
+Two fresh provider-free multi-wake journeys must cover authorization → one draft
+→ separate Manager decision → fresh customer consent → simulated receipt-backed
+purchase → observer wait/outcome update. Exercise the actual worker processor,
+brand-agent attribution, no duplicate care/draft, exact replay/lost response and
+process restart, two workers, both lock orders versus existing recovery actions,
+pause/stop/revoke, expiry after a lock wait, changed sources/quote, stock/release
+eligibility and harmless note corrections. Preserve legacy offer snapshots,
+apparel behavior, retained outcomes and disabled outbound channels. Mounted UI
+and real built-app checks verify authorization versus offer approval, exact
+receipt recovery, historical outcomes and phone widths. Typecheck, relevant/full
+tests, production build and exact-head Linux CI gate the merge.
