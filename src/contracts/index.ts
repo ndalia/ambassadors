@@ -699,3 +699,5 @@ export type { RelationshipObjectiveState, RelationshipObjective, RelationshipCar
 export type { RelationshipPlannerMode, RelationshipPlanEvidence, RelationshipPlan, RelationshipPlanningAttempt, RelationshipPlanner } from './relationship-agent';
 
 export type { KnowledgeScope, KnowledgeSourceInput, KnowledgeSource, KnowledgeRevisionSummary, KnowledgeRevision, KnowledgeHeadSummary, KnowledgeListWorkspace, KnowledgeDetailWorkspace, ProposeKnowledgeInput, CorrectKnowledgeInput, ReviewKnowledgeInput, RetractKnowledgeInput, KnowledgeReceipt, KnowledgeMutation, KnowledgeSourceCatalog, RelationshipRetrievalItem, RelationshipRetrieval } from './knowledge';
+
+export type { RecoveryDraftPreview, RecoveryDraftGrant, RelationshipExecutionReceipt, RelationshipExecution, RelationshipExecutionWorkspace } from './relationship-execution';

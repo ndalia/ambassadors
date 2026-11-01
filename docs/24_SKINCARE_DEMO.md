@@ -250,9 +250,11 @@ launch cards. That copy change has mock coverage; the accepted messages above
 were not regenerated or resent to claim fresh provider evidence.
 
 Token-free details are retained at
-`output/dew-edit/live-telegram-verification.json`, with the immutable request
-intent in `output/dew-edit/live-telegram-intent.json`. Preserve both when retaining
-this run's evidence. The bounded verifier is:
+`output/dew-edit/take1/live-telegram-verification.json`, with the immutable
+request intent in `output/dew-edit/take1/live-telegram-intent.json`. These were
+archived with the first take before later isolated resets; preserve both. They
+are historical acceptance evidence, not fresh proof against the current retained
+database, and their archived intent must not be reused to send again. The bounded verifier is:
 
 ```sh
 PATH=/opt/homebrew/opt/postgresql@17/bin:/opt/homebrew/opt/node@24/bin:$PATH \

@@ -47,6 +47,21 @@ describe('persisted skincare entitlement and shared ranking', () => {
     expect(rankRecommendations(customer, inventory).recommendations[0].reason).toContain('saved VIP benefit');
     expect(rankRecommendations(jordan, inventory).recommendations.some(item => item.productId === drop.id)).toBe(false);
   });
+  it.each([
+    { interests: ['simple-routine'], label: 'simple' },
+    { interests: ['lip-care'], label: 'lip care' },
+    { interests: ['cleanse'], label: 'cleansing' },
+    { interests: ['cleanse', 'simple-routine'], label: 'simple cleansing' },
+  ])('humanizes $interests in display copy without changing source matches or scoring', ({ interests, label }) => {
+    const profile = { ...customer, beauty: { ...customer.beauty!, routineInterests: interests, productPreferences: [] } };
+    const product = { ...cleanser, beauty: { ...cleanser.beauty!, benefits: interests } };
+    const value = rankRecommendations(profile, [{ product, onlineQty: 10, storeQty: 0 }]);
+    expect(value.recommendations[0]?.reason).toContain(`Selected for your ${label} routine.`);
+    expect(value.provenance[0]?.styleMatches).toEqual(interests);
+    expect(value.provenance[0]?.scoreComponents.style).toBe(interests.length * 7);
+    expect(profile.beauty.routineInterests).toEqual(interests);
+    expect(product.beauty.benefits).toEqual(interests);
+  });
   it('applies existing budget, inventory, purchase and feedback constraints', () => {
     vi.useFakeTimers(); vi.setSystemTime(now);
     expect(rankPurchaseRecommendations({ ...customer, budgetCents: 1000 }, [], inventory, []).entries).toEqual([]);

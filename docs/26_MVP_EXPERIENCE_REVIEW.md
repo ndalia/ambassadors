@@ -84,3 +84,34 @@ completed sample outcomes remain available in the running workspace, with all
 external effects off. The previous live-send evidence is retained separately
 from the reset recording database. Exact-head Linux CI and merge status belong
 to the release pull request.
+
+
+## Relationship-agent extension — November 1, 2026
+
+The local product now has durable relationship objectives, bounded model planning,
+reviewed customer/business context and one Manager-authorized recovery capability.
+The final suite passed 2,429 tests (114 environment-dependent skips), typecheck
+and production build. Two clean 40-case worker/database trials include canonical
+model-plan handoff, replay/restart and authorization races; prior planner and
+knowledge regression harnesses also pass.
+
+A separate real built-app browser journey produced an agent draft, separate
+Manager offer approval, fresh customer consent and a saved $12.60 simulated
+purchase. Its next natural fifteen-minute wake observed the receipt and waited
+without duplicate work. The retained workspace preserves its original objective,
+reviewed note and all five orders/receipts. Root changed only Jordan's exact
+presentation-only note sentence through the versioned context API.
+
+The walkthrough also corrected irrelevant recovery panels, disabled-state
+explanations, Manager approval navigation, online-versus-reserve stock copy,
+routine-label wording, neutral loading copy and offer pluralization. New source
+and outcome evidence fits phone/tablet/display widths. Sample/simulated labels
+remain. These are recorded sample outcomes, not incremental revenue or measured
+retention lift.
+
+The core backup video and separate presenter script remain available. Historical
+Telegram acceptance proof is archived under `output/dew-edit/take1/`; it is not a
+fresh live-channel claim after scenario resets. The agent extension and hosted
+compatibility boundaries are documented in `docs/32_GOVERNED_RECOVERY.md` and
+`docs/31_HOSTED_READINESS.md`. Sends/payments remain off; a hosted invited release
+still requires the documented migration, session, storefront and worker pass.

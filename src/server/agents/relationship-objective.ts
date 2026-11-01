@@ -6,6 +6,7 @@ import { isDbConfigured, rpc } from '../db';
 import { AppError } from '../errors';
 import { readBodyText } from '../http';
 import { id, idempotencyKey } from '../validation';
+import { getRelationshipExecution, processNextRelationshipExecution, relationshipExecutionEnabled } from './relationship-execution';
 import { processNextRelationshipPlanningAttempt, relationshipPlannerEnabled } from './relationship-planning';
 
 const actor = z.enum(['operator_demo', 'manager_demo']);
@@ -16,15 +17,19 @@ export const relationshipCheckInput = z.object(versioned).strict();
 export const relationshipControlInput = z.object({ ...versioned, action: z.enum(['pause', 'resume', 'stop']) }).strict();
 export const relationshipPlannerInput = z.object({ ...versioned, mode: z.enum(['deterministic', 'model_assisted']) }).strict();
 export const relationshipDecisionInput = z.object({ ...versioned, decision: z.enum(['reviewed', 'dismissed']) }).strict();
+export const relationshipExecutionInput = z.object({ ...versioned, expectedActorId: z.literal('manager_demo'), expectedPreviewRevision: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
+export const relationshipExecutionRevokeInput = z.object({ ...versioned, expectedActorId: z.literal('manager_demo'), grantId: z.uuid(), expectedGrantVersion: z.number().int().positive() }).strict();
 const commandInput = z.discriminatedUnion('action', [
+  relationshipExecutionInput.extend({ action: z.literal('authorize_execution') }),
+  relationshipExecutionRevokeInput.extend({ action: z.literal('revoke_execution') }),
   relationshipStartInput.extend({ action: z.literal('start') }),
   relationshipPlannerInput.extend({ action: z.literal('planner_mode') }),
   relationshipCheckInput.extend({ action: z.enum(['check', 'pause', 'resume', 'stop']) }),
   relationshipCheckInput.extend({ action: z.enum(['reviewed', 'dismissed']), proposalId: z.uuid() }),
 ]);
 const receiptInput = z.object({
-  id: z.uuid(), action: z.enum(['start', 'check', 'pause', 'resume', 'stop', 'reviewed', 'dismissed', 'planner_mode']),
-  objectiveId: z.uuid(), customerId: id, actorId: actor, idempotencyKey, version: z.number().int().positive(), createdAt: z.iso.datetime({ offset: true }), mode: z.enum(['deterministic', 'model_assisted']).optional(),
+  id: z.uuid(), action: z.enum(['start', 'check', 'pause', 'resume', 'stop', 'reviewed', 'dismissed', 'planner_mode', 'authorize_execution', 'revoke_execution']),
+  objectiveId: z.uuid(), customerId: id, actorId: actor, idempotencyKey, version: z.number().int().positive(), createdAt: z.iso.datetime({ offset: true }), mode: z.enum(['deterministic', 'model_assisted']).optional(), grantId: z.uuid().optional(), grantVersion: z.number().int().positive().optional(), previewRevision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 }).strict();
 
 function access(principal: Principal): void {
@@ -51,7 +56,8 @@ export async function getRelationshipObjective(principal: Principal, customerId:
     throw new AppError('INTERNAL_ERROR', 'The relationship workspace could not be verified.');
   }
   const plannerEnabled = relationshipPlannerEnabled();
-  return { ...workspace, runtime: { ...workspace.runtime, enabled: process.env.AMBASSADORS_RELATIONSHIP_AGENT_ENABLED === 'true' },
+  const execution = await getRelationshipExecution(principal, workspace);
+  return { ...workspace, execution, runtime: { ...workspace.runtime, enabled: process.env.AMBASSADORS_RELATIONSHIP_AGENT_ENABLED === 'true' },
     ...(workspace.planner ? { planner: { ...workspace.planner, enabled: plannerEnabled,
       ...(!plannerEnabled ? { status: 'disabled' as const, reason: 'Model planning is disabled or unconfigured. Deterministic care rules remain available; saved model history is preserved.' } : {}) } } : {}) };
 
@@ -62,10 +68,26 @@ export async function commandRelationshipObjective(principal: Principal, custome
   id.parse(customerId);
   const command = commandInput.parse(input);
   if (command.expectedActorId !== principal.actorId) throw new AppError('UNAUTHORIZED', 'The active staff identity changed. Refresh before submitting this action.');
-  if (command.action === 'planner_mode') {
-    if (principal.role !== 'manager') throw new AppError('UNAUTHORIZED', 'Only a Manager can change model planning mode.');
+  if (['planner_mode', 'authorize_execution', 'revoke_execution'].includes(command.action)) {
+    if (principal.role !== 'manager') throw new AppError('UNAUTHORIZED', 'Only a Manager can authorize or change this capability.');
   }
-  const raw = command.action === 'planner_mode'
+  const executionCommand = command.action === 'authorize_execution' || command.action === 'revoke_execution';
+  let product: string | null = null;
+  if (command.action === 'authorize_execution' && relationshipExecutionEnabled()) {
+    // A current preview assists a fresh command; it must not gate immutable receipt recovery.
+    // Null cannot authorize fresh work: the sibling RPC rejects it after its replay lookup.
+    try {
+      const current = await getRelationshipObjective(principal, customerId);
+      product = current.execution?.preview?.product.id ?? null;
+    } catch { product = null; }
+  }
+  const raw = executionCommand
+    ? await rpc<RelationshipObjectiveReceipt>('ambassadors_relationship_execution_command', { p_org: principal.orgId, p_actor: principal.actorId, p_customer: customerId,
+      p_objective: command.objectiveId, p_expected_version: command.expectedVersion, p_action: command.action,
+      p_preview_revision: command.action === 'authorize_execution' ? command.expectedPreviewRevision : null, p_product: product,
+      p_grant: command.action === 'revoke_execution' ? command.grantId : null, p_expected_grant_version: command.action === 'revoke_execution' ? command.expectedGrantVersion : null,
+      p_key: command.idempotencyKey, p_runtime_enabled: relationshipExecutionEnabled() })
+    : command.action === 'planner_mode'
     ? await rpc<RelationshipObjectiveReceipt>('ambassadors_relationship_planner_mode', { p_org: principal.orgId, p_actor: principal.actorId,
       p_customer: customerId, p_objective: command.objectiveId, p_expected_version: command.expectedVersion, p_mode: command.mode, p_key: command.idempotencyKey, p_runtime_enabled: relationshipPlannerEnabled() })
     : await rpc<RelationshipObjectiveReceipt>('ambassadors_relationship_command', {
@@ -79,7 +101,10 @@ export async function commandRelationshipObjective(principal: Principal, custome
     || parsed.data.action !== command.action || parsed.data.idempotencyKey !== command.idempotencyKey
     || ('objectiveId' in command && parsed.data.objectiveId !== command.objectiveId)
     || parsed.data.version !== ('expectedVersion' in command ? command.expectedVersion + 1 : 1)
-    || (command.action === 'planner_mode' && parsed.data.mode !== command.mode)) {
+    || (command.action === 'planner_mode' && parsed.data.mode !== command.mode)
+    || (executionCommand && (!parsed.data.grantId || !parsed.data.previewRevision || parsed.data.grantVersion !== (command.action === 'authorize_execution' ? 1 : command.expectedGrantVersion + 1)))
+    || (command.action === 'authorize_execution' && parsed.data.previewRevision !== command.expectedPreviewRevision)
+    || (command.action === 'revoke_execution' && parsed.data.grantId !== command.grantId)) {
     throw new AppError('INTERNAL_ERROR', 'The relationship command receipt could not be verified.');
   }
   // Replay returns the immutable original receipt, then reads the current workspace.
@@ -112,9 +137,10 @@ export async function runRelationshipObjectiveTick(request: Request): Promise<{ 
   // Next may represent an empty POST as a non-null stream. Permit zero bytes only.
   if (request.body !== null) await readBodyText(request, 0);
   if (!isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Relationship observation requires the local database.');
+  // A bounded atomic execution slot precedes provider work, so it cannot starve behind early returns.
+  const execution = await processNextRelationshipExecution();
   const pending = await processNextRelationshipPlanningAttempt();
-  if (pending.processed) return pending;
   const observed = await rpc<{ processed: boolean; objectiveId?: string; state?: string }>('ambassadors_relationship_due_tick', { p_org: 'northline' });
-  const planned = await processNextRelationshipPlanningAttempt();
-  return planned.processed ? planned : observed;
+  const planned = pending.processed ? pending : await processNextRelationshipPlanningAttempt();
+  return execution.processed ? execution : planned.processed ? planned : observed;
 }

@@ -44,7 +44,7 @@ insert into public.inventory(id,org_id,product_id,location_id,qty)
 insert into public.inventory(id,org_id,product_id,location_id,qty)
  select 'sf-'||id,'northline',id,'SF-STORE',12 from public.products where org_id='northline';
 insert into ambassadors_local_context.profiles(customer_id,org_id,notes,revision,source,message_preference)
- select id,org_id,case id when 'maya' then 'Enjoys a simple daily routine and early access to new lip products.' when 'jordan' then 'Prefers lightweight essentials. A recent order is the support demonstration.' when 'priya' then 'Exploring a glow-focused routine. Prefers lightweight textures and tinted lip care.' else 'Fictional audience profile with explicitly seeded preferences.' end,
+ select id,org_id,case id when 'maya' then 'Enjoys a simple daily routine and early access to new lip products.' when 'jordan' then 'Prefers lightweight essentials.' when 'priya' then 'Exploring a glow-focused routine. Prefers lightweight textures and tinted lip care.' else 'Fictional audience profile with explicitly seeded preferences.' end,
  1,'seeded_customer_confirmation','proactive' from public.customers where org_id='northline'
  on conflict(customer_id) do update set notes=excluded.notes,source=excluded.source,message_preference=excluded.message_preference;
 -- Real canonical simulated purchases establish history and receipt-backed support context.

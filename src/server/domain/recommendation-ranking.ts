@@ -62,7 +62,11 @@ export function rankRecommendations(customer: Customer, inventory: ProductStock[
       feedback: feedbackScore,
     };
     const score = Object.values(components).reduce((total, component) => total + component, 0);
-    const beautyReason = beauty ? `Selected for your ${styleMatches.length ? styleMatches.join(' and ') : 'everyday'} routine${preferenceMatches.length ? ` and ${preferenceMatches.join(', ')} preference` : ''}. ${product.beauty?.launch ? (skincareDropAccess(customer, product).reason === 'VIP_EARLY_ACCESS' ? 'Your saved VIP benefit unlocks this new drop before public release. ' : 'This new drop is now publicly available. ') : ''}${withinBudget ? 'Within your saved budget.' : 'Above your saved budget.'} ${onlineQty > 0 ? 'Available online.' : storeQty > 0 ? 'Available from our reserve location.' : 'Currently unavailable.'}` : '';
+    const routineLabels = styleMatches.map(value => value === 'simple-routine' ? 'simple' : value === 'cleanse' ? 'cleansing' : value.replaceAll('-', ' '));
+    const routineDescription = routineLabels.includes('simple')
+      ? ['simple', routineLabels.filter(value => value !== 'simple').join(' and ')].filter(Boolean).join(' ')
+      : routineLabels.join(' and ') || 'everyday';
+    const beautyReason = beauty ? `Selected for your ${routineDescription} routine${preferenceMatches.length ? ` and ${preferenceMatches.join(', ')} preference` : ''}. ${product.beauty?.launch ? (skincareDropAccess(customer, product).reason === 'VIP_EARLY_ACCESS' ? 'Your saved VIP benefit unlocks this new drop before public release. ' : 'This new drop is now publicly available. ') : ''}${withinBudget ? 'Within your saved budget.' : 'Above your saved budget.'} ${onlineQty > 0 ? 'Available online.' : storeQty > 0 ? 'Available from our reserve location.' : 'Currently unavailable.'}` : '';
     const reason = [beautyReason || describeFit(styleMatches, colorMatch, withinBudget, product, onlineQty, storeQty, styleSources), feedbackReason].filter(Boolean).join(' ');
     return {
       product,

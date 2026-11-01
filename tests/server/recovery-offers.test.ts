@@ -61,6 +61,26 @@ describe('shipment recovery offers authorized service/API', () => {
     }
     expect(m.rpc).not.toHaveBeenCalled();
   });
+  it('keeps the same-color rule with skincare-safe recommendation copy', async () => {
+    const beauty = { routineStep: 'moisturize' as const, benefits: ['hydration'], features: ['lightweight'] };
+    m.catalog.mockResolvedValue([
+      { product: { ...product('original', 'cream', 6800), beauty }, onlineQty: 3, storeQty: 0 },
+      { product: { ...product('cream-match'), beauty }, onlineQty: 3, storeQty: 0 },
+      { product: { ...product('wrong-color', 'navy', 6000), beauty }, onlineQty: 3, storeQty: 0 },
+    ]);
+    const value = await getRecoveryCase(operator, caseId);
+    expect(value.matches.map(match => match.product.id)).toEqual(['cream-match']);
+    expect(value.matches[0]?.reason).toContain('A compatible alternative');
+    expect(value.matches[0]?.reason).not.toContain('Same cream color');
+  });
+  it('preserves canonical beauty facts while excluding private staff offer metadata', async () => {
+    const beauty = { routineStep: 'moisturize' as const, benefits: ['hydration'], features: ['lightweight'] };
+    m.rpc.mockResolvedValue({ customerId: 'maya', offers: [{ ...offer, product: { ...offer.product, beauty } }] });
+    const value = await getPortalRecoveryOffers(maya, 'maya');
+    expect(value.offers[0]?.product.beauty).toEqual(beauty);
+    expect(value.offers[0]).not.toHaveProperty('reviewNotes');
+    expect(value.offers[0]?.product).not.toHaveProperty('reviewNotes');
+  });
   it('ranks current same-color online alternatives at the discounted quote within budget', async () => {
     const result = await getRecoveryCase(operator, caseId);
     expect(result.matches.map(item => item.product.id)).toEqual(['cream-match']);

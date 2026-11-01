@@ -1,5 +1,12 @@
 # Persistent relationship agents and the shared brain
 
+C48–C51 now implement the local observer, bounded planner, reviewed knowledge
+and one governed recovery action. The architecture and staged design below
+retain their original context; see [the current build ledger](28_AGENT_BUILD_LEDGER.md)
+and [execution runbook](32_GOVERNED_RECOVERY.md) for final local evidence. Hosted
+compatibility and real longitudinal customer outcomes remain separate gates.
+
+
 ## Product objective
 
 Each customer has an ambassador that maintains the relationship over time. It
