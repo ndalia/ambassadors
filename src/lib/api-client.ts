@@ -315,6 +315,8 @@ function relationshipWorkspaceScope(value: import('../contracts').RelationshipOb
   if (!value || value.customerId !== customerId || value.brain?.customer?.profile?.id !== customerId
     || value.objective && value.objective.customerId !== customerId
     || value.proposal && (value.proposal.customerId !== customerId || value.proposal.objectiveId !== value.objective?.id)
+    || value.planner?.latestAttempt && (value.planner.latestAttempt.customerId !== customerId || value.planner.latestAttempt.objectiveId !== value.objective?.id)
+    || value.planner?.latestPlan && (value.planner.latestPlan.customerId !== customerId || value.planner.latestPlan.objectiveId !== value.objective?.id)
     || !Array.isArray(value.history) || value.history.some(item => item.customerId !== customerId)
     || typeof value.runtime?.enabled !== 'boolean') throw new ApiError('INVALID_RESPONSE', 'The relationship snapshot does not match this customer.');
   return value;
@@ -329,6 +331,7 @@ export async function submitRelationshipObjective(customerId: string, command: i
   let path = '/customers/' + encodeURIComponent(customerId) + '/relationship-objective';
   let body: unknown;
   if (action === 'start' || action === 'check') { path += '/' + action; body = fields; }
+  else if (action === 'planner_mode') { path += '/planner'; body = fields; }
   else if (action === 'reviewed' || action === 'dismissed') {
     const { proposalId, ...decision } = fields as Omit<Extract<import('../contracts').RelationshipObjectiveCommand, { action: 'reviewed' | 'dismissed' }>, 'action'>;
     path += '/proposals/' + encodeURIComponent(proposalId) + '/decision'; body = { ...decision, decision: action };
@@ -338,7 +341,8 @@ export async function submitRelationshipObjective(customerId: string, command: i
   if (!receipt || typeof receipt.id !== 'string' || !receipt.id.trim() || typeof receipt.objectiveId !== 'string' || !receipt.objectiveId.trim()
     || !Number.isSafeInteger(receipt.version) || receipt.version < 1 || typeof receipt.createdAt !== 'string' || !Number.isFinite(Date.parse(receipt.createdAt))
     || receipt.idempotencyKey !== command.idempotencyKey || receipt.customerId !== customerId || receipt.actorId !== command.expectedActorId || receipt.action !== action
-    || 'objectiveId' in command && receipt.objectiveId !== command.objectiveId) throw new ApiError('INVALID_RESPONSE', 'The saved relationship receipt does not match this request.');
+    || 'objectiveId' in command && receipt.objectiveId !== command.objectiveId
+    || action === 'planner_mode' && receipt.mode !== command.mode) throw new ApiError('INVALID_RESPONSE', 'The saved relationship receipt does not match this request.');
   relationshipWorkspaceScope(result.data.workspace, customerId);
   return result;
 }

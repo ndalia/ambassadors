@@ -1,9 +1,9 @@
 -- Observe-only relationship care. No model, message, purchase, or approval effects.
 begin;
 do $$ begin
- if current_database() not in ('ambassadors_demo_20261028','ambassadors_skincare_demo','ambassadors_relationship_agent_test')
+ if current_database() not in ('ambassadors_demo_20261028','ambassadors_skincare_demo','ambassadors_relationship_agent_test','ambassadors_relationship_planner_test')
   or not coalesce(inet_server_addr() in ('127.0.0.1'::inet,'::1'::inet),false)
-  or (current_database()='ambassadors_relationship_agent_test' and inet_server_port() is distinct from 54329) then
+  or (current_database() in ('ambassadors_relationship_agent_test','ambassadors_relationship_planner_test') and inet_server_port() is distinct from 54329) then
   raise exception 'Relationship objectives require an isolated loopback demo database';
  end if;
 end $$;
@@ -151,7 +151,7 @@ $$;
 
 create or replace function ambassadors_local_relationship_objectives.evaluate(p_id uuid,p_actor text) returns ambassadors_local_relationship_objectives.objectives
 language plpgsql security invoker set search_path=pg_catalog,public as $$
-declare o ambassadors_local_relationship_objectives.objectives; p ambassadors_local_relationship_objectives.proposals; b jsonb; candidate jsonb; next_state text; why text; at_time timestamptz:=clock_timestamp();
+declare o ambassadors_local_relationship_objectives.objectives; p ambassadors_local_relationship_objectives.proposals; b jsonb; candidate jsonb; planning jsonb; next_state text; why text; at_time timestamptz:=clock_timestamp();
 begin
  select * into o from ambassadors_local_relationship_objectives.objectives where id=p_id for update;
  b:=ambassadors_local_relationship_objectives.brain(o.org_id,o.customer_id);
@@ -174,6 +174,10 @@ begin
     where not exists(select 1 from ambassadors_local_relationship_objectives.proposals old where old.objective_id=o.id and old.kind=c->>'kind'
       and old.source_kind=c->'source'->>'kind' and old.source_id=c->'source'->>'id' and old.source_revision=c->'source'->>'revision')
     order by case c->>'kind' when 'fulfillment_review' then 1 when 'delivery_recovery_review' then 2 else 3 end,c->'source'->>'id' limit 1;
+   if candidate is not null and to_regprocedure('ambassadors_local_relationship_planning.reserve(uuid,jsonb)') is not null then
+    planning:=ambassadors_local_relationship_planning.reserve(o.id,b);
+    if coalesce((planning->>'handled')::boolean,false) then candidate:=null;end if;
+   end if;
    if candidate is not null then
     insert into ambassadors_local_relationship_objectives.proposals(objective_id,org_id,customer_id,kind,title,rationale,source_kind,source_id,source_revision,evidence)
      values(o.id,o.org_id,o.customer_id,candidate->>'kind',candidate->>'title',candidate->>'rationale',candidate->'source'->>'kind',candidate->'source'->>'id',candidate->'source'->>'revision',candidate->'evidence') returning * into p;
@@ -182,7 +186,8 @@ begin
   if p.id is not null then next_state:='review_required';why:='A source-grounded care proposal is ready for staff review. Reviewing it does not send a message or approve an operational action.';
   else
    next_state:='waiting';
-   if (b->'limits'->>'truncated')::boolean then why:='The bounded brain snapshot is incomplete. No proposal is permitted until the source volume is reviewed.';
+   if coalesce((planning->>'handled')::boolean,false) then why:=planning->>'reason';
+   elsif (b->'limits'->>'truncated')::boolean then why:='The bounded brain snapshot is incomplete. No proposal is permitted until the source volume is reviewed.';
    elsif b->'customer'->>'messagePreference'='none' then why:='Messaging permission is off. Observation continues without proposing care actions.';
    elsif exists(select 1 from ambassadors_local_merchant.delays d where d.org_id=o.org_id and d.customer_id=o.customer_id) then why:='A merchant-reported delivery delay exists outside this observer’s supported case workflow. Review the merchant issue before proposing a check-in.';
    elsif jsonb_array_length(b->'issues')>0 then why:='Known issues are awaiting an existing approval or customer action, or this source was already reviewed. No new action is proposed.';
@@ -203,7 +208,7 @@ end $$;
 
 create or replace function public.ambassadors_relationship_workspace(p_org text,p_actor text,p_customer text) returns jsonb
 language plpgsql stable security invoker set search_path=pg_catalog,public as $$
-declare o ambassadors_local_relationship_objectives.objectives; b jsonb; active_proposal jsonb; history jsonb;
+declare o ambassadors_local_relationship_objectives.objectives; b jsonb; active_proposal jsonb; history jsonb; result jsonb;
 begin
  if p_org is distinct from 'northline' or p_actor is null or p_actor not in ('operator_demo','manager_demo') then raise exception 'UNAUTHORIZED';end if;
  if not exists(select 1 from public.customers where id=p_customer and org_id=p_org) then raise exception 'NOT_FOUND';end if;
@@ -218,9 +223,13 @@ begin
   select p.id,p.created_at,ambassadors_local_relationship_objectives.proposal_json(p,
    p.state<>'pending' or (o.id=p.objective_id and o.state in ('waiting','review_required') and o.deadline_at>(b->>'asOf')::timestamptz and o.evaluations<2880 and ambassadors_local_relationship_objectives.proposal_current(p,b))) item
   from ambassadors_local_relationship_objectives.proposals p where p.org_id=p_org and p.customer_id=p_customer order by p.created_at desc,p.id desc limit 20) rows;
- return jsonb_build_object('customerId',p_customer,'brain',b,'objective',case when o.id is null then null else ambassadors_local_relationship_objectives.objective_json(o) end,
+ result:=jsonb_build_object('customerId',p_customer,'brain',b,'objective',case when o.id is null then null else ambassadors_local_relationship_objectives.objective_json(o) end,
   'runtime',jsonb_build_object('enabled',false,'lastWorkerCheckAt',(select last_check_at from ambassadors_local_relationship_objectives.worker_state where id)),
   'proposal',active_proposal,'history',history,'historyLimit',20);
+ if o.id is not null and to_regprocedure('public.ambassadors_relationship_planner_get(text,text,text,uuid)') is not null then
+  result:=result||jsonb_build_object('planner',public.ambassadors_relationship_planner_get(p_org,p_actor,p_customer,o.id));
+ end if;
+ return result;
 end $$;
 
 create or replace function public.ambassadors_relationship_command(p_org text,p_actor text,p_customer text,p_action text,p_objective uuid,p_expected_version integer,p_proposal uuid,p_key text) returns jsonb

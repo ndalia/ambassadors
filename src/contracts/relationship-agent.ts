@@ -5,7 +5,7 @@ export type RelationshipObjective = {
   id: ID; customerId: ID; kind: 'relationship_care'; state: RelationshipObjectiveState; version: number;
   reason: string; lastBrainFingerprint: string | null;
   createdAt: string; deadlineAt: string; lastEvaluatedAt: string | null; nextWakeAt: string | null;
-  evaluations: number; maxEvaluations: 2880; cadenceSeconds: 900; modelCalls: 0; externalActions: 0;
+  evaluations: number; maxEvaluations: 2880; cadenceSeconds: 900; modelCalls: number; externalActions: 0;
 };
 export type RelationshipCareProposal = {
   id: ID; objectiveId: ID; customerId: ID;
@@ -32,14 +32,50 @@ export type RelationshipBrain = {
 export type RelationshipObjectiveWorkspace = {
   customerId: ID; brain: RelationshipBrain; objective: RelationshipObjective | null;
   runtime: { enabled: boolean; lastWorkerCheckAt: string | null };
+  planner?: RelationshipPlanner;
   proposal: RelationshipCareProposal | null; history: RelationshipCareProposal[]; historyLimit: 20;
 };
 export type RelationshipObjectiveReceipt = {
-  id: ID; action: 'start' | 'check' | 'pause' | 'resume' | 'stop' | 'reviewed' | 'dismissed';
-  objectiveId: ID; customerId: ID; actorId: ID; idempotencyKey: string; version: number; createdAt: string;
+  id: ID; action: 'start' | 'check' | 'pause' | 'resume' | 'stop' | 'reviewed' | 'dismissed' | 'planner_mode';
+  objectiveId: ID; customerId: ID; actorId: ID; idempotencyKey: string; version: number; createdAt: string; mode?: RelationshipPlannerMode;
 };
 export type RelationshipObjectiveMutation = { receipt: RelationshipObjectiveReceipt; workspace: RelationshipObjectiveWorkspace };
 export type RelationshipObjectiveCommand =
+  | { action: 'planner_mode'; mode: RelationshipPlannerMode; objectiveId: ID; expectedVersion: number; expectedActorId: 'operator_demo' | 'manager_demo'; idempotencyKey: string }
   | { action: 'start'; expectedActorId: 'operator_demo' | 'manager_demo'; idempotencyKey: string }
   | { action: 'check' | 'pause' | 'resume' | 'stop'; objectiveId: ID; expectedVersion: number; expectedActorId: 'operator_demo' | 'manager_demo'; idempotencyKey: string }
   | { action: 'reviewed' | 'dismissed'; objectiveId: ID; proposalId: ID; expectedVersion: number; expectedActorId: 'operator_demo' | 'manager_demo'; idempotencyKey: string };
+
+export type RelationshipPlannerMode = 'deterministic' | 'model_assisted';
+export type RelationshipPlanEvidence = {
+  ref: string; kind: 'profile' | 'purchase' | 'fulfillment_case' | 'recovery_case' | 'workflow' | 'procedure';
+  sourceId: ID; revision: string; observedAt: string;
+};
+export type RelationshipPlan = {
+  id: ID; attemptId: ID; objectiveId: ID; customerId: ID; revision: number;
+  supersedesId: ID | null; brainFingerprint: string; summary: string;
+  decision: { capability: 'propose_care'; kind: RelationshipCareProposal['kind']; source: RelationshipCareProposal['source'] }
+    | { capability: 'wait'; reasonCode: 'await_new_evidence' | 'no_suitable_candidate' };
+  evidence: RelationshipPlanEvidence[]; steps: { label: string; status: 'proposed' | 'waiting' }[];
+  policy: { status: 'allowed' | 'waiting' | 'blocked'; reason: string };
+  applicability: 'current' | 'stale'; proposalId: ID | null; createdAt: string; nextWakeAt: string | null;
+};
+export type RelationshipPlanningAttempt = {
+  id: ID; objectiveId: ID; customerId: ID;
+  status: 'reserved' | 'counting' | 'generating' | 'applied' | 'waiting' | 'unknown' | 'failed' | 'invalid' | 'stale';
+  createdAt: string; updatedAt: string; errorCode: string | null;
+  inputTokensCounted: number | null; providerResponseId: string | null;
+  model: string | null; inputTokensKnown: number | null; outputTokensKnown: number | null;
+};
+export type RelationshipPlanner = {
+  mode: RelationshipPlannerMode; enabled: boolean;
+  status: 'disabled' | 'idle' | 'reserved' | 'counting' | 'generating' | 'ready' | 'waiting' | 'unknown' | 'failed' | 'budget_exhausted' | 'blocked';
+  reason: string; policyVersion: 'care-planner-v1'; latestAttempt: RelationshipPlanningAttempt | null; latestPlan: RelationshipPlan | null;
+  budget: {
+    maxTurns: 4; turnsUsed: number; countRequestsUsed: number; generationRequestsUsed: number;
+    maxInputTokensPerTurn: 6000; maxOutputTokensPerTurn: 600; maxTokens: 26400;
+    inputTokensKnown: number; outputTokensKnown: number; tokensReserved: number;
+    maxEstimatedCostMicros: 30000; estimatedCostKnownMicros: number; estimatedCostReservedMicros: number;
+    rateCardVersion: 'gpt-5.4-mini-standard-2026-11-01';
+  };
+};
