@@ -157,9 +157,10 @@ export async function generateOpenAIReasoning(
   })) fail('candidate_reference_mismatch', 'INVALID_INPUT');
   if (!response.id || !response.model || !response.usage) fail('incomplete_provider_metadata', 'INVALID_INPUT');
 
+  const storefront = process.env.AMBASSADORS_DEMO_SCENARIO === 'skincare' ? 'Dew Edit' : 'Ambassadors';
   const message = `Hi ${firstName(data.customer.firstName)}, we picked ${top.productName} (${new Intl.NumberFormat('en-US', {
     style: 'currency', currency: 'USD',
-  }).format(top.priceCents / 100)}) for you. ${rationales[0]} Review your picks in Ambassadors. Any purchase needs your approval.`;
+  }).format(top.priceCents / 100)}) for you. ${rationales[0]} Review your picks in ${storefront}. Any purchase needs your approval.`;
   if (Buffer.byteLength(message, 'utf8') > 900) fail('message_too_long', 'INVALID_INPUT');
 
   return {

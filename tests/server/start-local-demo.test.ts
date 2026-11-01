@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -11,31 +11,55 @@ const script = fileURLToPath(new URL('../../scripts/start-local-demo.mjs', impor
 const directories: string[] = [];
 afterEach(() => { for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true }); });
 
-function run(args: string[], snapshot: { exists: boolean; initialized: boolean; tables: number; scenario?: string } = { exists: true, initialized: false, tables: 1 }) {
+function run(args: string[], snapshot: { exists: boolean; initialized: boolean; tables: number; scenario?: string; productionBuild?: boolean; captureLaunch?: boolean } = { exists: true, initialized: false, tables: 1 }) {
   const directory = mkdtempSync(join(tmpdir(), 'ambassadors-boot-test-'));
   directories.push(directory);
   const trace = join(directory, 'trace.jsonl');
-  const mock = `#!/usr/bin/env node
-import { appendFileSync, readFileSync } from 'node:fs';
-if (process.argv.includes('--version')) process.exit(0);
-const input=readFileSync(0,'utf8');
-appendFileSync(process.env.BOOT_TRACE,JSON.stringify({input,host:process.env.PGHOST,database:process.env.PGDATABASE,hostAddress:process.env.PGHOSTADDR})+'\\n');
+  const launchTrace = join(directory, 'launches.jsonl');
+  const preload = join(directory, 'preload.mjs');
+  // Keep the real launcher process, but avoid a Node fake-psql child consuming
+  // large SQL through a synchronous stdin pipe: that fixture boundary can stall.
+  writeFileSync(preload, `
+import fs from 'node:fs';
+import childProcess from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { syncBuiltinESMExports } from 'node:module';
 const state=JSON.parse(process.env.BOOT_SNAPSHOT);
-if(input.includes('from pg_database')) console.log(state.exists?'t':'f');
-else if(input.includes('to_regclass')) console.log(state.initialized?'t':'f');
-else if(input.includes('from pg_tables')) console.log(state.tables);
-else if(input.includes('select name from ambassadors_local_boot.scenario')) console.log(state.scenario || '');
-else if(input.includes('select count(*) from public.organizations')) console.log('0');
-`;
-  for (const command of ['psql', 'postgrest']) { writeFileSync(join(directory, command), mock); chmodSync(join(directory, command), 0o755); }
-  const result = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL', env: { ...process.env, PATH: `${directory}${delimiter}${process.env.PATH}`, AMBASSADORS_POSTGREST_BIN: join(directory, 'postgrest'), BOOT_TRACE: trace, BOOT_SNAPSHOT: JSON.stringify(snapshot), PGHOST: 'production.invalid', PGHOSTADDR: '203.0.113.1', PGDATABASE: 'production' } });
+const exists=fs.existsSync;
+const originalSpawnSync=childProcess.spawnSync;
+fs.existsSync=path=>String(path).endsWith('/BUILD_ID') && state.productionBuild!==undefined ? state.productionBuild : exists(path);
+childProcess.spawnSync=(command,args,options={})=>{
+ if(command===process.env.AMBASSADORS_POSTGREST_BIN && args.includes('--version')) return {status:0,signal:null,stdout:'fixture-postgrest',stderr:''};
+ if(command===process.execPath && args[0]==='scripts/reset-demo.mjs') return originalSpawnSync(command,['--import',import.meta.url,...args],options);
+ if(command!=='psql') throw new Error('Unexpected subprocess in boot test: '+command);
+ const input=String(options.input??'');const env=options.env??process.env;
+ fs.appendFileSync(process.env.BOOT_TRACE,JSON.stringify({input,host:env.PGHOST,database:env.PGDATABASE,hostAddress:env.PGHOSTADDR})+'\\n');
+ let stdout='';
+ if(input.includes('from pg_database')) stdout=state.exists?'t':'f';
+ else if(input.includes('to_regclass')) stdout=state.initialized?'t':'f';
+ else if(input.includes('from pg_tables')) stdout=String(state.tables);
+ else if(input.includes('select name from ambassadors_local_boot.scenario')) stdout=state.scenario||'';
+ else if(input.includes('select count(*) from public.organizations')) stdout='0';
+ return {status:0,signal:null,stdout,stderr:''};
+};
+childProcess.spawn=(command,args,options)=>{
+ if(!state.captureLaunch) throw new Error('Unexpected service launch in boot test: '+command);
+ fs.appendFileSync(process.env.BOOT_LAUNCH_TRACE,JSON.stringify({command,args,distDir:options.env.AMBASSADORS_NEXT_DIST_DIR,scenario:options.env.AMBASSADORS_DEMO_SCENARIO})+'\\n');
+ const child=new EventEmitter();child.kill=()=>true;return child;
+};
+syncBuiltinESMExports();
+globalThis.fetch=async()=>new Response('{}',{status:200});
+`);
+  const result = spawnSync(process.execPath, ['--import', preload, script, ...args], { encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL', env: { ...process.env, AMBASSADORS_POSTGREST_BIN: join(directory, 'postgrest'), BOOT_TRACE: trace, BOOT_LAUNCH_TRACE: launchTrace, BOOT_SNAPSHOT: JSON.stringify(snapshot), TELEGRAM_BOT_TOKEN: '', TELEGRAM_CHAT_ID: '', OPENAI_API_KEY: '', AMBASSADORS_LOCAL_TELEGRAM_ENABLED: 'false', AMBASSADORS_DURABLE_WORKFLOWS_ENABLED: 'false', PGHOST: 'production.invalid', PGHOSTADDR: '203.0.113.1', PGDATABASE: 'production' } });
   let calls: Array<{ input: string; host: string; database: string; hostAddress?: string }> = [];
   try { calls = readFileSync(trace, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)); } catch {}
   const diagnostics = JSON.stringify({ args, error: result.error?.message ?? null, status: result.status, signal: result.signal, mockCalls: calls.length });
   expect(result.error, diagnostics).toBeUndefined();
   expect(result.signal, diagnostics).toBeNull();
   expect(result.status, diagnostics).toBeTypeOf('number');
-  return { result, calls };
+  let launches: Array<{ command: string; args: string[]; distDir: string; scenario: string }> = [];
+  try { launches = readFileSync(launchTrace, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)); } catch {}
+  return { result, calls, launches };
 }
 
 describe('local demo boot safety', () => {
@@ -44,6 +68,32 @@ describe('local demo boot safety', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('Usage:');
     expect(calls).toHaveLength(0);
+  });
+
+  it.each(['apparel', 'skincare'])('requires the %s production build before any database connection', scenario => {
+    const { result, calls, launches } = run(['--production', `--scenario=${scenario}`], { exists: true, initialized: true, tables: 1, scenario, productionBuild: false, captureLaunch: true });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`AMBASSADORS_NEXT_DIST_DIR=${scenario === 'skincare' ? '.next-skincare-build' : '.next'} npm run build`);
+    expect(calls).toHaveLength(0); expect(launches).toHaveLength(0);
+  });
+
+  it.each(['apparel', 'skincare'])('starts the prebuilt %s application with its matching output directory', scenario => {
+    const { result, calls, launches } = run(['--production', `--scenario=${scenario}`], { exists: true, initialized: true, tables: 1, scenario, productionBuild: true, captureLaunch: true });
+    expect(result.status).toBe(0);
+    const next = launches.find(call => call.args[0] === 'node_modules/next/dist/bin/next');
+    expect(next?.args).toEqual(['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', scenario === 'skincare' ? '3016' : '3000']);
+    expect(next?.distDir).toBe(scenario === 'skincare' ? '.next-skincare-build' : '.next');
+    expect(next?.scenario).toBe(scenario);
+    expect(calls.every(call => ['postgres', scenario === 'skincare' ? 'ambassadors_skincare_demo' : 'ambassadors_demo_20261028'].includes(call.database))).toBe(true);
+  });
+
+  it('preserves the default development command and permits reset-only without a production build', () => {
+    const development = run([], { exists: true, initialized: true, tables: 1, productionBuild: false, captureLaunch: true });
+    expect(development.result.status).toBe(0);
+    expect(development.launches.find(call => call.args[0] === 'node_modules/next/dist/bin/next')?.args).toEqual(['node_modules/next/dist/bin/next', 'dev', '--webpack', '--hostname', '127.0.0.1', '--port', '3000']);
+    const reset = run(['--production', '--scenario=skincare', '--reset-only'], { exists: true, initialized: true, tables: 1, scenario: 'skincare', productionBuild: false, captureLaunch: true });
+    expect(reset.result.status).toBe(0); expect(reset.launches).toHaveLength(0);
+    expect(reset.calls.some(call => call.input.includes('truncate table agent_tasks'))).toBe(true);
   });
 
   it('pins a loopback isolated target and refuses an unrelated existing schema', () => {

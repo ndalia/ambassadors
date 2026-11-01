@@ -42,7 +42,7 @@ it('opens the exact persisted fulfillment case and its actual customer and trace
 
 it('uses the returned case state for a resolved deep link', async () => {
   navigation.query = 'caseId=case-resolved'; vi.stubGlobal('fetch', vi.fn().mockImplementation(async (path: string) => responseFor(path)));
-  await act(async () => root.render(createElement(Operator))); expect(detail()?.textContent).toContain(resolved.summary); expect(detail()?.textContent).toContain('Operator resolution persisted.'); expect(container.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.textContent).toBe('Resolved · 1');
+  await act(async () => root.render(createElement(Operator))); expect(detail()?.textContent).toContain(resolved.summary); expect(detail()?.textContent).toContain('Fulfillment completed.'); expect(container.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.textContent).toBe('Resolved · 1');
 });
 
 it('does not open the first case when a targeted case is absent and allows explicit manual selection', async () => {

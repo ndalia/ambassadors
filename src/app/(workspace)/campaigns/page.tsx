@@ -28,7 +28,8 @@ export default function Campaigns() {
   const { persona } = useDemoSession();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [campaignId, setCampaignId] = useState('fall-edit');
-  const campaignTitle = campaignId === 'dew-drop' ? 'The Dew Drop' : 'The Fall Edit';
+  const skincare = campaignId === 'dew-drop';
+  const campaignTitle = skincare ? 'The Dew Drop' : 'The Fall Edit';
   const launchedKey = campaignId === 'dew-drop' ? 'ambassadors.dew-drop.launch-received' : LAUNCHED_KEY;
   const [products, setProducts] = useState<Product[]>([]);
   const [previews, setPreviews] = useState<Record<string, PreviewState>>({});
@@ -36,6 +37,7 @@ export default function Campaigns() {
   const [dataMode, setDataMode] = useState<DataMode>('unknown');
   const [loading, setLoading] = useState(false);
   const [launching, setLaunching] = useState(false);
+  const [previewingAll, setPreviewingAll] = useState(false);
   const [launchSeenInBrowser, setLaunchSeenInBrowser] = useState(false);
   const [campaignAlreadySent, setCampaignAlreadySent] = useState(false);
   const [readbackWarning, setReadbackWarning] = useState<string | null>(null);
@@ -124,6 +126,13 @@ export default function Campaigns() {
     }
   }
 
+  async function handlePreviewAll() {
+    if (previewingAll || loading || launchSeenInBrowser || campaignAlreadySent || launchReceipt) return;
+    setPreviewingAll(true);
+    try { await Promise.all(customers.map(customer => handlePreview(customer.id))); }
+    finally { setPreviewingAll(false); }
+  }
+
   async function handleLaunch() {
     if (launchSeenInBrowser || campaignAlreadySent || launchReceipt) return;
     setLaunching(true);
@@ -157,8 +166,8 @@ export default function Campaigns() {
     <>
       <PageTitle
         eyebrow="PROACTIVE OUTBOUND"
-        title="Campaigns that feel one-to-one."
-        description="Preview distinct recommendations for each customer, then record a simulated campaign launch."
+        title={skincare ? "Campaign launch" : "Campaigns that feel one-to-one."}
+        description={skincare ? "Review customer offers and save the launch. Send personal edits from Conversations." : "Preview distinct recommendations for each customer, then record a simulated campaign launch."}
       />
       {!persona && <div className="notice" role="status">Choose Operator or Manager under View as to load campaign data.</div>}
       {persona && !isStaffPersona(persona) && <div className="notice" role="status">Choose Operator or Manager under View as to prepare a campaign.</div>}
@@ -167,20 +176,20 @@ export default function Campaigns() {
         <>
           <div className="data-toolbar">
             <span className={dataMode === 'live_demo' ? 'source-badge live' : 'source-badge'}>
-              {dataMode === 'live_demo' ? 'Persisted local demo catalog' : dataMode === 'seeded' ? 'Seeded sample catalog · preview and launch disabled' : 'Waiting for data source'}
+              {dataMode === 'live_demo' ? skincare ? 'Connected catalog' : 'Persisted local demo catalog' : dataMode === 'seeded' ? 'Seeded sample catalog · preview and launch disabled' : 'Waiting for data source'}
             </span>
           </div>
           {readbackWarning && <div className="notice" role="status">{readbackWarning}</div>}
           {campaignAlreadySent && <div className="notice" role="status">{campaignTitle} has already been sent, so previews are frozen and it cannot be launched again. No new launch was recorded. The saved campaign recommendations are shown below.</div>}
-          {launchSeenInBrowser && !launchReceipt && <div className="notice" role="status">This browser already received a simulated launch response. This view does not include campaign launch readback, so previews and launch stay disabled after refresh.</div>}
-          {launchSeenInBrowser && <div className="muted-small campaign-readback-note">If another browser launched {campaignTitle}, reset only the isolated UI demo seed before starting this campaign again.</div>}
+          {launchSeenInBrowser && !launchReceipt && <div className="notice" role="status">{skincare ? 'Launch already recorded in this workspace. Saved customer offers remain available below.' : 'This browser already received a simulated launch response. This view does not include campaign launch readback, so previews and launch stay disabled after refresh.'}</div>}
+          {launchSeenInBrowser && !skincare && <div className="muted-small campaign-readback-note">If another browser launched {campaignTitle}, reset only the isolated UI demo seed before starting this campaign again.</div>}
           {loading ? <div className="panel loading-state" role="status">Loading campaign customers and catalog…</div> : (
             <section className="panel">
               <div className="campaign-brief">
                 <div>
-                  <div className="eyebrow">Preset simulated campaign</div>
+                  <div className="eyebrow">{skincare ? 'PRODUCT LAUNCH' : 'Preset simulated campaign'}</div>
                   <h2>{campaignTitle}</h2>
-                  <p>Fresh picks, personalized for each customer. Launching records a simulated campaign event; it does not send email.</p>
+                  <p>{skincare ? 'Prepare a personal offer for each customer. Recording this launch saves the offers; messages are sent separately from Conversations.' : 'Fresh picks, personalized for each customer. Launching records a simulated campaign event; it does not send email.'}</p>
                   <div className="chip-row"><span className="chip">New arrivals</span><span className="chip">Personalized by history</span><span className="chip">Inventory-aware</span></div>
                 </div>
                 <ol className="step-list" aria-label="Campaign progress">
@@ -188,13 +197,14 @@ export default function Campaigns() {
                     <span>1</span><div><strong>Preview each customer</strong><small>{customers.filter((customer) => previews[customer.id]?.result).length} of {customers.length || 3} previewed</small></div>
                   </li>
                   <li className={launchBlocked ? 'done' : previewsComplete ? 'current' : ''}>
-                    <span>2</span><div><strong>Record simulated launch</strong><small>{launchReceipt ? 'Receipt returned' : launchBlocked ? 'Already launched' : 'Idempotent, one-time'}</small></div>
+                    <span>2</span><div><strong>{skincare ? 'Record launch' : 'Record simulated launch'}</strong><small>{launchReceipt ? 'Receipt returned' : launchBlocked ? 'Already launched' : 'Idempotent, one-time'}</small></div>
                   </li>
                   <li className={launchBlocked ? 'current' : ''}>
                     <span>3</span><div><strong>Customers see offers</strong><small>Open a customer experience</small></div>
                   </li>
                 </ol>
               </div>
+              {skincare && <div className="launch-row"><button className="button button-secondary" type="button" disabled={!canWrite || previewingAll || loading || launchBlocked} onClick={() => void handlePreviewAll()}>{previewingAll ? 'Preparing all offers…' : 'Preview all customers'}</button></div>}
               {!customers.length && <p className="empty-state">No campaign customers are available.</p>}
               <div className="campaign-previews">
                 {customers.map((customer) => {
@@ -207,7 +217,7 @@ export default function Campaigns() {
                           className="button button-secondary"
                           type="button"
                           onClick={() => void handlePreview(customer.id)}
-                          disabled={!canWrite || preview?.busy || launchBlocked}
+                          disabled={!canWrite || preview?.busy || previewingAll || launchBlocked}
                           title={!canWrite ? 'Recommendation previews are persisted writes and require the isolated demo database.' : launchBlocked ? 'This campaign has already launched; the API does not allow another preview.' : undefined}
                         >
                           {preview?.busy ? 'Previewing…' : preview?.result ? 'Refresh preview' : 'Preview recommendations'}
@@ -236,15 +246,16 @@ export default function Campaigns() {
                 })}
               </div>
               <div className="launch-row">
-                <button className="button button-primary" type="button" onClick={() => void handleLaunch()} disabled={!canWrite || !previewsComplete || launching || launchBlocked}>
-                  <Megaphone size={16} /> {launching ? 'Recording launch…' : launchReceipt ? 'Campaign recorded' : campaignAlreadySent ? 'Campaign already sent' : 'Launch simulated campaign'}
+                <button className="button button-primary" type="button" onClick={() => void handleLaunch()} disabled={!canWrite || !previewsComplete || launching || previewingAll || launchBlocked}>
+                  <Megaphone size={16} /> {launching ? 'Recording launch…' : launchReceipt ? 'Campaign recorded' : campaignAlreadySent ? 'Campaign already sent' : skincare ? 'Record launch' : 'Launch simulated campaign'}
                 </button>
                 {!canWrite && <span className="muted-small">Connect the isolated demo database to enable persisted previews and launch.</span>}
                 {canWrite && !previewsComplete && <span className="muted-small">Preview every customer before launching.</span>}
               </div>
               {launchReceipt && <div className="success-panel" role="status">
-                <strong>Simulated campaign launch recorded.</strong>
+                <strong>{skincare ? 'Launch recorded.' : 'Simulated campaign launch recorded.'}</strong>
                 <p>Campaign <code>{launchReceipt.campaignId}</code> · {launchReceipt.customersTargeted} customers targeted · {launchReceipt.eventIds.length} persisted event IDs · no messages were sent.</p>
+                {skincare && <Link href="/agent-lab" className="inline-link">Send personal edits <ArrowUpRight size={14} /></Link>}
                 <ul className="receipt-ids">{launchReceipt.eventIds.map((id) => <li key={id}><code>{id}</code></li>)}</ul>
               </div>}
             </section>

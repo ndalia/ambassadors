@@ -63,6 +63,22 @@ describe('OpenAI recommendation reasoning', () => {
     expect(JSON.stringify(promptData)).not.toContain('Maya');
   });
 
+  it('uses Dew Edit in the authoritative introduction only for the skincare scenario', async () => {
+    const previous = process.env.AMBASSADORS_DEMO_SCENARIO;
+    process.env.AMBASSADORS_DEMO_SCENARIO = 'skincare';
+    try {
+      const fake = fakeClient();
+      const result = await generateOpenAIReasoning(input, { client: fake.client });
+      expect(result.message).toContain('Review your picks in Dew Edit.');
+      expect(result.message).not.toContain('Ambassadors');
+      expect(result.message).toContain('Any purchase needs your approval.');
+      expect(fake.create).toHaveBeenCalledOnce();
+    } finally {
+      if (previous === undefined) delete process.env.AMBASSADORS_DEMO_SCENARIO;
+      else process.env.AMBASSADORS_DEMO_SCENARIO = previous;
+    }
+  });
+
   it('maps reordered output by reference and uses the same top rationale in the message', async () => {
     const fake = fakeClient({ ...modelOutput, candidateRationales: [...modelOutput.candidateRationales].reverse() });
     const result = await generateOpenAIReasoning(input, { client: fake.client });

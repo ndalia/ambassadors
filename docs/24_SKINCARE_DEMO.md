@@ -1,4 +1,4 @@
-# Dew Edit accelerator demo
+# Dew Edit workspace runbook
 
 Dew Edit is a fictional creator-led skincare brand. Twelve synthetic customers
 and eight original products demonstrate personalized growth, VIP care, support
@@ -14,7 +14,7 @@ loopback port 54329, and PostgREST. Start from the repository root:
 PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run demo -- --scenario=skincare
 ```
 
-The default URL is `http://127.0.0.1:3016/demo`. Its fixed database is
+The default URL is `http://127.0.0.1:3016/growth`. Its fixed database is
 `ambassadors_skincare_demo`; the original `ambassadors_demo_20261028` is separate.
 PostgREST and its prefix proxy use ports 55442 and 55443. Next.js uses
 `.next-skincare`. Explicit local port environment overrides remain available.
@@ -33,9 +33,35 @@ Clear browser storage for this origin afterward. Reset restores twelve customers
 eight products, the draft Dew Drop campaign, Jordan's historical completed order,
 and fresh launch times. It does not reset the original apparel database.
 
+## Prebuilt presentation server
+
+For presentation or recording, build once and serve the compiled app without
+route compilation delays:
+
+```sh
+AMBASSADORS_NEXT_DIST_DIR=.next-skincare-build \
+PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run build
+
+AMBASSADORS_LOCAL_TELEGRAM_ENABLED=false \
+AMBASSADORS_DURABLE_WORKFLOWS_ENABLED=false \
+PATH=/opt/homebrew/opt/node@24/bin:$PATH \
+npm run demo -- --scenario=skincare --production
+```
+
+The production launcher requires `.next-skincare-build/BUILD_ID` before opening
+or changing the database. `--production --reset-only` can still reset the
+explicitly selected isolated scenario without starting a server or requiring a
+build. The apparel production mode uses `.next`; ordinary launches retain
+`next dev --webpack`. Build again after changing source files.
+
+This mode serves the same local fictional workspace on loopback. Its local
+personas and simulated commerce do not establish a hosted merchant deployment.
+The existing local A2A production-mode gate remains in force; protocol smoke
+checks use the separately documented development or hosted configurations.
+
 ## Presenter setup
 
-1. Open `/demo` as Operator, the customer storefront separately, and Telegram if
+1. Open `/growth` as Operator, the customer storefront separately, and Telegram if
    live messaging is configured. Confirm the visible brand is Dew Edit.
 2. Check the twelve-person audience and compare Maya, Jordan and Priya. Maya is
    VIP and eligible for Cushion Lip Veil before public release; the others receive
@@ -150,11 +176,10 @@ restoration. A separate direct non-VIP order with forged consent was rejected.
 These checks used disabled provider delivery and no active workflow worker; no
 Telegram message or model request was made by these verifiers.
 
-Browser, provider and recording checks must be reported separately from these
-HTTP/database checks. A backup recording and real Telegram delivery are not
-established by this verification record.
+Browser, provider and recording checks are reported separately below. These
+HTTP/database checks alone do not establish provider acceptance or a recording.
 
-### Final implementation evaluation — October 31, 2026
+### Initial milestone evaluation — October 31, 2026
 
 The final Node 24 suite passed 2,118 tests; 109 environment-dependent cases were
 explicitly skipped. The isolated Webpack production build passed. Typecheck and
@@ -182,13 +207,127 @@ products, four early-access-eligible VIPs, two historical orders, zero new demo
 orders/revenue, and a draft campaign. Provider/model calls, worker dispatch and
 integration ingress are disabled in the app left running for inspection.
 
-Presentation checks still open: a configured live Telegram acceptance check and
-an actual backup video of the three-minute walkthrough. Browser tools available
-in this session supplied screenshots and interaction testing, but no recording
-capability. These are not represented as completed release gates. Public hosted
-access, real merchant onboarding and real payments remain separate milestones.
+At the initial merge, live Telegram acceptance and a backup video were still
+open. Later verification is recorded below; the initial checks did not establish
+either capability. Public hosted access, real merchant onboarding and real
+payments remain separate milestones.
 
 GitHub's Ubuntu check exposed two preexisting test portability assumptions:
 `/private/tmp` and `/opt/homebrew/bin/python3`. The tests now use the operating
 system temporary directory and `python3` from PATH. All eight affected tests
 passed locally; the exact pushed head must also pass the Linux CI merge check.
+
+## Bounded live Telegram verification — October 31, 2026
+
+One explicitly authorized fictional Maya experience completed through the real
+worker, existing OpenAI credential, and configured private demo Telegram contact.
+All seven dispatch lanes were empty before submission. A stable intent was saved
+before the single enqueue; recovery read that exact command without resubmission.
+
+- Experience `f73936e5-88a6-462c-be2c-a2187caf772c`: accepted, attempt 1.
+- Model receipt `ef829460-13ee-4314-b84b-ace7010ff924`: ready,
+  `gpt-5.4-mini-2026-03-17`, 427 input tokens and 232 output tokens.
+- Intro receipt `28316468-bd09-42d3-aa4e-b187a4d6497b`: provider message 88.
+- Cushion Lip Veil photo receipt `83457a16-33aa-48f9-881f-4d562eb5c0bf`:
+  provider message 89.
+- Daily Dew Essence photo receipt `37d3dace-5064-4c72-991f-4a9af9e66f9e`:
+  provider message 90.
+- Everyday Lip Veil photo receipt `a331f86e-5dda-43fe-9ef7-add506f57d73`:
+  provider message 91.
+
+The parent and all three original product-photo uploads have accepted receipts
+and matching saved contact bindings. Read-only Bot API checks verified the bot
+and private demo chat before submission. This establishes provider acceptance,
+not delivery, reading, or customer engagement. Provider processes were stopped
+immediately after acceptance; no other customer experience or model call was
+initiated for this verification.
+
+The original outbound copy was checked for skincare relevance and contained no
+Northline, apparel, medical, or implementation claims. Its intro referenced
+Ambassadors as the storefront. A subsequent change uses Dew Edit in future
+skincare intros and adds a server-verified VIP early-access line to eligible
+launch cards. That copy change has mock coverage; the accepted messages above
+were not regenerated or resent to claim fresh provider evidence.
+
+Token-free details are retained at
+`output/dew-edit/live-telegram-verification.json`, with the immutable request
+intent in `output/dew-edit/live-telegram-intent.json`. Preserve both when retaining
+this run's evidence. The bounded verifier is:
+
+```sh
+PATH=/opt/homebrew/opt/postgresql@17/bin:/opt/homebrew/opt/node@24/bin:$PATH \
+node scripts/verify-live-skincare-telegram.mjs --confirm-single-maya-experience
+```
+
+On the existing intent it performs exact-command readback, including when the
+provider worker is stopped. A fresh intent requires enabled transport, an active
+worker, and empty dispatch lanes; it can enqueue one Maya experience, generate
+one explanation, and send one intro plus three product photos. An unresolved
+submission never receives a replacement key or automatic retry. No credentials
+or complete destination identifiers are written to its evidence files.
+
+## Captioned backup recording
+
+The completed browser-only recording is
+`output/dew-edit/final/dew-edit-demo.mp4` (179.92 seconds, H.264, 1600×1012).
+Its captions and sample/simulated disclosure are burned into a separate lower
+band, so they remain visible without enabling subtitles and cover no product
+controls. The original main-run viewport capture, SRT, scene timestamps, receipt
+lineage and export validation remain beside it. The recording has no audio;
+`docs/25_PRESENTER_SCRIPT.md` supplies the spoken walkthrough.
+
+The 18–25 second segment is explicitly labeled as an earlier live Telegram
+verification run. It uses five seconds of the archived accepted-status capture
+plus a two-second hold, not a new send during the main recording. The standalone
+`output/dew-edit/telegram-live-verification.mp4` preserves that seven-second proof.
+All main-run purchases and human/manager decisions were performed through the
+working production UI. The recording ends with three new orders, $60.60 of
+simulated order value, one resolved case and one approved reuse; two historical
+orders remain excluded. Both drop purchases have matching saved campaign offers.
+
+To record again, use a freshly reset dedicated skincare scenario and the compiled
+production launcher with provider calls, workers and integrations disabled. The
+recorder refuses nonfresh completed orders, pending cases, or an active worker.
+It uses a temporary recorder runtime rather than adding a production dependency:
+
+```sh
+npm install --prefix /private/tmp/ambassadors-recording-runtime \
+  --no-audit --no-fund --ignore-scripts playwright@1.58.2
+PATH=/opt/homebrew/opt/node@24/bin:$PATH \
+node scripts/record-skincare-demo.mjs --confirm-recording-mutations
+```
+
+Playwright's Chromium and `ffmpeg` must be available. Optional
+`AMBASSADORS_RECORDING_OUTPUT` selects the artifact directory. The archived
+Telegram insertion is used only when `AMBASSADORS_TELEGRAM_PROOF_VIDEO` explicitly
+points to the retained take1 original with its documented source timestamps.
+Without that option, the recording shows the current engagement controls and
+makes no claim of a new provider send. Review exported frames and decoder results
+before using a newly generated video. No personal desktop is captured.
+
+## Product-polish release verification — October 31, 2026
+
+The follow-up suite passed 2,150 tests with 109 environment-dependent skips.
+Typecheck and the isolated production build passed. The production UI recording
+completed three saved orders, $60.60 in simulated order value, one resolved case
+and one separately approved procedure reuse. Read-only receipt lineage confirmed
+both drop purchases reference matching saved offers. Responsive checks at 375,
+768 and 1440 pixels found no horizontal overflow. The video was decoded and its
+exported frames reviewed, including the final receipt and outcome views.
+
+Growth, the storefront and the exception inbox now present normal product work.
+Presenter instructions live in `docs/25_PRESENTER_SCRIPT.md`; the final review is
+`docs/26_MVP_EXPERIENCE_REVIEW.md`. Explicit sample and simulated-payment
+disclosures remain. The operator approval read now aborts obsolete requests and
+refreshes safely after remount or focus restoration, with five lifecycle
+regressions. The launcher test harness no longer spawns a separate fake SQL
+process for each call; repeated focused and full-suite runs passed without
+increased timeouts or skipped checks.
+
+The completed recording state is retained for inspection, rather than reset:
+three new orders and two separately counted historical orders. All external
+provider effects, workflow workers and integration ingress are disabled. The
+earlier live Telegram database rows were cleared by deliberate isolated scenario
+resets; their token-free immutable evidence and explicitly labeled historical
+video clip were preserved. Re-running that original intent after reset cannot
+create a replacement send.

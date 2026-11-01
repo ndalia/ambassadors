@@ -3,11 +3,11 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import CustomerStorefront from '../../src/app/(portal)/shop/[id]/page';
-import type { CustomerContextView, Product, SkincareContext } from '../../src/contracts';
+import type { CustomerContextView, PortalOrderResult, Product, SkincareContext } from '../../src/contracts';
 
-const state = vi.hoisted(() => ({ id: 'maya', getAccess: vi.fn(), purchase: vi.fn(), refresh: vi.fn() }));
+const state = vi.hoisted(() => ({ id: 'maya', getAccess: vi.fn(), purchase: vi.fn(), refresh: vi.fn(), result: null as PortalOrderResult | null }));
 vi.mock('next/navigation', () => ({ useParams: () => ({ id: state.id }), useRouter: () => ({ push: vi.fn() }) }));
-vi.mock('../../src/components/PortalRecoveryOffers', () => ({ PortalRecoveryOffers: () => null }));
+vi.mock('../../src/components/PortalRecoveryOffers', () => ({ PortalRecoveryOffers: ({ onPurchased }: { onPurchased: (result: PortalOrderResult) => void }) => state.result ? createElement('button', { onClick: () => onPurchased(state.result!) }, 'Apply saved receipt') : null }));
 vi.mock('../../src/components/PortalFulfillmentApprovals', () => ({ PortalFulfillmentApprovals: () => null }));
 vi.mock('../../src/components/PortalOrderHistory', () => ({ PortalOrderHistory: () => null }));
 vi.mock('../../src/components/PortalOrderRequests', () => ({ PortalOrderRequests: () => null }));
@@ -24,7 +24,7 @@ function access(id: string, eligible = id === 'maya'): SkincareContext { return 
 vi.mock('../../src/lib/client/portal-api', () => ({ openPortalSession: async (id: string) => ({ customerId: id }), getPortalCustomer: async (id: string) => profile(id), getPortalCatalog: async () => [product], getPortalCustomers: async () => [{ id: 'maya', name: 'Maya Chen' }, { id: 'jordan', name: 'Jordan Lee' }], getPortalSkincareContext: state.getAccess, purchasePortalProduct: state.purchase, updatePortalPreferences: vi.fn() }));
 let root: Root, container: HTMLDivElement;
 async function render() { await act(async () => root.render(createElement(CustomerStorefront))); }
-beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); state.id = 'maya'; state.getAccess.mockReset(); state.getAccess.mockImplementation(async (id: string) => access(id)); state.purchase.mockReset(); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); });
+beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); state.id = 'maya'; state.getAccess.mockReset(); state.getAccess.mockImplementation(async (id: string) => access(id)); state.purchase.mockReset(); state.result = null; container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 it('uses skincare preferences and verified VIP access without apparel terminology', async () => {
   await render(); expect(container.textContent).toContain('DEW EDIT'); expect(container.textContent).toContain('fragrance-free'); expect(container.textContent).toContain('A little earlier. Just for you.');
@@ -42,4 +42,34 @@ it('fails closed while access is unknown or fails to load, even for a saved VIP 
 it('never applies a delayed VIP response to another customer', async () => {
   let resolve!: (value: SkincareContext) => void; state.getAccess.mockReturnValueOnce(new Promise(resolvePromise => { resolve = resolvePromise; })); await render(); state.id = 'jordan'; await render();
   await act(async () => { resolve(access('maya')); }); expect(container.querySelector<HTMLButtonElement>('.shop-buy')?.disabled).toBe(true); expect(container.textContent).not.toContain('A little earlier. Just for you.');
+});
+
+
+function receiptResult(confirmation: PortalOrderResult['confirmation'], outreach: PortalOrderResult['outreach']): PortalOrderResult {
+  return { order: { orderId: 'order-1', run: { id: 'run-1', customerId: 'maya', state: 'completed', task: 'Purchase', events: [] }, receipt: { id: 'receipt-1', runId: 'run-1', kind: 'simulated_order', completedAt: stamp, simulated: true, totalCents: 2400, status: 'completed', productId: product.id } }, confirmation, outreach };
+}
+async function showReceipt() {
+  await render();
+  await act(async () => Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Apply saved receipt')!.click());
+  return container.querySelector<HTMLElement>('.shop-order-result')!;
+}
+it('shows one clear receipt without exposing duplicate skipped messaging configuration reasons', async () => {
+  const skipped = { status: 'skipped' as const, reason: 'Telegram contact changed or is not configured.' };
+  state.result = receiptResult(skipped, skipped);
+  const receipt = await showReceipt();
+  expect(receipt.textContent).toContain('Your order is confirmed.'); expect(receipt.textContent).toContain('Simulated purchase · no payment was taken.'); expect(receipt.textContent).toContain('receipt-1');
+  expect(receipt.textContent).not.toContain('contact changed'); expect(receipt.textContent).not.toContain('not configured'); expect(receipt.querySelectorAll('.shop-message-status')).toHaveLength(0);
+});
+it('describes provider acceptance without claiming message delivery or reading', async () => {
+  state.result = receiptResult({ status: 'accepted' }, { status: 'accepted' });
+  const receipt = await showReceipt();
+  expect(receipt.textContent).toContain('Telegram accepted your order update.'); expect(receipt.textContent).toContain('Telegram accepted your Ambassador’s follow-up.'); expect(receipt.textContent).toContain('Delivery and reading are not confirmed.');
+  expect(receipt.textContent).not.toMatch(/was delivered|has been delivered|was read/);
+});
+it('keeps failed or uncertain messaging visible once while retaining the confirmed order', async () => {
+  state.result = receiptResult({ status: 'failed', reason: 'PROVIDER_REJECTED' }, { status: 'failed', reason: 'PROVIDER_OUTCOME_UNKNOWN' });
+  const receipt = await showReceipt();
+  expect(receipt.textContent).toContain('Your order is confirmed.');
+  expect(Array.from(receipt.querySelectorAll('.shop-message-status')).map(node => node.textContent)).toEqual(['We couldn’t confirm the Telegram update.']);
+  expect(receipt.textContent).not.toContain('PROVIDER_'); expect(receipt.textContent).not.toContain('Telegram accepted');
 });

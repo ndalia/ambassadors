@@ -92,7 +92,7 @@ export default function Dashboard() {
               </section>
               <section className="metric-grid metric-grid-secondary" aria-label="Operational metrics">
                 <MetricCard label="Simulated orders" value={metrics.orders} sub="Orders with a persisted receipt" icon={<ShoppingBag size={18} aria-hidden="true" />} />
-                <MetricCard label="Resolution RPC estimate" value={`${metrics.operatorMinutes} min`} sub="Service elapsed time; not human work" icon={<Clock3 size={18} aria-hidden="true" />} />
+                <MetricCard label="Resolution service time" value={`${metrics.operatorMinutes} min`} sub="Recorded processing time; not human work" icon={<Clock3 size={18} aria-hidden="true" />} />
                 <MetricCard label="Completed A2A exchanges" value={metrics.a2aRequests} sub="Successful protocol message exchanges" icon={<Network size={18} aria-hidden="true" />} />
                 <MetricCard label="Open cases" value={cases.filter((item) => item.state !== 'resolved').length} sub="Pending or in progress" />
               </section>

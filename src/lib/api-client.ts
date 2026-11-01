@@ -63,7 +63,7 @@ export const DEMO_SESSION_EXPIRED_EVENT = 'ambassadors:demo-session-expired';
 let demoSessionGeneration = 0;
 const localSessionErrors = new Set(['Select a local demo persona first.', 'Invalid demo session.', 'Invalid or expired demo session.']);
 
-async function request<T>(path: string, input?: unknown, method?: 'POST' | 'PUT'): Promise<ApiResponse<T>> {
+async function request<T>(path: string, input?: unknown, method?: 'POST' | 'PUT', signal?: AbortSignal): Promise<ApiResponse<T>> {
   const sessionGeneration = demoSessionGeneration;
   let response: Response;
   try {
@@ -71,6 +71,7 @@ async function request<T>(path: string, input?: unknown, method?: 'POST' | 'PUT'
       method: input === undefined ? 'GET' : method ?? 'POST',
       credentials: 'same-origin',
       cache: 'no-store',
+      ...(signal ? { signal } : {}),
       ...(input === undefined
         ? {}
         : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }),
@@ -203,8 +204,8 @@ export const getCatalog = () => request<Product[]>('/catalog');
 export const getDashboard = () => request<DashboardMetrics>('/dashboard');
 export const getRelationshipOutcomes = () => request<import('../contracts').RelationshipOutcomes>('/outcomes');
 export const getCases = () => request<HumanCase[]>('/cases');
-export async function getCasePurchaseApproval(caseId: string) {
-  const result = await request<import('../contracts').FulfillmentApproval>('/cases/' + encodeURIComponent(caseId) + '/purchase-approval');
+export async function getCasePurchaseApproval(caseId: string, signal?: AbortSignal) {
+  const result = await request<import('../contracts').FulfillmentApproval>('/cases/' + encodeURIComponent(caseId) + '/purchase-approval', undefined, undefined, signal);
   if (result.data.caseId !== caseId) throw new ApiError('INVALID_RESPONSE', 'The approval status did not match this fulfillment case.');
   return result;
 }

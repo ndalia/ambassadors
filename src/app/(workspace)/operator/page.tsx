@@ -19,29 +19,42 @@ function CasePurchaseApproval({ caseId, customerId, onReady, onClosed }: { caseI
   const [loading, setLoading] = useState(false);
   const active = useRef(false);
   const sequence = useRef(0);
-  const inFlight = useRef(false);
-  const refresh = useCallback(async () => {
-    if (!active.current || inFlight.current || document.hidden) return;
-    inFlight.current = true; const request = ++sequence.current; setLoading(true);
+  const inFlight = useRef<AbortController | null>(null);
+  const refresh = useCallback(async (explicit = false) => {
+    if (!active.current || document.hidden || inFlight.current && !explicit) return;
+    inFlight.current?.abort();
+    const controller = new AbortController();
+    inFlight.current = controller;
+    const request = ++sequence.current;
+    setLoading(true);
+    if (explicit) { setApproval(null); onReady(caseId, false); }
     try {
-      const result = await getCasePurchaseApproval(caseId);
-      if (!active.current || request !== sequence.current) return;
+      const result = await getCasePurchaseApproval(caseId, controller.signal);
+      if (!active.current || request !== sequence.current || controller.signal.aborted) return;
       if (result.data.customerId !== customerId) throw new ApiError('UNAUTHORIZED', 'The approval status does not match this customer.');
       setApproval(result.data); setError(null); setNow(Date.now());
       if (result.data.blockedReason === 'CASE_NOT_PENDING') onClosed(caseId);
-    } catch (reason) { if (active.current && request === sequence.current) { setApproval(null); onReady(caseId, false); setError(errorMessage(reason)); } }
-    finally { inFlight.current = false; if (active.current && request === sequence.current) setLoading(false); }
+    } catch (reason) { if (active.current && request === sequence.current && !controller.signal.aborted) { setApproval(null); onReady(caseId, false); setError(errorMessage(reason)); } }
+    finally {
+      if (inFlight.current === controller) inFlight.current = null;
+      if (active.current && request === sequence.current) setLoading(false);
+    }
   }, [caseId, customerId, onReady, onClosed]);
   useEffect(() => {
     active.current = true; setApproval(null); onReady(caseId, false); void refresh();
     const interval = window.setInterval(() => { setNow(Date.now()); void refresh(); }, 5000);
-    return () => { active.current = false; sequence.current++; window.clearInterval(interval); onReady(caseId, false); };
+    const visible = () => { if (!document.hidden) void refresh(true); };
+    document.addEventListener('visibilitychange', visible);
+    return () => {
+      active.current = false; sequence.current++; inFlight.current?.abort(); inFlight.current = null;
+      window.clearInterval(interval); document.removeEventListener('visibilitychange', visible); onReady(caseId, false);
+    };
   }, [caseId, onReady, refresh]);
   const expiry = approval?.expiresAt ? Date.parse(approval.expiresAt) : NaN;
   const activeGrant = approval?.approvalStatus === 'active' && Number.isFinite(expiry) && expiry > now;
   const ready = Boolean(activeGrant && (approval?.blockedReason === null || approval?.blockedReason === 'ACTIVE_APPROVAL'));
   useEffect(() => { onReady(caseId, ready); }, [caseId, ready, onReady]);
-  return <div className="trace-panel" aria-label="Customer purchase approval"><div className="trace-head"><h3>Customer purchase approval</h3><button className="button button-tertiary" type="button" disabled={loading} onClick={() => void refresh()}>Refresh approval status</button></div><p>{!approval ? 'Approval status is not confirmed.' : activeGrant ? ready ? 'Active until ' + new Date(approval.expiresAt!).toLocaleString() : 'Approval remains active; fulfillment is blocked.' : approval.approvalStatus === 'expired' || Number.isFinite(expiry) && expiry <= now ? 'The customer approval has expired.' : approval.approvalStatus === 'missing' ? 'This request has no current customer approval.' : 'Approval status is not confirmed.'}</p>{approval?.blockedReason && approval.blockedReason !== 'ACTIVE_APPROVAL' && <p>{fulfillmentBlockedReason(approval.blockedReason)}</p>}{error && <p className="error-text" role="alert">{error}</p>}<a className="inline-link" href={'/shop/' + encodeURIComponent(customerId) + '#fulfillment-' + encodeURIComponent(caseId)} target="_blank" rel="noreferrer">Open customer approval view <ArrowRight size={14} /></a><p className="muted-small">Only the customer can approve the existing item, quantity and total. Approval does not complete fulfillment.</p></div>;
+  return <div className="trace-panel" aria-label="Customer purchase approval" aria-busy={loading}><div className="trace-head"><h3>Customer purchase approval</h3><button className="button button-tertiary" type="button" onClick={() => void refresh(true)}>Refresh approval status</button></div><p>{!approval ? 'Approval status is not confirmed.' : activeGrant ? ready ? 'Active until ' + new Date(approval.expiresAt!).toLocaleString() : 'Approval remains active; fulfillment is blocked.' : approval.approvalStatus === 'expired' || Number.isFinite(expiry) && expiry <= now ? 'The customer approval has expired.' : approval.approvalStatus === 'missing' ? 'This request has no current customer approval.' : 'Approval status is not confirmed.'}</p>{approval?.blockedReason && approval.blockedReason !== 'ACTIVE_APPROVAL' && <p>{fulfillmentBlockedReason(approval.blockedReason)}</p>}{error && <p className="error-text" role="alert">{error}</p>}<a className="inline-link" href={'/shop/' + encodeURIComponent(customerId) + '#fulfillment-' + encodeURIComponent(caseId)} target="_blank" rel="noreferrer">Open customer approval view <ArrowRight size={14} /></a><p className="muted-small">Only the customer can approve the existing item, quantity and total. Approval does not complete fulfillment.</p></div>;
 }
 
 export default function Operator() {
@@ -208,9 +221,9 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
   return (
     <>
       <PageTitle
-        eyebrow="MANAGED HUMAN EXECUTION"
-        title="When automation stops, the work doesn't."
-        description="Review the persisted failure trace, complete the simulated fulfillment, and record evidence for manager review."
+        eyebrow="CUSTOMER OPERATIONS"
+        title="Exception inbox"
+        description="Review blocked orders, complete fulfillment, and save evidence for manager review."
       />
       {!persona && <div className="notice" role="status">Choose Operator under Role to load the case queue.</div>}
       {persona && persona !== 'operator_demo' && <div className="notice" role="status">Choose Operator under Role to resolve a case.</div>}
@@ -220,7 +233,7 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
         <>
           <div className="data-toolbar">
             <span className={canResolve ? 'source-badge live' : 'source-badge'}>
-              {canResolve ? 'Persisted operator queue' : dataMode === 'seeded' ? 'Seeded sample queue · resolution disabled' : 'Data source not reported'}
+              {canResolve ? 'Operator queue' : dataMode === 'seeded' ? 'Seeded sample queue · resolution disabled' : 'Data source not reported'}
             </span>
           </div>
           {loading && !cases.length ? <div className="panel loading-state" role="status">Loading cases and customer context…</div> : !cases.length ? (
@@ -262,24 +275,21 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
                     <div className="eyebrow">Case context</div>
                     <span className={`status-tag status-${selectedCase.state}`}>{selectedCase.state.replace('_', ' ')}</span>
                   </div>
-                  <h2 id="case-title">{selectedCase.summary}</h2>
-                  <div className="workflow-ids"><span>Case <code>{selectedCase.id}</code></span><span>Run <code>{selectedCase.runId}</code></span><span>Failure <code>{selectedCase.failureCode}</code></span></div>
+                  <h2 id="case-title">{product?.beauty && selectedCase.failureCode === 'STORE_FULFILLMENT_RULE_MISSING' ? selectedCase.state === 'resolved' ? 'Reserve fulfillment completed' : 'Reserve fulfillment needs review' : selectedCase.summary}</h2>
+                  <details className="operator-case-details"><summary>Case details</summary><p>{selectedCase.summary}</p><div className="workflow-ids"><span>Case <code>{selectedCase.id}</code></span><span>Run <code>{selectedCase.runId}</code></span><span>Failure <code>{selectedCase.failureCode}</code></span></div></details>
                   <div className="case-context-grid case-context-grid-4">
-                    <div><small>Customer</small><strong>{customer?.name ?? selectedCase.customerId}</strong>{customer && <em>{customer.segment.replace('_', ' ')} · size {customer.size}</em>}</div>
-                    <div><small>Product</small><strong>{product?.name ?? selectedCase.productId}</strong>{product && <em>{'$' + (product.priceCents / 100).toFixed(2)} · {product.color}</em>}</div>
+                    <div><small>Customer</small><strong>{customer?.name ?? selectedCase.customerId}</strong>{customer && <em>{customer.beauty ? customer.beauty.routineInterests.join(' · ') + (customer.beauty.vipEarlyAccess ? ' · VIP' : '') : customer.segment.replace('_', ' ') + ' · size ' + customer.size}</em>}</div>
+                    <div><small>Product</small><strong>{product?.name ?? selectedCase.productId}</strong>{product && <em>{'$' + (product.priceCents / 100).toFixed(2)} · {product.beauty ? product.beauty.benefits.join(' · ') : product.color}</em>}</div>
                     <div><small>Budget check</small><strong>{customer && product ? (product.priceCents <= customer.budgetCents ? 'Within budget' : 'Over budget') : 'Unknown'}</strong>{customer && <em>Budget {'$' + (customer.budgetCents / 100).toFixed(0)}</em>}</div>
-                    <div><small>Suggested location</small><strong>{selectedCase.locationSuggestion ?? 'Not provided'}</strong><em>Suggested by the server</em></div>
+                    <div><small>Suggested location</small><strong>{product?.beauty && selectedCase.locationSuggestion === 'SF-STORE' ? 'Reserve location' : selectedCase.locationSuggestion ?? 'Not provided'}</strong><em>{product?.beauty && selectedCase.locationSuggestion === 'SF-STORE' ? 'SF-STORE · server recommendation' : 'Suggested by the server'}</em></div>
                   </div>
                   {selectedCase.state !== 'resolved' && <CasePurchaseApproval key={selectedCase.id} caseId={selectedCase.id} customerId={selectedCase.customerId} onReady={approvalChanged} onClosed={approvalCaseClosed} />}
                   {detailLoading && <p className="muted-small" role="status">Loading persisted run trace…</p>}
                   {detailError && <p className="error-text" role="alert">{detailError}</p>}
                   {dataMode === 'seeded' && <div className="notice">This case is sample data. It has no persisted run or resolution, and write actions are disabled.</div>}
                   {run && (
-                    <div className="trace-panel">
-                      <div className="trace-head">
-                        <h3>Persisted action trace</h3>
-                        <small>{run.events.length} events · {attempted.length} tool attempts · run {run.state.replace('_', ' ')}</small>
-                      </div>
+                    <details className="trace-panel operator-action-history">
+                      <summary>Action history <small>{run.events.length} events · {attempted.length} tool attempts · {run.state.replace('_', ' ')}</small></summary>
                       <ol className="event-list event-timeline">
                         {run.events.map((event) => (
                           <li key={event.id} className={'tone-' + eventTone(event.type)}>
@@ -289,11 +299,11 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
                           </li>
                         ))}
                       </ol>
-                    </div>
+                    </details>
                   )}
                   {selectedCase.state === 'resolved' ? (
                     <div className="success-panel" role="status">
-                      <strong>Operator resolution persisted.</strong>
+                      <strong>Fulfillment completed.</strong>
                       <p>{selectedCase.resolution}</p>
                       <p>Evidence: {selectedCase.evidence}</p>
                       {run?.receiptId && <p>Receipt ID: <code>{run.receiptId}</code></p>}
@@ -301,16 +311,16 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
                     </div>
                   ) : (
                     <form className="resolution-form" onSubmit={submitResolution}>
-                      <div className="eyebrow">Complete simulated fulfillment</div>
+                      <div className="eyebrow">Complete fulfillment</div>
                       {!reviewing && <button className="button button-secondary" type="button" onClick={() => {
                         setResolution('Fulfill the consented order from SF-STORE under ' + (customers.find(customer => customer.id === selectedCase.customerId)?.beauty ? 'Dew Edit' : 'Northline') + ' standing policy for orders up to $100.');
                         setEvidence('Policy review: SF-STORE fulfillment only, order value at most $100, and existing product-scoped customer consent required. The server validates stock and consent before creating the receipt.');
                       }}>Use resolution notes</button>}
                       {!reviewing ? (
                         <>
-                          <label>Store location
+                          <label>{product?.beauty ? 'Fulfillment location' : 'Store location'}
                             <select value="SF-STORE" disabled>
-                              <option value="SF-STORE">SF-STORE · fulfillment location</option>
+                              <option value="SF-STORE">{product?.beauty ? 'Reserve location · SF-STORE' : 'SF-STORE · fulfillment location'}</option>
                             </select>
                           </label>
                           <label>Resolution
@@ -332,7 +342,7 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
                           <p>Submitting persists this resolution and its evidence to the case, completes the simulated store fulfillment, and proposes a playbook. The playbook stays inactive until a manager approves it separately.</p>
                           <dl className="scope-list">
                             <div><dt>Case</dt><dd>{selectedCase.id}</dd></div>
-                            <div><dt>Operator</dt><dd>operator_demo</dd></div>
+                            <div><dt>Operator</dt><dd title="Actor: operator_demo">Operator</dd></div>
                             <div><dt>Store</dt><dd>SF-STORE</dd></div>
                           </dl>
                           <div className="review-text"><small>Resolution</small><p>{resolution.trim()}</p></div>
