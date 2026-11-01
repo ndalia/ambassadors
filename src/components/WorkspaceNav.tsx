@@ -14,13 +14,14 @@ export function WorkspaceNav() {
   const replies = { href: '/customer-replies', label: 'Customer replies', icon: Inbox };
   const catalog = { href: '/catalog', label: 'Catalog', icon: Layers3 };
   const campaigns = { href: '/campaigns/queued', label: 'Campaigns', icon: Megaphone };
+  const intelligence = { href: '/intelligence', label: 'Intelligence & playbooks', icon: BrainCircuit };
   const outcomes = { href: '/dashboard', label: 'Team outcomes', icon: ChartNoAxesCombined };
   const growth = { href: '/growth', label: 'Growth', icon: Megaphone };
   const growthLinks = audience?.some(customer => customer.beauty) ? [growth] : [];
   const links = workspaceRole === 'manager' ? [
     ...growthLinks, { href: '/approvals', label: 'Approvals', icon: CheckCheck }, workflows,
-    { href: '/intelligence', label: 'Intelligence & playbooks', icon: BrainCircuit },
+    intelligence,
     outcomes, campaigns, customers, catalog, conversations, replies,
-  ] : [...growthLinks, conversations, replies, customers, campaigns, { href: '/operator', label: 'Exception inbox', icon: LifeBuoy }, workflows, catalog, outcomes];
+  ] : [...growthLinks, conversations, replies, customers, campaigns, { href: '/operator', label: 'Exception inbox', icon: LifeBuoy }, workflows, intelligence, catalog, outcomes];
   return <nav aria-label="Workspace">{links.map(({ href, label, icon: Icon }) => <Link key={href} href={href} aria-current={pathname === href || href === '/customers' && pathname.startsWith('/customers/') ? 'page' : undefined}><Icon size={17} />{label}</Link>)}<a className="storefront-nav-link" href={'/shop/' + encodeURIComponent(selectedCustomerId)} target="_blank" rel="noreferrer"><ShoppingBag size={17} />Open storefront<ArrowUpRight size={13} /></a></nav>;
 }

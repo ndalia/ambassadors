@@ -317,6 +317,7 @@ function relationshipWorkspaceScope(value: import('../contracts').RelationshipOb
     || value.proposal && (value.proposal.customerId !== customerId || value.proposal.objectiveId !== value.objective?.id)
     || value.planner?.latestAttempt && (value.planner.latestAttempt.customerId !== customerId || value.planner.latestAttempt.objectiveId !== value.objective?.id)
     || value.planner?.latestPlan && (value.planner.latestPlan.customerId !== customerId || value.planner.latestPlan.objectiveId !== value.objective?.id)
+    || [value.brain?.retrieval, value.planner?.latestPlan?.retrieval].some(retrieval => retrieval && (retrieval.customerId !== customerId || retrieval.items.some(item => item.scope.kind === 'customer' && item.scope.customerId !== customerId || item.authority !== 'context_only')))
     || !Array.isArray(value.history) || value.history.some(item => item.customerId !== customerId)
     || typeof value.runtime?.enabled !== 'boolean') throw new ApiError('INVALID_RESPONSE', 'The relationship snapshot does not match this customer.');
   return value;
@@ -344,6 +345,46 @@ export async function submitRelationshipObjective(customerId: string, command: i
     || 'objectiveId' in command && receipt.objectiveId !== command.objectiveId
     || action === 'planner_mode' && receipt.mode !== command.mode) throw new ApiError('INVALID_RESPONSE', 'The saved relationship receipt does not match this request.');
   relationshipWorkspaceScope(result.data.workspace, customerId);
+  return result;
+}
+export type KnowledgeCommand =
+  | { action: 'propose'; input: import('../contracts').ProposeKnowledgeInput }
+  | { action: 'correct'; noteId: string; scope: import('../contracts').KnowledgeScope; input: import('../contracts').CorrectKnowledgeInput }
+  | { action: 'review'; noteId: string; revisionId: string; scope: import('../contracts').KnowledgeScope; input: import('../contracts').ReviewKnowledgeInput }
+  | { action: 'retract'; noteId: string; scope: import('../contracts').KnowledgeScope; input: import('../contracts').RetractKnowledgeInput };
+export const knowledgeScopeMatches = (a: import('../contracts').KnowledgeScope, b: import('../contracts').KnowledgeScope) => Boolean(a && b && a.kind === b.kind && (a.kind === 'business' || b.kind === 'customer' && a.customerId === b.customerId));
+function knowledgeDetailScope(detail: import('../contracts').KnowledgeDetailWorkspace, noteId?: string, scope?: import('../contracts').KnowledgeScope) {
+  if (!detail?.head || noteId && detail.head.id !== noteId || scope && !knowledgeScopeMatches(detail.head.scope, scope)
+    || !Array.isArray(detail.history) || [detail.pendingRevision, detail.currentReviewedRevision, ...detail.history].some(item => item && (item.noteId !== detail.head.id || !knowledgeScopeMatches(item.scope, detail.head.scope) || item.authority !== 'context_only'))) throw new ApiError('INVALID_RESPONSE', 'The knowledge detail does not match this note and scope.');
+}
+export async function getKnowledge(scope: import('../contracts').KnowledgeScope, filter: 'all' | 'needs_review' | 'active', cursor?: string, signal?: AbortSignal) {
+  const query = new URLSearchParams({ scope: scope.kind, filter, ...(scope.kind === 'customer' ? { customerId: scope.customerId } : {}), ...(cursor ? { cursor } : {}) });
+  const result = await request<import('../contracts').KnowledgeListWorkspace>('/knowledge?' + query, undefined, undefined, signal);
+  if (result.data?.scope !== scope.kind || result.data.filter !== filter || result.data.customerId !== (scope.kind === 'customer' ? scope.customerId : null) || !Array.isArray(result.data.heads) || result.data.heads.some(head => !knowledgeScopeMatches(head.scope, scope))) throw new ApiError('INVALID_RESPONSE', 'The knowledge list does not match this scope.');
+  return result;
+}
+export async function getKnowledgeDetail(noteId: string, scope: import('../contracts').KnowledgeScope, beforeRevision?: number, signal?: AbortSignal) {
+  const result = await request<import('../contracts').KnowledgeDetailWorkspace>('/knowledge/' + encodeURIComponent(noteId) + (beforeRevision ? '?beforeRevision=' + beforeRevision : ''), undefined, undefined, signal);
+  knowledgeDetailScope(result.data, noteId, scope); return result;
+}
+export async function getKnowledgeSources(scope: import('../contracts').KnowledgeScope, cursor?: string, signal?: AbortSignal) {
+  const query = new URLSearchParams({ scope: scope.kind, ...(scope.kind === 'customer' ? { customerId: scope.customerId } : {}), ...(cursor ? { cursor } : {}) });
+  const result = await request<import('../contracts').KnowledgeSourceCatalog>('/knowledge/sources?' + query, undefined, undefined, signal);
+  if (!knowledgeScopeMatches(result.data?.scope, scope) || !Array.isArray(result.data.sources) || result.data.sources.some(source => source.scope.kind !== 'business' && !knowledgeScopeMatches(source.scope, scope))) throw new ApiError('INVALID_RESPONSE', 'The source picker does not match this scope.');
+  return result;
+}
+export async function submitKnowledge(command: KnowledgeCommand) {
+  let path = '/knowledge';
+  if (command.action !== 'propose') path += '/' + encodeURIComponent(command.noteId) + (command.action === 'correct' ? '/revisions' : command.action === 'retract' ? '/retract' : '/revisions/' + encodeURIComponent(command.revisionId) + '/review');
+  const result = await request<import('../contracts').KnowledgeMutation>(path, command.input);
+  const receipt = result.data?.receipt; const scope = command.action === 'propose' ? command.input.scope : command.scope;
+  const expectedVersion = command.action === 'propose' ? 1 : command.input.expectedHeadVersion + 1;
+  if (!receipt || [receipt.id, receipt.noteId, receipt.revisionId].some(id => typeof id !== 'string' || !id.trim()) || typeof receipt.createdAt !== 'string' || !Number.isFinite(Date.parse(receipt.createdAt)) || receipt.action !== command.action
+    || receipt.actorId !== command.input.expectedActorId || receipt.idempotencyKey !== command.input.idempotencyKey || receipt.headVersion !== expectedVersion || !knowledgeScopeMatches(receipt.scope, scope)
+    || command.action !== 'propose' && receipt.noteId !== command.noteId || command.action === 'review' && (receipt.revisionId !== command.revisionId || receipt.decision !== command.input.decision)
+    || command.action !== 'review' && receipt.decision !== null || command.action === 'retract' && receipt.revisionId !== command.input.currentReviewedRevisionId) throw new ApiError('INVALID_RESPONSE', 'The saved knowledge receipt does not match this request.');
+  knowledgeDetailScope(result.data.workspace, receipt.noteId, scope);
+  if (!Number.isSafeInteger(result.data.workspace.head.version) || result.data.workspace.head.version < receipt.headVersion) throw new ApiError('INVALID_RESPONSE', 'The knowledge detail is older than its receipt.');
   return result;
 }
 export const getSkincareOverview = () => request<import('../contracts').SkincareOverview>('/demo/skincare/overview');

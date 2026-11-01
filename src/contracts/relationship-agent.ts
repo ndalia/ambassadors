@@ -1,4 +1,5 @@
 import type { Customer, ID } from './index';
+import type { RelationshipRetrieval } from './knowledge';
 
 export type RelationshipObjectiveState = 'waiting' | 'review_required' | 'paused' | 'stopped' | 'expired' | 'budget_exhausted' | 'consent_withdrawn';
 export type RelationshipObjective = {
@@ -17,6 +18,7 @@ export type RelationshipCareProposal = {
 };
 export type RelationshipBrain = {
   asOf: string; fingerprint: string;
+  retrieval?: RelationshipRetrieval;
   customer: { profile: Customer; profileRevision: number; brainRevision: number | null;
     messagePreference: 'proactive' | 'transactional' | 'none'; source: string; updatedAt: string };
   purchases: { id: ID; productId: ID; productName: string; totalCents: number; purchasedAt: string;
@@ -48,7 +50,7 @@ export type RelationshipObjectiveCommand =
 
 export type RelationshipPlannerMode = 'deterministic' | 'model_assisted';
 export type RelationshipPlanEvidence = {
-  ref: string; kind: 'profile' | 'purchase' | 'fulfillment_case' | 'recovery_case' | 'workflow' | 'procedure';
+  ref: string; kind: 'profile' | 'purchase' | 'fulfillment_case' | 'recovery_case' | 'workflow' | 'procedure' | 'feedback' | 'incoming_reply' | 'knowledge_note';
   sourceId: ID; revision: string; observedAt: string;
 };
 export type RelationshipPlan = {
@@ -56,7 +58,7 @@ export type RelationshipPlan = {
   supersedesId: ID | null; brainFingerprint: string; summary: string;
   decision: { capability: 'propose_care'; kind: RelationshipCareProposal['kind']; source: RelationshipCareProposal['source'] }
     | { capability: 'wait'; reasonCode: 'await_new_evidence' | 'no_suitable_candidate' };
-  evidence: RelationshipPlanEvidence[]; steps: { label: string; status: 'proposed' | 'waiting' }[];
+  evidence: RelationshipPlanEvidence[]; retrieval?: RelationshipRetrieval; steps: { label: string; status: 'proposed' | 'waiting' }[];
   policy: { status: 'allowed' | 'waiting' | 'blocked'; reason: string };
   applicability: 'current' | 'stale'; proposalId: ID | null; createdAt: string; nextWakeAt: string | null;
 };

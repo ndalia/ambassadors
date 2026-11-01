@@ -2972,3 +2972,103 @@ Mounted UI tests distinguish model choice, policy verdict and deterministic
 fallback; show known/reserved budgets, stale plans and unknown attempts without
 providing a fresh-call recovery button. A separately bounded fictional live
 check is recorded honestly before claiming provider interoperability.
+
+## C50 ADR: reviewed relationship knowledge and bounded retrieval (2026-11-01)
+
+Integrator-approved additive extension. Types live in `knowledge.ts`;
+`RelationshipBrain.retrieval` and `RelationshipPlan.retrieval` are optional for
+older workspaces. Plan evidence adds feedback, incoming reply and knowledge-note
+source kinds. Existing commerce and customer-agent wire shapes are unchanged.
+This staff relationship brain must never query customer-private `agent_memories`.
+
+### Knowledge lifecycle and authority
+
+A note has an immutable business or customer scope, a versioned head, immutable
+revisions and separate Manager reviews/retractions. Operators propose or correct;
+Managers approve, reject or retract with a saved explanation. There is at most
+one pending revision and one current reviewed revision. A correction leaves the
+old approved revision active until the correction is approved atomically.
+Rejection preserves the previous current revision. Expiry or retraction never
+resurrects an older revision. Historical records remain inspectable.
+
+Every revision contains title (1–120 characters), body (10–1,200), at most six
+tags (1–40 each), one to five canonical source references, and an explicit expiry
+in the future and no more than 90 days from proposal. The server owns authorship,
+revision IDs, source labels and timestamps. Review rechecks sources and expiry
+with a fresh clock after lock waits. Knowledge is always `context_only`:
+Manager review does not create customer-confirmed facts, executable policy,
+consent, discounts, entitlement or purchase authority.
+
+Business sources are current products or approved playbooks. Customer notes may
+also reference that customer's profile, recommendation feedback, incoming
+message, saved order, fulfillment case or recovery case. The source picker
+returns an opaque content/revision token. Commands validate that exact token,
+canonical existence, tenant and scope; product tokens include content digests.
+Changed or unavailable supporting sources exclude a reviewed note from current
+retrieval, while its original evidence remains historical. No arbitrary URL
+fetching or document ingestion is introduced.
+
+### Staff API and exact receipts
+
+- GET `/api/v1/knowledge?scope=business|customer&customerId=…&filter=all|needs_review|active&cursor=…`
+  returns bounded head summaries and counts after scope/filter application.
+  Omitted scope/customer lists the staff tenant; customer alone includes that
+  customer plus business notes. Scope customer without an ID lists customer notes.
+- GET `/api/v1/knowledge/:noteId?beforeRevision=…` returns current and pending
+  revisions independently of the 20-row older-history page.
+- GET `/api/v1/knowledge/sources?scope=business|customer&customerId=…&cursor=…`
+  returns a bounded, canonical source picker.
+- POST `/api/v1/knowledge` proposes an Operator-authored note.
+- POST `/api/v1/knowledge/:noteId/revisions` creates an Operator correction with
+  `expectedHeadVersion` and `baseRevisionId`; scope cannot change.
+- POST `/api/v1/knowledge/:noteId/revisions/:revisionId/review` approves/rejects
+  as Manager with `expectedHeadVersion`, decision and review notes.
+- POST `/api/v1/knowledge/:noteId/retract` retracts the current reviewed revision
+  as Manager with its exact ID/version and reason, including after expiry.
+
+Every mutation accepts `expectedActorId` and `idempotencyKey`. Persist a receipt
+bound to actor, action, note/revision, scope, head version and review decision.
+An exact replay returns the immutable original receipt plus freshly read detail;
+a changed request under the same key conflicts. Lost responses must not create a
+second revision/review. The server filters before counting/limiting 20 heads,
+and exposes pending corrections even when older history is paginated.
+
+### Retrieval and planner integration
+
+Retrieve at most three relevant active reviewed notes, two explicit feedback
+items and two incoming customer-message episodes, with a maximum 4,096 UTF-8
+bytes in the provider projection. Derive query terms from canonical care kind,
+public product facts and saved routine interests; callers/models do not supply a
+retrieval query. Scope, consent, current source revisions, review, retraction and
+expiry filter before deterministic ranking and stable tie breaking.
+
+The retrieval DTO retains exact source/revision, trust, authority, timestamps,
+excerpt status and note authorship/review/source provenance. Incoming messages
+are untrusted customer text; staff notes remain reviewed context; the canonical
+profile is not relabeled customer-confirmed. Show current retrieval separately
+from the exact historical snapshot supplied to a saved plan.
+
+The same selected provider projection enters C49's actual evidence input and
+source-freshness checks. Models see opaque references and public facts, never
+canonical customer/case IDs. Candidate issue facts may add canonical public
+product name/category. The semantic fingerprint includes selected content and
+revisions, excluding read times and idle counters. A relevant approval,
+correction, expiry or retraction stales in-flight planning and permits a new
+turn only within existing budgets; drafts and unrelated notes do not consume a
+turn. Already-created canonical care proposals stay reviewable independently.
+
+An organization knowledge fence precedes customer/objective/attempt locks for
+active publication/retraction and planner provider-step/application checks.
+Never hold the fence during provider I/O. Recheck after lock waits with a fresh
+clock; preserve known usage for responses rendered stale by a knowledge change.
+No new model, embedding service or provider call is required for this milestone.
+
+### Verification
+
+Two fresh disposable database trials cover correction/expiry/retraction, source
+changes, scope/tenant/privacy canaries, idempotent lost-response recovery,
+concurrent review/planning and actual C49 payload/fingerprint integration.
+Adversarial content cannot expand allowed capabilities or override canonical
+budget/consent/commerce policy. Mounted UI tests cover role boundaries, pending
+correction versus active knowledge, exact receipt recovery and current versus
+saved retrieval. Retained commerce and prior scenarios remain unchanged.

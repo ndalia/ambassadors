@@ -1,9 +1,9 @@
 -- Opt-in, bounded model planning. Provider I/O is performed only by the server worker.
 begin;
 do $$ begin
- if current_database() not in ('ambassadors_demo_20261028','ambassadors_skincare_demo','ambassadors_relationship_agent_test','ambassadors_relationship_planner_test')
+ if current_database() not in ('ambassadors_demo_20261028','ambassadors_skincare_demo','ambassadors_relationship_agent_test','ambassadors_relationship_planner_test','ambassadors_relationship_knowledge_test')
   or not coalesce(inet_server_addr() in ('127.0.0.1'::inet,'::1'::inet),false)
-  or (current_database() in ('ambassadors_relationship_agent_test','ambassadors_relationship_planner_test') and inet_server_port() is distinct from 54329) then raise exception 'Relationship planning requires an isolated loopback demo database';end if;
+  or (current_database() in ('ambassadors_relationship_agent_test','ambassadors_relationship_planner_test','ambassadors_relationship_knowledge_test') and inet_server_port() is distinct from 54329) then raise exception 'Relationship planning requires an isolated loopback demo database';end if;
 end $$;
 create schema if not exists ambassadors_local_relationship_planning;
 revoke all on schema ambassadors_local_relationship_planning from public,anon,authenticated;
@@ -50,7 +50,7 @@ create trigger relationship_planning_epoch before update on ambassadors_local_re
 -- Only relevant public context and the highest unseen eligible class enter a model request.
 create or replace function ambassadors_local_relationship_planning.bundle(o ambassadors_local_relationship_objectives.objectives,b jsonb) returns jsonb
 language plpgsql stable security invoker set search_path=pg_catalog,public as $$
-declare rows jsonb;candidate jsonb;items jsonb:='[]';evidence jsonb;provenance jsonb;refs jsonb;facts jsonb;source_fact jsonb;i integer:=0;workflow jsonb;
+declare rows jsonb;candidate jsonb;items jsonb:='[]';evidence jsonb;provenance jsonb;refs jsonb;facts jsonb;source_fact jsonb;i integer:=0;workflow jsonb;result jsonb;
 begin
  select coalesce(jsonb_agg(c order by c->'source'->>'id'),'[]') into rows from ambassadors_local_relationship_objectives.candidates(b,o.org_id,o.customer_id) c
  where not exists(select 1 from ambassadors_local_relationship_objectives.proposals p where p.objective_id=o.id and p.kind=c->>'kind' and p.source_kind=c->'source'->>'kind' and p.source_id=c->'source'->>'id' and p.source_revision=c->'source'->>'revision');
@@ -66,7 +66,7 @@ begin
    select p into source_fact from jsonb_array_elements(b->'purchases') p where p->>'id'=candidate->'source'->>'id';
    source_fact:=source_fact-'id'-'productId';
   else
-   select p into source_fact from jsonb_array_elements(b->'issues') p where p->>'id'=candidate->'source'->>'id';
+   select issue_row||jsonb_build_object('productName',p.name,'productCategory',p.category) into source_fact from jsonb_array_elements(b->'issues') issue_row left join public.products p on p.id=issue_row->>'productId' and p.org_id=o.org_id where issue_row->>'id'=candidate->'source'->>'id';
    source_fact:=source_fact-'id'-'purchaseId'-'productId'-'revision';
   end if;
   evidence:=evidence||jsonb_build_array(jsonb_build_object('ref','source_'||i,'kind',candidate->'source'->>'kind','facts',source_fact));
@@ -79,11 +79,15 @@ begin
   end if;
   items:=items||jsonb_build_array(candidate||jsonb_build_object('ref','candidate_'||i,'evidenceRefs',refs));
  end loop;
- return jsonb_build_object('candidates',items,'evidence',provenance,'input',jsonb_build_object('allowWait',coalesce(rows->0->>'kind'='post_purchase_check_in',false),'evidence',evidence,
+ result:=jsonb_build_object('candidates',items,'evidence',provenance,'input',jsonb_build_object('allowWait',coalesce(rows->0->>'kind'='post_purchase_check_in',false),'evidence',evidence,
   'candidates',coalesce((select jsonb_agg(jsonb_build_object('ref',c->>'ref','kind',c->>'kind','evidenceRefs',c->'evidenceRefs') order by c->>'ref') from jsonb_array_elements(items) c),'[]')));
+ if to_regprocedure('ambassadors_local_relationship_knowledge.augment_bundle(ambassadors_local_relationship_objectives.objectives,jsonb,jsonb)') is not null then
+  return ambassadors_local_relationship_knowledge.augment_bundle(o,b,result);
+ end if;
+ return result;
 end $$;
 create or replace function ambassadors_local_relationship_planning.fingerprint(bundle jsonb) returns text language sql immutable security invoker set search_path=pg_catalog,public as $$
- select encode(public.digest(jsonb_build_array('care-planner-v1',bundle->'input',(select coalesce(jsonb_agg(c->'source' order by c->>'ref'),'[]') from jsonb_array_elements(bundle->'candidates') c))::text,'sha256'),'hex');
+ select encode(public.digest(jsonb_build_array('care-planner-v1',bundle->'input',(select coalesce(jsonb_agg(c->'source' order by c->>'ref'),'[]') from jsonb_array_elements(bundle->'candidates') c),bundle->'retrieval'->>'fingerprint')::text,'sha256'),'hex');
 $$;
 create or replace function ambassadors_local_relationship_planning.attempt_json(a ambassadors_local_relationship_planning.attempts) returns jsonb language sql stable security invoker set search_path=pg_catalog as $$
  select jsonb_build_object('id',a.id,'objectiveId',a.objective_id,'customerId',a.customer_id,'status',a.status,'createdAt',a.created_at,'updatedAt',a.updated_at,'errorCode',a.error_code,
@@ -159,6 +163,7 @@ end $$;
 create or replace function public.ambassadors_relationship_planning_claim(p_owner uuid) returns jsonb language plpgsql security invoker set search_path=pg_catalog as $$
 declare customer_key text;a ambassadors_local_relationship_planning.attempts;begin
  if p_owner is null then raise exception 'INVALID_INPUT';end if;
+ -- A claim schedules work only. Provider phases and application acquire the knowledge fence and recheck.
  select c.id into customer_key from public.customers c where c.org_id='northline' and exists(select 1 from ambassadors_local_relationship_planning.attempts x where x.customer_id=c.id and x.org_id=c.org_id
   and ((x.status='reserved' and (x.owner is null or x.lease_until<=clock_timestamp())) or (x.status in ('counting','generating','unknown') and x.lease_until<=clock_timestamp() and (x.status<>'unknown' or (x.envelope is not null and ((x.input_tokens_known is not null and x.output_tokens_known is not null) or x.envelope->>'errorCode'='PROVIDER_REJECTED')))))) order by c.id for update of c skip locked limit 1;
  if customer_key is null then return null;end if;
@@ -177,6 +182,10 @@ declare customer_key text;a ambassadors_local_relationship_planning.attempts;beg
 end $$;
 create or replace function public.ambassadors_relationship_planning_step(p_id uuid,p_owner uuid,p_fence bigint,p_step text,p_count integer default null) returns jsonb language plpgsql security invoker set search_path=pg_catalog as $$
 declare a ambassadors_local_relationship_planning.attempts;requests integer;begin
+ if p_step is distinct from 'counted' then
+  if current_setting('transaction_isolation')<>'read committed' then raise exception 'CONFLICT';end if;
+  if to_regprocedure('ambassadors_local_relationship_knowledge.planning_fence(text)') is not null then perform ambassadors_local_relationship_knowledge.planning_fence('northline');end if;
+ end if;
  a:=ambassadors_local_relationship_planning.lock_attempt(p_id,p_owner,p_fence);
  if p_step='counted' then
   if a.status<>'counting' then raise exception 'CONFLICT';end if;
@@ -216,8 +225,14 @@ create or replace function public.ambassadors_relationship_planning_finish(p_id 
 language plpgsql security invoker set search_path=pg_catalog,public as $$
 declare a ambassadors_local_relationship_planning.attempts;o ambassadors_local_relationship_objectives.objectives;b jsonb;c jsonb;refs jsonb;current_ok boolean;proposal_id uuid;plan_id uuid:=gen_random_uuid();prior_plan uuid;revision_n integer;body jsonb;summary text;policy_reason text;next_time timestamptz;raw_choice jsonb;
 begin
- a:=ambassadors_local_relationship_planning.lock_attempt(p_id,p_owner,p_fence);
  if p_status is null or p_status not in ('apply','unknown','failed','invalid') or coalesce(length(p_error),0)>80 then raise exception 'INVALID_INPUT';end if;
+ select * into a from ambassadors_local_relationship_planning.attempts where id=p_id and owner=p_owner and fence=p_fence;
+ if a.status in ('applied','waiting','failed','invalid','stale') then return ambassadors_local_relationship_planning.attempt_json(a);end if;
+ if p_status='apply' then
+  if current_setting('transaction_isolation')<>'read committed' then raise exception 'CONFLICT';end if;
+  if to_regprocedure('ambassadors_local_relationship_knowledge.planning_fence(text)') is not null then perform ambassadors_local_relationship_knowledge.planning_fence('northline');end if;
+ end if;
+ a:=ambassadors_local_relationship_planning.lock_attempt(p_id,p_owner,p_fence);
  if a.status in ('applied','waiting','failed','invalid','stale') then return ambassadors_local_relationship_planning.attempt_json(a);end if;
  if p_status<>'apply' then
   update ambassadors_local_relationship_planning.attempts set status=p_status,error_code=p_error,
@@ -257,6 +272,7 @@ begin
   'evidence',refs,'steps',jsonb_build_array(jsonb_build_object('label',case when c is not null then c->>'title' else 'Wait for new relationship evidence' end,'status',case when c is not null then 'proposed' else 'waiting' end)),
   'policy',jsonb_build_object('status',case when not current_ok then 'blocked' when c is not null then 'allowed' else 'waiting' end,'reason',policy_reason),
   'applicability',case when current_ok then 'current' else 'stale' end,'proposalId',proposal_id,'createdAt',clock_timestamp(),'nextWakeAt',next_time);
+ if a.bundle ? 'retrieval' then body:=body||jsonb_build_object('retrieval',a.bundle->'retrieval');end if;
  insert into ambassadors_local_relationship_planning.plans(id,objective_id,attempt_id,revision,body) values(plan_id,o.id,a.id,coalesce(revision_n,1),body);
  update ambassadors_local_relationship_planning.attempts set status=case when not current_ok then 'stale' when c is null then 'waiting' else 'applied' end,
   error_code=case when not current_ok then 'CONTEXT_CHANGED' else null end,updated_at=clock_timestamp() where id=a.id returning * into a;
@@ -282,6 +298,9 @@ declare o ambassadors_local_relationship_objectives.objectives;a ambassadors_loc
   active:=o.state in ('waiting','review_required') and o.deadline_at>(b->>'asOf')::timestamptz and o.evaluations<2880
    and case when p.body->>'proposalId' is not null then exists(select 1 from ambassadors_local_relationship_objectives.proposals q where q.id=(p.body->>'proposalId')::uuid and q.state='pending' and ambassadors_local_relationship_objectives.proposal_current(q,b))
     else o.planner_mode='model_assisted' and (select epoch=o.planner_epoch from ambassadors_local_relationship_planning.attempts where id=p.attempt_id) and ambassadors_local_relationship_planning.fingerprint(ambassadors_local_relationship_planning.bundle(o,b))=(select fingerprint from ambassadors_local_relationship_planning.attempts where id=p.attempt_id) end;
+  if active and p.body ? 'retrieval' and to_regprocedure('ambassadors_local_relationship_knowledge.retrieval(text,text,jsonb,text)') is not null then
+   active:=p.body->'retrieval'->>'fingerprint'=ambassadors_local_relationship_knowledge.retrieval(p_org,p_customer,b,p.body->'decision'->>'kind')->>'fingerprint';
+  end if;
   plan:=p.body||jsonb_build_object('applicability',case when active then 'current' else 'stale' end);
  end if;
  if o.planner_mode='deterministic' or not coalesce((select enabled from ambassadors_local_relationship_planning.config where id),false) then state:='disabled';why:='Deterministic care rules are active. Historical model attempts and their budgets remain visible.';

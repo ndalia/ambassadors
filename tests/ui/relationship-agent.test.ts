@@ -161,9 +161,9 @@ it('keeps an unknown model result read-only while a manager can turn model mode 
   await render(); expect(host.textContent).toContain('Planning result not confirmed.'); expect(host.textContent).toContain('PREVIOUS CONFIRMED PLAN'); expect(button('Check now').disabled).toBe(true); expect(button('Mark reviewed').disabled).toBe(true); expect(host.textContent).not.toContain('Recover planning result'); await click('Refresh agent'); expect(writes()).toHaveLength(0);
   actor = 'manager_demo'; await render(); await click('Use care rules'); expect(writes()).toHaveLength(1); expect(JSON.parse(writes()[0][1].body as string)).toMatchObject({ mode: 'deterministic', expectedActorId: 'manager_demo', expectedVersion: 1 });
 });
-it('blocks stale plan review and does not claim proposed checkpoints are completed', async () => {
+it('keeps a current care proposal reviewable when historical plan context becomes stale', async () => {
   current.objective = { ...objective(), state: 'review_required' }; current.proposal = proposal(); current.planner = planner(); current.planner.latestPlan!.applicability = 'stale';
-  await render(); expect(button('Mark reviewed').disabled).toBe(true); expect(host.textContent).toContain('no longer matches current evidence'); expect(host.textContent).toContain('· proposed'); expect(host.textContent).toContain('· waiting'); expect(host.textContent).not.toContain('· completed');
+  await render(); expect(button('Mark reviewed').disabled).toBe(false); expect(host.textContent).toContain('context is no longer current'); expect(host.textContent).toContain('· proposed'); expect(host.textContent).toContain('· waiting'); expect(host.textContent).not.toContain('· completed');
 });
 it('rejects foreign plan scope and never offers enabling when server capabilities are disabled', async () => {
   current.objective = objective(); current.planner = planner(); current.planner.latestPlan!.customerId = 'jordan';
@@ -193,4 +193,16 @@ it('distinguishes the two fall-back hours in the browser time zone', async () =>
     const next = facts.find(node => node.querySelector('dt')?.textContent === 'Next check')?.querySelector('dd')?.textContent;
     expect(last).toMatch(/1:59:00.*(?:PDT|GMT-7)/); expect(next).toMatch(/1:14:00.*(?:PST|GMT-8)/);
   } finally { if (previousZone === undefined) delete process.env.TZ; else process.env.TZ = previousZone; }
+});
+
+function retrieval(title: string): import('../../src/contracts').RelationshipRetrieval {
+  return { asOf: stamp, policyVersion: 'care-retrieval-v1', fingerprint: 'retrieval-' + title, customerId: 'maya', queryTerms: ['fulfillment', 'travel'], items: [{ ref: 'note_1', kind: 'knowledge_note', scope: { kind: 'business' }, source: { kind: 'knowledge_revision', id: 'rev-1', revision: '1', recordedAt: stamp }, title, text: 'Staff-authored guidance is context only.', excerpt: true, trust: 'manager_reviewed_context', authority: 'context_only', note: { noteId: 'note-1', revisionId: 'rev-1', revision: 1, expiresAt: '2026-12-01T18:00:00Z', author: { kind: 'operator_authored', actorId: 'operator_demo', recordedAt: stamp }, review: { decision: 'approve', actorId: 'manager_demo', decidedAt: stamp, notes: 'Source evidence reviewed.' }, sources: [{ kind: 'product', id: 'cream', revision: 'product-digest', label: 'Published Cloud Cream facts', scope: { kind: 'business' }, recordedAt: stamp, trust: 'canonical_record' }] } }], limits: { maxItems: 7, maxProjectedBytes: 4096, selectedItems: 1, projectedBytes: 300, capped: false } };
+}
+it('separates current retrieval preview from the exact historical context supplied to a plan', async () => {
+  current.objective = objective(); current.planner = planner(); current.brain.retrieval = retrieval('CURRENT GUIDANCE REVISION'); current.planner.latestPlan!.retrieval = retrieval('HISTORICAL GUIDANCE REVISION');
+  await render(); const live = host.querySelector('[aria-label="Current retrieval preview"]')!; const saved = host.querySelector('[aria-label="Saved plan retrieval"]')!;
+  expect(live.textContent).toContain('CURRENT GUIDANCE REVISION'); expect(live.textContent).not.toContain('HISTORICAL GUIDANCE REVISION'); expect(saved.textContent).toContain('HISTORICAL GUIDANCE REVISION'); expect(saved.textContent).toContain('Inclusion does not establish that the model relied on each item'); expect(live.textContent).toContain('does not run the model'); expect(saved.textContent).toContain('product-digest'); expect(saved.textContent).toContain('Reviewed staff context'); expect(writes()).toHaveLength(0);
+});
+it('rejects current or historical retrieval for another customer before displaying it', async () => {
+  current.brain.retrieval = { ...retrieval('FOREIGN CUSTOMER NOTE'), customerId: 'jordan' }; await render(); expect(host.textContent).toContain('does not match this customer'); expect(host.textContent).not.toContain('FOREIGN CUSTOMER NOTE'); expect(writes()).toHaveLength(0);
 });

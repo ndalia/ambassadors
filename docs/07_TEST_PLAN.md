@@ -388,3 +388,25 @@ fixture. Its saved receipt proves actual provider usage/application; it is not
 Next.js authentication proof. The production UI separately enabled Maya's mode
 and correctly used zero model requests when no new eligible action existed.
 See `docs/29_MODEL_PLANNING.md` for exact results and boundaries.
+
+## C50: reviewed knowledge and exact retrieval provenance
+
+Prove role-bound note proposal/correction/review/retraction with immutable
+receipts, exact uncertain-command recovery, required expiry and source revisions.
+A pending or rejected correction must not remove the old current revision;
+approval swaps it atomically. Expired/retracted knowledge must never resurrect
+older context. Filter pending/active discovery before page limits.
+
+Exercise actual retrieval input through the C49 processor/SDK with fake provider
+transport and fresh canonical SQL. Check customer/tenant isolation, private-memory
+canaries, consent withdrawal, malformed/foreign sources, source changes and
+4,096-byte/seven-item bounds. Relevant corrections change semantic fingerprints;
+drafts, unrelated notes and read times do not spend model turns. Preserve known
+provider usage after a source/knowledge race while denying application. Test
+publication fences with separate connections and a fresh clock after waits.
+
+Mounted UI tests distinguish current retrieval from the saved plan snapshot,
+show provenance and context-only authority, and preserve actor/version/key
+bindings across pending commands and role/customer changes. Run two clean
+provider-free database trials and the production UI flow; verify retained
+commerce fingerprints before and after upgrading the local app.
