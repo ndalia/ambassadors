@@ -18,7 +18,7 @@ import { failureShare } from '@/lib/client/dashboard-format';
 import type { DashboardMetrics, Playbook } from '@/contracts';
 
 export default function Intelligence() {
-  const { persona, selectedCustomerId, customers, busy: sessionBusy } = useDemoSession();
+  const { authMode, persona, selectedCustomerId, customers, busy: sessionBusy } = useDemoSession();
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [playbooks, setPlaybooks] = useState<Playbook[]>([]);
   const [dataMode, setDataMode] = useState<DataMode>('unknown');
@@ -67,7 +67,7 @@ export default function Intelligence() {
         title="Workflow intelligence."
         description="Understand recorded failures, operator resolutions, and the outcomes of approved playbooks."
       />
-      <section className="intelligence-agent-link"><div><strong>Workflow rules</strong><p>Review purchase triggers, customer contact policies, and proposed improvements from actual activity.</p></div><Link className="button button-secondary" href="/workflows">Open Workflows <span aria-hidden="true">→</span></Link></section>
+      {authMode !== 'supabase' && <section className="intelligence-agent-link"><div><strong>Workflow rules</strong><p>Review purchase triggers, customer contact policies, and proposed improvements from actual activity.</p></div><Link className="button button-secondary" href="/workflows">Open Workflows <span aria-hidden="true">→</span></Link></section>}
       {!persona && <div className="notice" role="status">Choose Operator or Manager under Role to load workflow learning.</div>}
       {persona && !canRead && <div className="notice" role="status">Choose Operator or Manager under Role to inspect metrics and playbooks.</div>}
       {error && <div className="error-banner" role="alert">{error}</div>}
@@ -117,7 +117,7 @@ export default function Intelligence() {
                     </div>
                   </div>
                   <p className="muted-small">Recorded outcomes show whether approved playbooks are reused. Purchase approvals remain in the separate customer storefront.</p>
-                  <Link className="inline-link" href="/workflows">Review workflow rules <ArrowRight size={14} aria-hidden="true" /></Link>
+                  {authMode !== 'supabase' && <Link className="inline-link" href="/workflows">Review workflow rules <ArrowRight size={14} aria-hidden="true" /></Link>}
                 </section>
                 <section className="panel" aria-labelledby="failures-title">
                   <div className="eyebrow">Root-cause intelligence</div>

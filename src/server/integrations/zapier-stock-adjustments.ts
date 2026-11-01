@@ -1,3 +1,4 @@
+import { hostedPilotEnabled, operationalRuntimeEnabled } from '../runtime';
 import { z } from 'zod';
 import type { StockLocation, ZapierStockAdjustmentReceipt, ZapierStockRevision, ZapierStockSource } from '../../contracts';
 import type { Principal } from '../auth';
@@ -48,13 +49,14 @@ export async function getZapierStockRevision(productId: string, locationId: Stoc
   return result;
 }
 export async function getZapierStockSource(principal: Principal): Promise<ZapierStockSource> {
-  if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'The stock source requires the local workspace.');
+  if (!operationalRuntimeEnabled() || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'The stock source requires the local workspace.');
   if (!principal || principal.orgId !== ORG_ID || !['operator', 'manager'].includes(principal.role)) throw new AppError('UNAUTHORIZED', 'Staff access is required.');
   const result = verify(source, await rpc('ambassadors_local_zapier_stock_source', { p_org: ORG_ID, p_actor: principal.actorId }));
   if (result.rows.length > result.total || new Set(result.rows.map(row => JSON.stringify([row.productId, row.locationId]))).size !== result.rows.length
     || new Set(result.receipts.map(row => row.id)).size !== result.receipts.length) throw new AppError('INTERNAL_ERROR', 'The stock source could not be verified.');
   result.receipts.forEach(verifyReceipt);
-  const token = process.env.AMBASSADORS_ZAPIER_TOKEN;
-  return { ...result, enabled: process.env.AMBASSADORS_ZAPIER_STOCK_ADJUSTMENTS_ENABLED === 'true', configured: Boolean(token && token.length >= 32 && token.trim() === token),
+  const hosted = hostedPilotEnabled();
+  const token = hosted ? undefined : process.env.AMBASSADORS_ZAPIER_TOKEN;
+  return { ...result, enabled: !hosted && process.env.AMBASSADORS_ZAPIER_STOCK_ADJUSTMENTS_ENABLED === 'true', configured: Boolean(token && token.length >= 32 && token.trim() === token),
     endpoint: '/api/integrations/zapier/stock-adjustments', revisionEndpointTemplate: '/api/integrations/zapier/stock/{productId}/{locationId}/revision' };
 }

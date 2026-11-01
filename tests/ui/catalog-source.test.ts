@@ -6,7 +6,7 @@ import CatalogPage from '../../src/app/(workspace)/catalog/page';
 import { MerchantCatalogWorkspace } from '../../src/components/MerchantCatalogWorkspace';
 import { WorkspaceNav } from '../../src/components/WorkspaceNav';
 import type { ZapierCatalogSource, ZapierCatalogUpdateReceipt } from '../../src/contracts';
-const session = vi.hoisted(() => ({ persona: 'manager_demo' as string | null, selectedCustomerId: 'maya', workspaceRole: 'manager' }));
+const session = vi.hoisted(() => ({ authMode: 'local-demo', persona: 'manager_demo' as string | null, selectedCustomerId: 'maya', workspaceRole: 'manager' }));
 vi.mock('../../src/components/MerchantStockWorkspace', () => ({ MerchantStockWorkspace: () => null }));
 vi.mock('../../src/components/DemoSessionProvider', () => ({ useDemoSession: () => session }));
 vi.mock('../../src/components/StockIngressDiagnosticsPanel', () => ({ StockIngressDiagnosticsPanel: () => null }));
@@ -19,7 +19,7 @@ let root: Root; let container: HTMLDivElement; let source: ZapierCatalogSource; 
 async function render() { await act(async () => root.render(createElement(CatalogPage))); }
 async function click(label: string) { await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent === label)!.click()); }
 async function select(id: string) { await act(async () => { const field = container.querySelector<HTMLSelectElement>('[aria-label="Product for source mapping"]')!; field.value = id; field.dispatchEvent(new Event('change', { bubbles: true })); }); }
-beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.useFakeTimers(); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); session.persona = 'manager_demo'; session.workspaceRole = 'manager'; session.selectedCustomerId = 'maya'; source = structuredClone(original); fetchMock.mockReset(); fetchMock.mockImplementation(() => ok(source)); vi.stubGlobal('fetch', fetchMock); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); });
+beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.useFakeTimers(); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); session.authMode = 'local-demo'; session.persona = 'manager_demo'; session.workspaceRole = 'manager'; session.selectedCustomerId = 'maya'; source = structuredClone(original); fetchMock.mockReset(); fetchMock.mockImplementation(() => ok(source)); vi.stubGlobal('fetch', fetchMock); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 it('shows authoritative global values and finite receipt outcomes including accepted no-op source events', async () => {
   await render(); expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/catalog-source'); expect(container.textContent).toContain('Keep every recommendation current'); expect(container.textContent).toContain('$68.00'); expect(container.textContent).toContain('On sale'); expect(container.textContent).toContain('minimal, soft'); expect(container.textContent).toContain('Revision 4'); expect(container.textContent).toContain('Showing 2 of 2 products'); expect(container.textContent).toContain('Source confirmed · values unchanged'); expect(container.textContent).toContain('Changed fieldsPrice'); expect(container.textContent).toContain('Ignored stale update'); expect(container.textContent).toContain('saved source baseline'); expect(container.textContent).toContain('source update time is in the future'); expect(container.textContent).toContain('Do not automatically retry'); expect(container.querySelectorAll('img')).toHaveLength(0); expect(container.querySelectorAll('input, textarea')).toHaveLength(0); expect(fetchMock.mock.calls.every(([, input]) => input.method === 'GET')).toBe(true);
@@ -52,4 +52,14 @@ it('does not overlap or poll hidden tabs, and distinguishes unavailable from an 
 });
 it('adds an active Catalog navigation link for both staff roles', async () => {
   await act(async () => root.render(createElement(WorkspaceNav))); expect(container.querySelector('a[href="/catalog"]')?.getAttribute('aria-current')).toBe('page'); session.workspaceRole = 'operator'; await act(async () => root.render(createElement(WorkspaceNav))); expect(container.querySelector('a[href="/catalog"]')?.textContent).toBe('Catalog');
+});
+
+it('keeps the hosted catalog readable without ingestion setup or source diagnostics', async () => {
+  session.authMode = 'supabase'; source.enabled = false; source.configured = false; await render();
+  expect(container.querySelector('[aria-label="Current catalog products"]')?.textContent).toContain('Soft Cardigan');
+  expect(container.textContent).toContain('$68.00'); expect(container.textContent).not.toContain('Configuration required');
+  expect(container.querySelector('[aria-label="Catalog source receipts"]')).toBeNull();
+  expect(container.querySelector('[aria-label="Product for source mapping"]')).toBeNull();
+  expect(container.textContent).not.toContain('Bearer token'); expect(container.textContent).not.toContain(source.endpoint);
+  expect(fetchMock.mock.calls.every(([path, init]) => path === '/api/v1/catalog-source' && init.method === 'GET')).toBe(true);
 });

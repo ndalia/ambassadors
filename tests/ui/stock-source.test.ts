@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import CatalogPage from '../../src/app/(workspace)/catalog/page';
 import { MerchantStockWorkspace } from '../../src/components/MerchantStockWorkspace';
 import type { StockLocation, ZapierStockAdjustmentReceipt, ZapierStockSource } from '../../src/contracts';
-const session = vi.hoisted(() => ({ persona: 'manager_demo' as string | null, selectedCustomerId: 'maya' }));
+const session = vi.hoisted(() => ({ authMode: 'local-demo', persona: 'manager_demo' as string | null, selectedCustomerId: 'maya' }));
 vi.mock('../../src/components/DemoSessionProvider', () => ({ useDemoSession: () => session }));
 vi.mock('../../src/components/StockIngressDiagnosticsPanel', () => ({ StockIngressDiagnosticsPanel: () => null }));
 vi.mock('../../src/components/MerchantCatalogWorkspace', () => ({ MerchantCatalogWorkspace: () => null }));
@@ -16,7 +16,7 @@ let root: Root; let container: HTMLDivElement; let source: ZapierStockSource; co
 async function render() { await act(async () => root.render(createElement(CatalogPage))); }
 async function click(label: string) { await act(async () => { const button = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((item) => item.textContent === label); if (!button) throw new Error('Missing ' + label); button.click(); }); }
 async function select(locationId: StockLocation = 'ONLINE') { await act(async () => { const field = container.querySelector<HTMLSelectElement>('[aria-label="Product and location for stock mapping"]')!; field.value = JSON.stringify(['jacket/olive', locationId]); field.dispatchEvent(new Event('change', { bubbles: true })); }); }
-beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.useFakeTimers(); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); session.persona = 'manager_demo'; session.selectedCustomerId = 'maya'; source = structuredClone(original); fetchMock.mockReset(); fetchMock.mockImplementation(() => ok(source)); vi.stubGlobal('fetch', fetchMock); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); });
+beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.useFakeTimers(); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); session.authMode = 'local-demo'; session.persona = 'manager_demo'; session.selectedCustomerId = 'maya'; source = structuredClone(original); fetchMock.mockReset(); fetchMock.mockImplementation(() => ok(source)); vi.stubGlobal('fetch', fetchMock); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it('shows canonical quantity by exact product/location and separate immutable movement outcomes', async () => {
@@ -89,4 +89,15 @@ it('reports matching loaded rows separately from the total and keeps filtering a
 });
 it('offers a native link from the Catalog introduction to the stock view', async () => {
   await render(); const link = container.querySelector<HTMLAnchorElement>('a[href="#stock-by-location"]'); expect(link?.textContent).toContain('View stock by location'); expect(container.querySelector('#stock-by-location')?.getAttribute('aria-label')).toBe('Merchant stock source');
+});
+
+it('keeps hosted stock quantities and filters without movement setup or receipts', async () => {
+  session.authMode = 'supabase'; source.enabled = false; source.configured = false; await render();
+  expect(container.querySelector('[aria-label="Current stock by product and location"]')?.textContent).toContain('Olive Jacket');
+  expect(container.querySelector('[aria-label="Stock table filters"]')).not.toBeNull();
+  expect(container.querySelector('[aria-label="Stock movement receipts"]')).toBeNull();
+  expect(container.querySelector('[aria-label="Product and location for stock mapping"]')).toBeNull();
+  expect(container.textContent).not.toContain('Bearer token'); expect(container.textContent).not.toContain(source.endpoint);
+  expect(container.textContent).not.toContain('Stock configuration required');
+  expect(fetchMock.mock.calls.every(([path, init]) => path === '/api/v1/stock-source' && init.method === 'GET')).toBe(true);
 });

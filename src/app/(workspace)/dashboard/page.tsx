@@ -12,7 +12,7 @@ import { failureShare, formatCode } from '@/lib/client/dashboard-format';
 import type { Customer, DashboardMetrics, HumanCase, Playbook } from '@/contracts';
 
 export default function Dashboard() {
-  const { persona } = useDemoSession();
+  const { authMode, persona } = useDemoSession();
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [cases, setCases] = useState<HumanCase[]>([]);
@@ -80,7 +80,7 @@ export default function Dashboard() {
               <RefreshCw size={15} aria-hidden="true" /> {loading ? 'Refreshing…' : 'Refresh metrics'}
             </button>
           </div>
-          <a className="button button-secondary" href="/workflows#worker-health">View worker health</a>
+          {authMode !== 'supabase' && <a className="button button-secondary" href="/workflows#worker-health">View worker health</a>}
           <RelationshipOperations key={persona ?? 'loading'} />
           {loading && !metrics && <div className="panel loading-state" role="status">Loading persisted workflow metrics…</div>}{metrics && (
             <>
@@ -93,7 +93,7 @@ export default function Dashboard() {
               <section className="metric-grid metric-grid-secondary" aria-label="Operational metrics">
                 <MetricCard label="Simulated orders" value={metrics.orders} sub="Orders with a persisted receipt" icon={<ShoppingBag size={18} aria-hidden="true" />} />
                 <MetricCard label="Resolution service time" value={`${metrics.operatorMinutes} min`} sub="Recorded processing time; not human work" icon={<Clock3 size={18} aria-hidden="true" />} />
-                <MetricCard label="Completed A2A exchanges" value={metrics.a2aRequests} sub="Successful protocol message exchanges" icon={<Network size={18} aria-hidden="true" />} />
+                {authMode !== 'supabase' && <MetricCard label="Completed A2A exchanges" value={metrics.a2aRequests} sub="Successful protocol message exchanges" icon={<Network size={18} aria-hidden="true" />} />}
                 <MetricCard label="Open cases" value={cases.filter((item) => item.state !== 'resolved').length} sub="Pending or in progress" />
               </section>
             </>)}

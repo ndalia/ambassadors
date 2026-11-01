@@ -21,6 +21,6 @@ it('does not mount excluded messaging or agent adapters from hosted deep links a
     for (const Page of [AgentLab, CampaignQueue, Replies, ReplyQueue]) { await act(async () => root.render(createElement(Page))); expect(host.textContent).toContain('unavailable'); }
     expect(controls.queued).not.toHaveBeenCalled(); expect(controls.replies).not.toHaveBeenCalled(); expect(fetchMock).not.toHaveBeenCalled();
     await act(async () => root.render(createElement(Workflows))); expect(host.textContent).toContain('CANONICAL RECOVERY WORKSPACE'); expect(host.textContent).toContain('messaging workflows are unavailable');
-    await act(async () => root.render(createElement(WorkspaceNav))); expect(host.querySelector('a[href="/agent-lab"]')).toBeNull(); expect(host.querySelector('a[href="/customer-replies"]')).toBeNull(); expect(host.querySelector('a[href="/campaigns/queued"]')).toBeNull(); expect(host.querySelector('a[href="/workflows"]')).not.toBeNull();
+    await act(async () => root.render(createElement(WorkspaceNav))); expect(host.querySelector('a[href="/agent-lab"]')).toBeNull(); expect(host.querySelector('a[href="/customer-replies"]')).toBeNull(); expect(host.querySelector('a[href="/campaigns/queued"]')).toBeNull(); expect(host.querySelector('a[href="/workflows"]')).toBeNull();
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });

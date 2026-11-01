@@ -1,4 +1,4 @@
-import { operationalRuntimeEnabled, hostedPilotEnabled } from '../runtime';
+import { assertOperationalStaffRequest, operationalRuntimeEnabled, hostedPilotEnabled } from '../runtime';
 import { z } from 'zod';
 import { beautyPreferencePatch } from '../beauty-validation';
 import type { CustomerRecommendationPreview } from '../../contracts';
@@ -7,7 +7,6 @@ import { isDbConfigured, rpc } from '../db';
 import { AppError } from '../errors';
 import { handle } from '../http';
 import { id } from '../validation';
-import { assertLocalOutreachRequest } from '../notifications/local-outreach-http';
 import { getCustomerContext, getFreshRecommendationInputs } from './customer-context';
 import { effectiveRecommendationPreferences, rankPurchaseRecommendations } from './recommendation-personalization';
 
@@ -63,7 +62,7 @@ export function recommendationPreviewRequest(request: Request, customerId: Promi
     if (!operationalRuntimeEnabled() || !isDbConfigured()) {
       throw new AppError('NOT_CONFIGURED', 'Recommendation preview is supported only in the local demo.');
     }
-    if (!hostedPilotEnabled()) assertLocalOutreachRequest(request);
+    assertOperationalStaffRequest(request);
     const url = new URL(request.url);
     const expected = process.env.AMBASSADORS_APP_ORIGIN;
     const origin = request.headers.get('origin');

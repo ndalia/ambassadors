@@ -23,6 +23,6 @@ export function WorkspaceNav() {
     intelligence,
     outcomes, campaigns, customers, catalog, conversations, replies,
   ] : [...growthLinks, conversations, replies, customers, campaigns, { href: '/operator', label: 'Exception inbox', icon: LifeBuoy }, workflows, intelligence, catalog, outcomes];
-  const links = authMode === 'supabase' ? roleLinks.filter(link => !['/agent-lab', '/customer-replies', '/campaigns/queued'].includes(link.href)) : roleLinks;
+  const links = authMode === 'supabase' ? roleLinks.filter(link => !['/agent-lab', '/customer-replies', '/campaigns/queued', '/workflows'].includes(link.href)) : roleLinks;
   return <nav aria-label="Workspace">{links.map(({ href, label, icon: Icon }) => <Link key={href} href={href} aria-current={pathname === href || href === '/customers' && pathname.startsWith('/customers/') ? 'page' : undefined}><Icon size={17} />{label}</Link>)}{authMode !== 'supabase' && <a className="storefront-nav-link" href={'/shop/' + encodeURIComponent(selectedCustomerId)} target="_blank" rel="noreferrer"><ShoppingBag size={17} />Open storefront<ArrowUpRight size={13} /></a>}</nav>;
 }
