@@ -2745,3 +2745,36 @@ Deploy reviewed finish validation SQL before the worker/server source. Verify
 positive empty execution and lock races in a canonical disposable database with
 zero model/provider work. Primary verification reinstalls without backfill and
 reads current state only; existing data and running worker identity are preserved.
+
+### Integrator ADR — Dew Edit skincare scenario (2026-10-31)
+
+Approved for the accelerator demo: extend `Customer` and `Product` with optional
+`beauty` attributes; all existing apparel fields and commerce envelopes remain
+compatible. Skincare routine interests and product preferences are independent
+from clothing styles, colors and sizes. Persist source and update time with the
+customer preferences. `vipEarlyAccess` is a canonical, server-read entitlement;
+customer requests cannot assert or change their own entitlement.
+
+Product `beauty.launch` records the campaign, early-access start and public release.
+Before early access starts nobody may buy the drop. During early access only an
+explicitly entitled customer may buy. At public release the drop is open to other
+consented customers. Apply these checks to recommendation selection and atomic
+commerce completion, including operator fulfillment and external protocols.
+Existing consent, price, budget, stock, approval and idempotency rules still apply.
+
+`GET /api/v1/demo/skincare/context?customerId=<id>` returns `Result<SkincareContext>`.
+Staff can inspect a selected customer; a customer can inspect only their own
+access. An apparel database returns `active:false` with null brand/campaign/access.
+`GET /api/v1/demo/skincare/overview` is staff-only and returns
+`Result<SkincareOverview>`: canonical audience counts, customer-specific rankings,
+launch eligibility, scenario start time and receipt-backed outcomes. These are
+reads and create no campaign, consent, order, provider message or mutation receipt.
+Seed history orders are counted separately. Live rehearsal revenue is the sum of
+completed simulated order receipts after scenario initialization, not incremental
+revenue or a claim of real merchant outcomes. API dates use ISO 8601 timestamps.
+
+Authenticated Zapier updates may update the new merchandising attributes through
+the existing event ledgers, revisions and conflict rules. The seed populates the
+same canonical tables. No cloud connectivity or real merchant authority is implied.
+The scenario uses its own explicitly selected local database and preserves the
+existing apparel demo. Hosted rollout remains a separate milestone.
