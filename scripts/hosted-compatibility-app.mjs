@@ -8,8 +8,10 @@ const args = process.argv.slice(2);
 assert.ok(args.length === 7 && args[0] === '--origin' && args[2] === '--project-ref' && args[4] === '--credentials' && args[6] === '--confirm-invited-hosted',
   'Usage: node scripts/hosted-compatibility-app.mjs --origin https://selected-app.example --project-ref exact20characterrefxx --credentials /private/path/users.json --confirm-invited-hosted');
 const root = fileURLToPath(new URL('../', import.meta.url));
-const report = { status: 'RUNNING', recordedAt: null, realAuth: false, modelOrMessagingActionsRequested: 0, origin: null, projectRef: null, checks: [] };
+const report = { runId: randomUUID(), status: 'RUNNING', recordedAt: null, realAuth: false, modelOrMessagingActionsRequested: 0, origin: null, projectRef: null, checks: [] };
 const sessions = [];
+let currentRequest;
+const requestFailure = Symbol();
 const check = (value, name) => { if (!value) throw new Error(`Hosted compatibility verification failed: ${name}.`); report.checks.push(name); };
 const origin = new URL(args[1]);
 assert.ok((origin.protocol === 'https:' || origin.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(origin.hostname)) && origin.href === origin.origin + '/', 'Use an exact HTTPS app origin or loopback HTTP origin.');
@@ -30,16 +32,20 @@ for (const actor of actors) {
 report.origin = origin.origin; report.projectRef = args[3];
 const cookieHeader = jar => [...jar].map(([name, value]) => `${name}=${value}`).join('; ');
 async function request(path, { jar, body, headers = {}, method = body === undefined ? 'GET' : 'POST' } = {}) {
+  const diagnostic = { method, pathname: new URL(path, origin).pathname }; currentRequest = diagnostic;
+  try {
   const response = await fetch(new URL(path, origin), { method, redirect: 'error', signal: AbortSignal.timeout(20000), headers: { ...(jar?.size ? { cookie: cookieHeader(jar) } : {}),
     ...(method === 'POST' ? { origin: origin.origin, 'content-type': 'application/json' } : {}), ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  diagnostic.status = response.status;
   const cookies = response.headers.getSetCookie();
   if (jar) for (const raw of cookies) {
     const pair = raw.split(';', 1)[0]; const equal = pair.indexOf('='); const name = pair.slice(0, equal); const value = pair.slice(equal + 1);
     if (/max-age=0/i.test(raw) || !value) jar.delete(name); else jar.set(name, value);
   }
-  let result; try { result = await response.json(); } catch { throw new Error('The selected app returned a non-JSON API response.'); }
+  let result; try { result = await response.json(); } catch (error) { diagnostic.failureType = error instanceof SyntaxError ? 'NON_JSON_RESPONSE' : 'RESPONSE_BODY_ERROR'; throw error; }
   check(response.headers.get('cache-control')?.includes('no-store'), `no_store_${path.split('?')[0]}`);
   return { response, cookies, result };
+  } catch (error) { if (error && typeof error === 'object') error[requestFailure] = diagnostic; throw error; }
 }
 const denied = (result, name) => check(result.response.status >= 400 && result.result.ok === false && !result.result.data, name);
 async function login(actor) {
@@ -132,9 +138,12 @@ try {
   function secretFields(value) { return value && typeof value === 'object' && Object.entries(value).some(([name, child]) => /^(?:token|secret|password|apiKey|authorizationToken|serviceRoleKey|workerToken)$/i.test(name) || secretFields(child)); }
   check(!secretFields(catalogSource.result.data) && !secretFields(stockSource.result.data), 'source_dtos_exclude_secret_fields');
   report.images = await Promise.all(catalog.result.data.map(async item => {
-    const image = await fetch(new URL(`/ui/dew-edit/${item.id}.png`, origin), { redirect: 'error', signal: AbortSignal.timeout(20000) }); const bytes = Buffer.from(await image.arrayBuffer());
+    const diagnostic = { method: 'GET', pathname: `/ui/dew-edit/${item.id}.png` };
+    try {
+    const image = await fetch(new URL(`/ui/dew-edit/${item.id}.png`, origin), { redirect: 'error', signal: AbortSignal.timeout(20000) }); diagnostic.status = image.status; const bytes = Buffer.from(await image.arrayBuffer());
     check(image.status === 200 && image.headers.get('content-type')?.startsWith('image/png') && bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a', `canonical_product_image_${item.id}`);
     return { productId: item.id, status: image.status, bytes: bytes.length };
+    } catch (error) { if (error && typeof error === 'object') error[requestFailure] = diagnostic; throw error; }
   }));
   denied(await request('/api/v1/portal/consents', { jar: maya, body: { customerId: 'jordan', productId: product.id, maxPriceCents: product.priceCents, idempotencyKey: 'compat-foreign-' + randomUUID() } }), 'foreign_body_customer_denied_before_consent');
   denied(await request('/api/v1/portal/consents', { jar: maya, headers: { origin: 'https://untrusted.example' }, body: { productId: product.id, maxPriceCents: product.priceCents, idempotencyKey: 'compat-csrf-' + randomUUID() } }), 'cross_origin_mutation_denied');
@@ -146,10 +155,18 @@ try {
   denied(await request('/api/v1/auth/session', { jar: staleCookies }), 'saved_access_cookie_rejected_after_server_logout');
   const reopened = await login('maya'); check((await request('/api/v1/portal/order-history', { jar: reopened })).result.data?.customerId === 'maya', 'sign_in_after_logout_restores_owned_portal');
   report.realAuth = true; report.status = 'PASSED';
-} catch (error) { report.status = 'FAILED'; report.failure = error instanceof Error && /^Hosted compatibility verification failed:/.test(error.message) ? error.message : 'The selected app request could not be verified.'; process.exitCode = 1; }
+} catch (error) {
+  report.status = 'FAILED'; report.failure = error instanceof Error && /^Hosted compatibility verification failed:/.test(error.message) ? error.message : 'The selected app request could not be verified.';
+  const errorCode = [error?.code, error?.cause?.code, error?.name].find(value => ['UND_ERR_CONNECT_TIMEOUT','ECONNRESET','ENOTFOUND','EAI_AGAIN','ETIMEDOUT','AbortError','TimeoutError'].includes(value));
+  report.failedRequest = { ...(error?.[requestFailure] ?? currentRequest), ...(errorCode ? { errorCode } : {}) }; // Preserve before finally's logout requests.
+  process.exitCode = 1;
+}
 finally {
   for (const jar of sessions) if (jar.size) { try { await request('/api/v1/auth/logout', { jar, body: {} }); } catch { /* Evidence never includes tokens or provider response payloads. */ } }
-  report.recordedAt = new Date().toISOString(); mkdirSync(`${root}/output/hosted-compatibility`, { recursive: true });
-  writeFileSync(`${root}/output/hosted-compatibility/app.json`, JSON.stringify(report, null, 2) + '\n');
-  console.log(JSON.stringify({ status: report.status, realAuth: report.realAuth, checks: report.checks.length }));
+  report.recordedAt = new Date().toISOString(); mkdirSync(`${root}/output/hosted-compatibility/app-runs`, { recursive: true });
+  const reportPath = `${root}/output/hosted-compatibility/app-runs/${report.runId}.json`;
+  const serialized = JSON.stringify(report, null, 2) + '\n';
+  writeFileSync(reportPath, serialized, { flag: 'wx' });
+  writeFileSync(`${root}/output/hosted-compatibility/app.json`, serialized);
+  console.log(JSON.stringify({ status: report.status, realAuth: report.realAuth, checks: report.checks.length, reportPath }));
 }
