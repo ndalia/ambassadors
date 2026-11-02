@@ -54,3 +54,18 @@ sample data before recording. Keep credentials and diagnostics out of the video.
 Rehearse the exact sequence, including role changes, without bypassing consent
 or approval controls. Preserve the run's receipt evidence separately from any
 later reset. Do not show an old provider receipt as evidence of a new send.
+
+## Optional longer walkthrough: persistent care
+
+Show Maya's relationship goal, sourced purchases and reported delivery issue.
+Explain that the observer checks on its saved schedule; browser refreshes only
+read status. For a short presentation, prepare the reported issue and let the
+scheduled suggestion appear before presenting, or explicitly identify a live
+Check now as a staff-triggered check.
+
+As Manager, review the product, exact price and case, then choose Authorize one
+draft. Let the cloud execution job prepare it and show its `brand_agent` receipt.
+Open the linked offer in Approvals for the separate Manager decision. Sign in
+as Maya for fresh purchase consent. Finish on the linked purchase receipt and
+the agent's waiting state. The draft is one bounded internal action; it does not
+send a message, approve its own offer or charge a payment method.

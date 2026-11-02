@@ -125,6 +125,48 @@ by name/hash; do not run an unreviewed `supabase db push` against this project.
 The compatibility tests cover the actual 18-table baseline separately from a
 complete fresh repository install. External A2A cutover remains excluded.
 
+## Hosted relationship-care verification — November 1, 2026
+
+A later live Chrome run exercised the agent's internal action through the
+independent cloud queues. Maya's original objective and deadline were preserved.
+An Operator reported a fictional delay against her saved Cloud Comfort Cream
+order; the evidence did not itself create an offer or move the next check.
+
+- At 4:51 PM PST the scheduled observer made check nine and proposed delivery
+  recovery using the saved order, issue revision and customer preferences. No
+  explicit Check now command was used.
+- A Manager reviewed the exact Daily Dew Essence quote and authorized one draft
+  up to $28.80, for one item and at most 24 hours. Grant
+  `d28e378b-2f20-442d-8e7d-b732b574b704` remained tied to that source and quote.
+- At 4:52 PM the separate execution job prepared offer
+  `5b58603e-62fa-4f39-9b5f-4721d0823460` and saved execution receipt
+  `db7ea703-e38e-4e1c-a360-529e0b32515d` as `brand_agent`. The grant became consumed.
+  All five existing orders and purchase receipts remained unchanged in count;
+  the draft was still proposed and unavailable for purchase without approval.
+- At 4:53 PM the observer made check ten and returned to waiting on the exact
+  linked offer. It created no repeated proposal or draft.
+- The Manager then separately approved the offer. Maya approved the exact new
+  one-item purchase in her owned storefront. Order
+  `3a7a8b6f-d3af-4bb5-a3f7-394669e2e3c2` and purchase receipt
+  `73f408a2-460e-4a71-a906-db29016bc3f3` saved $28.80 at 4:55 PM; the receipt
+  remained visible after refresh.
+
+This adds one order to the initial hosted story above: four new orders total
+$89.40 simulated order value, excluding the two historical receipts. A recovery
+purchase does not resolve or replace the original delivery issue. Model calls,
+customer messages and real payments stayed off throughout.
+
+The follow-up also exposed three presentation problems: silent disabling during
+session validation, an absent optional personal-agent revision labeled as an
+unavailable brain, and recovery wording shown while a fresh request was still
+being saved. The fixes preserve authentication, journal/replay behavior and
+permission checks. Verification reports now retain each run separately and
+record only sanitized request diagnostics on failure. One subsequent smoke
+attempt stopped after 111 checks with an unclassified request failure; it is
+retained as a failed attempt, not counted as a full passing run. New reports
+distinguish transport failures from non-JSON HTTP responses without logging
+credentials or raw response bodies.
+
 ## Access and operating handoff
 
 - Open the live URL and sign in. Staff land in the workspace; customers are
@@ -146,6 +188,11 @@ complete fresh repository install. External A2A cutover remains excluded.
 - Read `/api/health` for configuration/schema readiness. Inspect private cron
   run history and the customer relationship status for actual progress; healthy
   configuration alone is not proof that a worker has run.
+- The hosted smoke command prints its unique report path under
+  `output/hosted-compatibility/app-runs/`. Each run is preserved, including failed
+  connection attempts; `app.json` is only the latest result. Keep the report for
+  a passing run with its origin and time instead of treating the latest file as
+  a permanent release certificate. Reports exclude credentials and request bodies.
 - Use `docs/25_PRESENTER_SCRIPT.md` for narration. The existing backup recording
   under `output/dew-edit/final/dew-edit-demo.mp4` records the earlier local run;
   it is not evidence of a new hosted Telegram send. Hosted outbound messaging

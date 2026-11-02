@@ -59,6 +59,14 @@ See `docs/27_RELATIONSHIP_AGENTS.md` and ignored local proof in
    from browser polling. See `docs/33_HOSTED_MVP.md` for exact evidence and the
    uncompleted standalone HTTP story-script limitation. Hosted model generation,
    customer sends, live imports and external-agent execution remain disabled.
+6. C53 verifies governed recovery on the actual hosted runtime: a natural observer
+   wake created Maya's source-linked suggestion; a Manager authorized one draft;
+   the independent execution job saved a `brand_agent` receipt; the next observer
+   wake waited on the linked offer without another draft. Separate Manager offer
+   approval and customer consent then produced a persisted $28.80 simulated
+   purchase. See `docs/33_HOSTED_MVP.md` for IDs, timing and verification limits.
+   Follow-up fixes clarify session checking and fresh-request saving, omit absent
+   optional personal-agent metadata, and preserve each sanitized smoke report.
 
 ## Invariants throughout
 

@@ -286,3 +286,54 @@ it('links Managers directly to offer approvals and Operators to the existing rec
   configureExecution(); const item = savedExecution(); item.status = 'awaiting_manager'; item.grant.state = 'consumed'; item.grant.canRevoke = false; item.receipt = { id: 'draft-receipt', grantId: item.grant.id, objectiveId: item.grant.objectiveId, proposalId: item.grant.proposalId, customerId: 'maya', capability: 'prepare_recovery_offer', actor: 'brand_agent', caseId: item.grant.caseId, offerId: 'offer-1', status: 'draft_prepared', reason: 'Saved draft.', createdAt: stamp }; item.offer = { id: 'offer-1', version: 1, status: 'proposed', expiresAt: stamp }; current.execution!.latest = item; current.execution!.preview = null; current.proposal = null; actor = 'manager_demo'; await render(); expect(Array.from(host.querySelectorAll('a')).find(node => node.textContent === 'Open recovery offer →')?.getAttribute('href')).toBe('/approvals');
   actor = 'operator_demo'; await render(); expect(Array.from(host.querySelectorAll('a')).find(node => node.textContent === 'Open recovery offer →')?.getAttribute('href')).toBe('/workflows#shipment-recovery-cases'); current.execution!.enabled = false; await click('Refresh agent'); expect(host.textContent).not.toContain('Draft preparation is disabled for this workspace.');
 });
+
+it.each([null, 0, 3])('shows only recorded source revision metadata when customer-agent revision is %s', async brainRevision => {
+  current.brain!.customer.brainRevision = brainRevision; await render();
+  const source = Array.from(host.querySelectorAll('dt')).find(node => node.textContent === 'Source revisions')!.nextElementSibling!;
+  expect(source.textContent).toBe(brainRevision === null ? 'Profile 2' : 'Profile 2 · customer agent ' + brainRevision);
+  expect(source.textContent).not.toContain('Not available');
+  expect(host.textContent).toContain('Cloud Cream'); expect(host.textContent).toContain('pending-v1'); expect(host.textContent).toContain('TRANSFER_FROM_STORE_UNDER_LIMIT');
+  expect(host.textContent).toContain('Customer-private memory grants are separate from this staff view.'); expect(writes()).toHaveLength(0);
+});
+
+it('presents a held fresh authorization as saving rather than request recovery', async () => {
+  configureExecution(); actor = 'manager_demo';
+  const original = fetchMock.getMockImplementation() as (path: string, init: RequestInit) => Promise<Response>;
+  let finish!: () => void;
+  fetchMock.mockImplementation(async (path: string, init: RequestInit) => {
+    const response = await original(path, init);
+    return init.method === 'POST' ? new Promise<Response>(resolve => { finish = () => resolve(response); }) : response;
+  });
+  await render(); await confirmDraft(); await authorizeDraft();
+  expect(host.textContent).toContain('Saving draft authorization…');
+  expect(host.textContent).not.toContain('A saved request needs recovery.');
+  expect(host.textContent).not.toContain('Recovering request…');
+  expect(button('Authorize one draft').disabled).toBe(true); expect(writes()).toHaveLength(1);
+  expect(localStorage.getItem('ambassadors.relationship-objective.v1.manager_demo.maya')).not.toBeNull();
+  await act(async () => finish());
+  expect(host.textContent).not.toContain('Saving draft authorization…');
+  expect(host.textContent).toContain('Draft authorization saved.');
+  expect(localStorage.getItem('ambassadors.relationship-objective.v1.manager_demo.maya')).toBeNull();
+});
+
+it('switches an ambiguous fresh write to exact recovery and preserves that presentation after reload', async () => {
+  const original = fetchMock.getMockImplementation() as (path: string, init: RequestInit) => Promise<Response>;
+  let rejectResponse!: () => void; let finishRecovery!: () => void; let posts = 0;
+  fetchMock.mockImplementation(async (path: string, init: RequestInit) => {
+    const response = await original(path, init);
+    if (init.method !== 'POST') return response;
+    posts++;
+    return new Promise<Response>((resolve, reject) => { if (posts === 1) rejectResponse = () => reject(new TypeError('Response lost after commit')); else finishRecovery = () => resolve(response); });
+  });
+  await render(); await click('Start watching');
+  expect(host.textContent).toContain('Saving your request…'); expect(host.textContent).not.toContain('A saved request needs recovery.');
+  const first = writes()[0];
+  await act(async () => rejectResponse());
+  expect(host.textContent).not.toContain('Saving your request…'); expect(host.textContent).toContain('A saved request needs recovery.');
+  await act(async () => root.unmount()); root = createRoot(host); await render();
+  expect(host.textContent).toContain('A saved request needs recovery.'); expect(button('Check now').disabled).toBe(true);
+  await click('Recover saved request'); expect(host.textContent).toContain('Recovering request…'); expect(host.textContent).not.toContain('Saving your request…');
+  expect(writes()[1]).toEqual(first); await act(async () => finishRecovery());
+  expect(host.textContent).not.toContain('A saved request needs recovery.'); expect(ledger.size).toBe(1);
+  expect(localStorage.getItem('ambassadors.relationship-objective.v1.operator_demo.maya')).toBeNull();
+});

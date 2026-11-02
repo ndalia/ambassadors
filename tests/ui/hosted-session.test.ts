@@ -29,7 +29,7 @@ const denied = () => new Response(JSON.stringify({ ok: false, error: { code: 'UN
 const session = (role: HostedSession['role'] = 'manager', id = 'maya'): HostedSession => ({ actorId: role === 'customer' ? id : role + '_demo', role, ...(role === 'customer' ? { customerId: id } : {}), orgId: 'northline', expiresAt: Date.now() + 3600000, simulated: false });
 let root: Root, host: HTMLDivElement, fetchMock: ReturnType<typeof vi.fn>;
 let activeSession: HostedSession | null; let refreshValue: HostedSession | null; let loginValue: HostedSession; let mode: 'supabase' | 'local-demo'; let configured: boolean; let heldSession: (() => Promise<Response>) | null; let configError: boolean; let logoutError: boolean;
-function Probe() { const value = useDemoSession(); return createElement('div', null, createElement(DemoPersonaPicker), createElement(WorkspaceNav), createElement('output', null, value.persona), createElement('span', { id: 'selected' }, value.selectedCustomerId)); }
+function Probe() { const value = useDemoSession(); return createElement('div', null, createElement(DemoPersonaPicker), createElement(WorkspaceNav), createElement('output', null, value.persona), createElement('span', { id: 'selected' }, value.selectedCustomerId), createElement('button', { id: 'staff-action', disabled: value.busy }, 'Staff action')); }
 async function mount(portalCustomer?: string) { await getAuthConfiguration(true).catch(() => undefined); await act(async () => root.render(portalCustomer ? createElement(PortalSessionGate, { customerId: portalCustomer, children: createElement('p', { id: 'private-shop' }, 'OWNED SHOP CONTENT') }) : createElement(DemoSessionProvider, null, createElement(Probe)))); }
 async function click(text: string) { await act(async () => Array.from(host.querySelectorAll('button')).find(node => node.textContent?.trim() === text)!.click()); }
 async function fill(id: string, text: string) { await act(async () => { const field = host.querySelector<HTMLInputElement>('#' + id)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, text); field.dispatchEvent(new Event('input', { bubbles: true })); }); }
@@ -128,4 +128,27 @@ it('omits hosted customer messaging traces and unavailable channel settings even
   expect(host.querySelector('#shop-message-preference')).toBeNull(); expect(host.querySelector('.shop-contact-preferences')).toBeNull();
   expect(host.textContent).not.toContain('INTERNAL TELEGRAM POLICY DETAIL'); expect(host.textContent).not.toContain('Stay in the loop');
   expect(fetchMock.mock.calls.some(([url]) => url.includes('/workflow-jobs') || url.includes('/telegram') || url.endsWith('/preferences'))).toBe(false);
+});
+
+it('explains a held background session check while keeping sign-out available', async () => {
+  await mount();
+  expect(host.textContent).not.toContain('Checking your session…');
+  let finish!: (response: Response) => void;
+  heldSession = () => new Promise(resolve => { finish = resolve; });
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  const status = host.querySelector('.workspace-selectors .workspace-role-description[role="status"]');
+  expect(status?.textContent).toBe('Checking your session…');
+  expect(host.querySelectorAll('.workspace-role-description')).toHaveLength(1);
+  expect(host.textContent).not.toContain('Your account’s workspace access is assigned by the team.');
+  expect(host.querySelector<HTMLOutputElement>('output')?.textContent).toBe('manager_demo');
+  expect(host.querySelector<HTMLSelectElement>('#selected-customer')?.disabled).toBe(true);
+  expect(host.querySelector<HTMLButtonElement>('#staff-action')?.disabled).toBe(true);
+  expect(Array.from(host.querySelectorAll('button')).find(node => node.textContent === 'Sign out')?.disabled).toBe(false);
+  await act(async () => finish(ok(activeSession)));
+  expect(host.textContent).not.toContain('Checking your session…');
+  expect(host.querySelector('.workspace-role-description')?.textContent).toBe('Your account’s workspace access is assigned by the team.');
+  expect(host.querySelector('.workspace-role-description[role="status"]')).toBeNull();
+  expect(host.querySelector<HTMLSelectElement>('#selected-customer')?.disabled).toBe(false);
+  expect(host.querySelector<HTMLButtonElement>('#staff-action')?.disabled).toBe(false);
+  expect(host.querySelector('output')?.textContent).toBe('manager_demo');
 });

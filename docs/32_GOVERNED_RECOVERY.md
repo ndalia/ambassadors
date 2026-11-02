@@ -1,9 +1,10 @@
 # Governed relationship recovery
 
 C51 connects a saved relationship care proposal to one internal recovery-offer
-draft under explicit Manager authority. Local implementation and verification
-are complete; exact-head Linux checks and merge status are recorded in the
-release pull request.
+draft under explicit Manager authority. C52 adds the invited hosted compatibility
+layer and independent Supabase Cron supervision. Local release evidence is
+retained below; the current hosted rollout is documented in
+[the hosted runbook](33_HOSTED_MVP.md).
 
 ## Product behavior
 
@@ -28,12 +29,20 @@ proposing the same care work repeatedly.
 
 ## Runtime and boundaries
 
-The capability is local-only and off by default. It requires both
+The capability is off by default. It requires both
 `AMBASSADORS_RELATIONSHIP_EXECUTION_ENABLED=true` and a persisted Manager grant.
-Customer browser polling reads status; it does not execute the grant. The
-existing private relationship worker processes a ready atomic action without
-adding a provider phase. Customer sends and real payments remain disabled during
-verification. Preparing a draft itself creates no notification job. After building
+It is available in the local workspace or the explicitly enabled invited hosted
+runtime; the managed compatibility schema and authenticated staff binding are
+required in the latter. Browser polling reads status; it does not execute the
+grant. The private relationship worker processes a ready atomic action without
+adding a provider phase. The invited release uses a separate private execution
+Cron job, processing at most one ready grant per minute. An existing observer
+objective waits for its next saved check; reporting an issue does not move that
+check earlier. Staff can explicitly choose Check now when an immediate review
+is needed.
+
+Customer sends and real payments remain disabled during verification. Preparing
+a draft itself creates no notification job. For the local runtime, after building
 the production artifact, run it without resetting saved activity:
 
 ```sh
@@ -108,7 +117,10 @@ browser natural-wake snapshots, effect counts, layout measurements, screenshots
 and retained-production proof. Customer sends and real payments were disabled.
 The existing 179.92-second backup recording and separate presenter script remain
 intact; the recording covers the core product story rather than this new agent
-extension. Hosted operation and weeks of real customer outcomes remain unverified.
+extension. This C51 record did not verify hosted operation or weeks of real
+customer outcomes. The subsequent hosted evidence is recorded separately in
+[the hosted runbook](33_HOSTED_MVP.md); fictional cases do not establish customer
+retention lift or weeks of operation.
 
 Reproduce the provider-free verifier with local PostgreSQL on port 54329:
 
