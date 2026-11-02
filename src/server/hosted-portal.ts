@@ -16,11 +16,13 @@ import { listWorkflowJobs } from './workflow-jobs';
 import { consentInput, orderInput, id, idempotencyKey } from './validation';
 import { rpc } from './db';
 import type { DemoPurchaseConsent, PortalOrderResult } from '../contracts';
+import { getTelegramConnections, issueTelegramLink, confirmTelegramLink, changeTelegramContact, telegramBrowserCookie, telegramIssueInput, telegramConfirmInput, telegramPurposeInput, telegramRevokeInput } from './notifications/telegram-contacts';
 
 // Hosted customers use their verified Auth binding. This adapter never creates a persona.
-export function hostedPortal(request: Request, path: string[]) {
+export async function hostedPortal(request: Request, path: string[]) {
   let status = 200;
-  return handle(request, async principal => {
+  let telegramCookie: string | undefined;
+  const response = await handle(request, async principal => {
     if (!isSupabaseAuthMode() || !hostedPilotEnabled()) throw new AppError('NOT_CONFIGURED', 'The invited hosted storefront is disabled.');
     if (!principal.customerId || principal.actorId !== principal.customerId) throw new AppError('UNAUTHORIZED', 'An owned customer session is required.');
     const customerId = principal.customerId;
@@ -44,11 +46,18 @@ export function hostedPortal(request: Request, path: string[]) {
         case 'fulfillment-approvals': return listFulfillmentApprovals(principal, customerId);
         case 'recovery-offers': return getPortalRecoveryOffers(principal, customerId);
         case 'skincare/context': return getSkincareContext(principal, customerId);
+        case 'telegram': return getTelegramConnections(request, principal, customerId);
         case 'order-requests': return getPortalOrderOutcome(principal, id.parse(query.get('productId')), idempotencyKey.parse(query.get('orderKey')));
         case 'workflow-jobs': return listWorkflowJobs(principal, { customerId, orderId: z.uuid().parse(query.get('orderId')) });
       }
     } else if (request.method === 'POST') {
       switch (route) {
+        case 'telegram/links': {
+          const input = await body(request, telegramIssueInput.extend({ customerId: id.optional() }).strict()); own(input.customerId);
+          const binding = telegramBrowserCookie(request);
+          const result = await issueTelegramLink(principal, { ...input, customerId }, binding); telegramCookie = binding.setCookie;
+          return result;
+        }
         case 'consents': {
           const input = await body(request, consentInput.extend({ customerId: id.optional() }).strict()); own(input.customerId);
           return rpc<DemoPurchaseConsent>('ambassadors_consent', { p_org: principal.orgId, p_actor: principal.actorId, p_payload: { ...input, customerId } });
@@ -81,8 +90,19 @@ export function hostedPortal(request: Request, path: string[]) {
         const input = await body(request, recoveryConsentInput.extend({ customerId: id.optional() }).strict()); own(input.customerId);
         return createRecoveryOfferConsent(principal, z.uuid().parse(path[1]), { ...input, customerId });
       }
+      if (path.length === 4 && path[0] === 'telegram' && path[1] === 'links' && path[3] === 'confirm') {
+        const input = await body(request, telegramConfirmInput.extend({ customerId: id.optional() }).strict()); own(input.customerId);
+        return confirmTelegramLink(request, principal, path[2], { ...input, customerId });
+      }
+      if (path.length === 4 && path[0] === 'telegram' && path[1] === 'contacts' && ['purpose', 'revoke'].includes(path[3])) {
+        const action = path[3] as 'purpose' | 'revoke';
+        const input = await body(request, (action === 'purpose' ? telegramPurposeInput : telegramRevokeInput).extend({ customerId: id.optional() }).strict()); own(input.customerId);
+        return changeTelegramContact(request, principal, path[2], action, { ...input, customerId });
+      }
     }
     if (path[0] === 'telegram') throw new AppError('NOT_CONFIGURED', 'Hosted Telegram onboarding and delivery are not enabled.');
     throw new AppError('NOT_FOUND', 'Storefront endpoint not found.');
   }, { role: 'customer', mutation: request.method !== 'GET', successStatus: () => status });
+  if (response.ok && telegramCookie) response.headers.append('Set-Cookie', telegramCookie);
+  return response;
 }

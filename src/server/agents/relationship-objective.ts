@@ -5,6 +5,7 @@ import type { RelationshipObjectiveCommand, RelationshipObjectiveMutation, Relat
 import type { Principal } from '../auth';
 import { isDbConfigured, rpc } from '../db';
 import { AppError } from '../errors';
+import { consumeHostedWorkerWake } from '../hosted-worker-wake';
 import { readBodyText } from '../http';
 import { id, idempotencyKey } from '../validation';
 import { getRelationshipExecution, processNextRelationshipExecution, relationshipExecutionEnabled } from './relationship-execution';
@@ -113,6 +114,8 @@ export async function commandRelationshipObjective(principal: Principal, custome
 }
 
 export async function runRelationshipObjectiveTick(request: Request): Promise<{ processed: boolean; objectiveId?: string; state?: string }> {
+  const wake = await consumeHostedWorkerWake(request, 'relationship');
+  if (wake === false) return { processed: false };
   const origin = process.env.AMBASSADORS_APP_ORIGIN;
   let expected: URL;
   try { expected = new URL(origin || ''); } catch { throw new AppError('UNAUTHORIZED', 'The relationship worker origin is unavailable.'); }
@@ -135,15 +138,15 @@ export async function runRelationshipObjectiveTick(request: Request): Promise<{ 
     && (!request.headers.has('x-forwarded-host') || request.headers.get('x-forwarded-host') === expected.host)
     && (!request.headers.has('x-forwarded-proto') || request.headers.get('x-forwarded-proto') === 'https')
     && !request.headers.has('cookie') && !request.headers.has('origin');
-  if ((!localTransport && !hostedTransport) || process.env.AMBASSADORS_RELATIONSHIP_AGENT_ENABLED !== 'true' || !tokenMatches
-    || expected.username || expected.password || expected.pathname !== '/' || expected.search || expected.hash) {
+  if (wake !== true && ((!localTransport && !hostedTransport) || process.env.AMBASSADORS_RELATIONSHIP_AGENT_ENABLED !== 'true' || !tokenMatches
+    || expected.username || expected.password || expected.pathname !== '/' || expected.search || expected.hash)) {
     throw new AppError('UNAUTHORIZED', 'The private relationship worker credential and configured origin are required.');
   }
   if (url.search) throw new AppError('INVALID_INPUT', 'The relationship worker does not accept a body or query.');
   // Next may represent an empty POST as a non-null stream. Permit zero bytes only.
-  if (request.body !== null) await readBodyText(request, 0);
+  if (wake !== true && request.body !== null) await readBodyText(request, 0);
   if (!isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Relationship observation requires the configured database.');
-  if (hosted) await assertHostedRuntimeReady();
+  if (hosted && wake !== true) await assertHostedRuntimeReady();
   // A bounded atomic execution slot precedes provider work, so it cannot starve behind early returns.
   const execution = await processNextRelationshipExecution();
   const pending = await processNextRelationshipPlanningAttempt();

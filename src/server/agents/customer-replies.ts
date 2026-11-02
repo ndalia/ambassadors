@@ -4,6 +4,7 @@ import type { Principal } from '../auth';
 import { isDbConfigured, ORG_ID, rpc } from '../db';
 import { AppError } from '../errors';
 import { idempotencyKey } from '../validation';
+import { hostedPilotEnabled } from '../runtime';
 
 export const customerReplyReviewInput = z.object({ status: z.enum(['reviewed', 'resolved']), notes: z.string().trim().min(10).max(2000),
   expectedVersion: z.number().int().positive(), idempotencyKey }).strict();
@@ -14,10 +15,10 @@ const intakeInput = z.object({ botDigest: z.string().regex(/^[a-f0-9]{64}$/), up
 export type CustomerReplyIntake = { botDigest: string; updateId: number; chatId: string; senderId: string; messageId: string; replyMessageId: string; replyFromBot: boolean; isPrivate: boolean; text: string };
 export type CustomerReplyIntakeResult = { disposition: 'accepted' | 'duplicate' | 'ignored'; replyId?: string; reason?: string };
 export function customerRepliesEnabled(): boolean {
-  return process.env.AMBASSADORS_CUSTOMER_REPLIES_ENABLED === 'true' && process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true';
+  return process.env.AMBASSADORS_CUSTOMER_REPLIES_ENABLED === 'true' && ((process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true') || hostedPilotEnabled());
 }
 function staff(principal: Principal, mutation = false): void {
-  if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'The customer reply inbox requires the local workspace.');
+  if (!isDbConfigured() || (!hostedPilotEnabled() && (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true'))) throw new AppError('NOT_CONFIGURED', 'The customer reply inbox requires the configured workspace.');
   if (!principal || principal.orgId !== ORG_ID || !['operator', 'manager'].includes(principal.role) || (mutation && principal.role !== 'operator')) {
     throw new AppError('UNAUTHORIZED', mutation ? 'An operator must review customer replies.' : 'A staff session is required.');
   }

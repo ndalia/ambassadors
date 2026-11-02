@@ -15,7 +15,7 @@ type Review = { id: string; status: 'reviewed' | 'resolved'; notes: string; expe
 const sourceNames: Record<CustomerReply['source']['kind'], string> = { recommendation: 'Personal recommendation', product_card: 'Product card', order_confirmation: 'Order confirmation', recovery_offer: 'Shipment recovery offer', shipment_delay_update: 'Shipment delay update', operator_reply: 'Operator response', merchant_order_confirmation: 'Merchant purchase confirmation', merchant_shipment_delay_update: 'Merchant shipment update' };
 
 export function CustomerRepliesInbox({ requestedReplyId, contextOperations, updateContextOperation }: { requestedReplyId?: string; contextOperations: Record<string, ReplyContextOperation | undefined>; updateContextOperation: (key: string, update: ReplyContextOperationUpdate) => void }) {
-  const { persona, selectedCustomerId, customers, selectCustomer } = useDemoSession();
+  const { authMode, persona, selectedCustomerId, customers, selectCustomer } = useDemoSession();
   const router = useRouter();
   const [replies, setReplies] = useState<CustomerReply[]>([]);
   const [contextReplyId, setContextReplyId] = useState<string | null>(null);
@@ -106,7 +106,7 @@ export function CustomerRepliesInbox({ requestedReplyId, contextOperations, upda
   const notesReady = selected && (notes[selected.id] ?? '').trim().length >= 10 && (notes[selected.id] ?? '').trim().length <= 2000;
   return <>
     <PageTitle eyebrow="CUSTOMER REPLIES" title="Hear what happens next." description="Read customer replies in the context of the recommendation or order they answered. Review the response, then decide what should change." />
-    <p><a className="inline-link" href="/customer-replies/queue">View replies across all customers →</a></p>
+    {authMode !== 'supabase' && <p><a className="inline-link" href="/customer-replies/queue">View replies across all customers →</a></p>}
     {!isStaffPersona(persona) ? <p className="notice" role="status">Choose Operator or Manager under Role to view customer replies.</p> : available === false ? <p className={styles.empty}>Customer replies are not enabled in this workspace.</p> : <>
       <div className={styles.toolbar}><p>Telegram replies for <strong>{customerName}</strong></p><button className="button button-secondary" type="button" disabled={busy} onClick={() => void refresh()}><RefreshCw size={14} />Refresh replies</button></div>
       {error && <div className="error-banner" role="alert">{error}{conflict && <p>Refresh replies before making another review.</p>}</div>}{notice && <p className="success-text" role="status">{notice}</p>}
@@ -117,7 +117,7 @@ export function CustomerRepliesInbox({ requestedReplyId, contextOperations, upda
           {selected.reviewedAt && <div className={styles.audit}><strong>Last review · {selected.reviewedBy === 'operator_demo' ? 'Operator' : selected.reviewedBy}</strong><p>{selected.reviewNotes}</p><small>{new Date(selected.reviewedAt).toLocaleString()} · version {selected.version}</small></div>}
           {persona === 'operator_demo' && selected.status !== 'resolved' ? <form className={styles.form} onSubmit={(event) => { event.preventDefault(); void submit('reviewed'); }}><label>Operator review notes<textarea value={notes[selected.id] ?? ''} onChange={(event) => setNotes((drafts) => ({ ...drafts, [selected.id]: event.target.value }))} minLength={10} maxLength={2000} required disabled={!canReview} placeholder="Record what the customer needs and what you reviewed." /></label><small>Record the outcome here. No message will be sent.</small><div className={styles.actions}><button className="button button-secondary" type="submit" disabled={!canReview || !notesReady}>{busy ? 'Saving review…' : 'Mark reviewed'}</button><button className="button button-primary" type="button" disabled={!canReview || !notesReady} onClick={() => void submit('resolved')}>Resolve reply</button></div></form> : <p className="muted-small">{selected.status === 'resolved' ? 'This reply is resolved. Its message and review remain in the record.' : 'Read-only. Switch to Operator to record a review.'}</p>}
           {contextReplyId === selected.id && <ReplyContextPanel key={'context:' + scope + ':' + selected.id} reply={selected} customerId={selectedCustomerId} operation={contextOperations[replyContextKey(selectedCustomerId, selected.id)]} updateOperation={(update) => updateContextOperation(replyContextKey(selectedCustomerId, selected.id), update)} />}
-          <OperatorReplyComposer key={scope + ':' + selected.id} replyId={selected.id} customerId={selected.customerId} />
+          {authMode !== 'supabase' && <OperatorReplyComposer key={scope + ':' + selected.id} replyId={selected.id} customerId={selected.customerId} />}
         </section>}
       </div>}
     </>}

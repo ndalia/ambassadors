@@ -6,11 +6,12 @@ import CustomerRepliesPage from '../../src/app/(workspace)/customer-replies/page
 import { getCustomerReplies, reviewCustomerReply } from '../../src/lib/api-client';
 import type { CustomerReply } from '../../src/contracts';
 
-const session = vi.hoisted(() => ({ persona: 'operator_demo' as string | null, selectedCustomerId: 'maya', customers: [{ id: 'maya', name: 'Maya Chen' }, { id: 'alex', name: 'Alex Rivera' }], selectCustomer: vi.fn() }));
+const session = vi.hoisted(() => ({ authMode: 'local-demo', persona: 'operator_demo' as string | null, selectedCustomerId: 'maya', customers: [{ id: 'maya', name: 'Maya Chen' }, { id: 'alex', name: 'Alex Rivera' }], selectCustomer: vi.fn() }));
+const outbound = vi.hoisted(() => ({ mounted: vi.fn() }));
 const navigation = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('../../src/components/DemoSessionProvider', () => ({ useDemoSession: () => session }));
 vi.mock('next/navigation', () => ({ useRouter: () => navigation, useSearchParams: () => new URLSearchParams() }));
-vi.mock('../../src/components/OperatorReplyComposer', () => ({ OperatorReplyComposer: () => null }));
+vi.mock('../../src/components/OperatorReplyComposer', () => ({ OperatorReplyComposer: () => { outbound.mounted(); return createElement('button', null, 'LOCAL OUTBOUND REPLY'); } }));
 const reply: CustomerReply = { id: 'reply-1', customerId: 'maya', customerName: 'Maya Chen', text: 'I like this cream layer, but can you suggest a lighter fabric?', source: { kind: 'product_card', id: 'receipt-1', referenceId: 'task-1' }, status: 'open', version: 1, receivedAt: '2026-10-29T04:00:00Z', reviewNotes: null, reviewedBy: null, reviewedAt: null };
 const ok = (data: unknown) => new Response(JSON.stringify({ ok: true, data }), { headers: { 'Content-Type': 'application/json', 'x-data-mode': 'live_demo' } });
 const fail = (code: string, message: string) => new Response(JSON.stringify({ ok: false, error: { code, message } }), { status: 409, headers: { 'Content-Type': 'application/json' } });
@@ -21,7 +22,7 @@ async function click(label: string) { await act(async () => button(label).click(
 async function enterNotes(text: string) { await act(async () => { const area = container.querySelector('textarea')!; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, text); area.dispatchEvent(new Event('input', { bubbles: true })); }); }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); Object.defineProperty(document, 'hidden', { configurable: true, value: false });
-  session.persona = 'operator_demo'; session.selectedCustomerId = 'maya'; session.selectCustomer.mockResolvedValue(true); navigation.push.mockReset();
+  session.authMode = 'local-demo'; outbound.mounted.mockClear(); session.persona = 'operator_demo'; session.selectedCustomerId = 'maya'; session.selectCustomer.mockResolvedValue(true); navigation.push.mockReset();
   container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); session.selectCustomer.mockReset(); });
@@ -42,6 +43,7 @@ it('renders untrusted reply text safely and hands off exact customer context wit
   const clipboard = { writeText: vi.fn().mockResolvedValue(undefined) }; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard });
   await act(async () => root.render(createElement(CustomerRepliesPage)));
   expect(container.textContent).toContain(unsafeReply.text); expect(container.querySelector('img')).toBeNull();
+  expect(outbound.mounted).toHaveBeenCalled();
   expect(container.textContent).toContain('Product card'); expect(container.textContent).toContain('Receipt receipt-1');
   await click('Copy reply'); expect(clipboard.writeText).toHaveBeenCalledWith(unsafeReply.text);
   await click('Open customer context'); expect(session.selectCustomer).toHaveBeenCalledWith('maya'); expect(navigation.push).toHaveBeenCalledWith('/customers');
@@ -130,4 +132,19 @@ it.each([{ kind: 'shipment_delay_update', label: 'Shipment delay update', refere
   await act(async () => root.render(createElement(CustomerRepliesPage)));
   expect(container.textContent).toContain('In reply to · ' + label); expect(container.textContent).toContain('Receipt delay-delivery-1'); expect(container.textContent).toContain('Reference ' + referenceId); expect(container.textContent).not.toContain('Shipment recovery offer');
   expect(fetchMock.mock.calls.every((call) => call[1].method === 'GET')).toBe(true);
+});
+
+it('keeps hosted incoming review and shared context entry while never mounting outbound response actions', async () => {
+  session.authMode = 'supabase'; let current = reply;
+  const fetchMock = vi.fn().mockImplementation(async (path: string, input: RequestInit) => {
+    if (path === '/api/v1/customer-replies?customerId=maya') return ok({ replies: [current] });
+    if (path === '/api/v1/customer-replies/reply-1/review') { current = { ...current, status: 'reviewed', version: 2, reviewedBy: 'operator_demo', reviewedAt: '2026-11-02T00:00:00Z', reviewNotes: JSON.parse(input.body as string).notes }; return ok(current); }
+    throw new Error('Unexpected hosted inbox call ' + path);
+  }); vi.stubGlobal('fetch', fetchMock);
+  await act(async () => root.render(createElement(CustomerRepliesPage)));
+  expect(container.textContent).toContain(reply.text); expect(button('Use reply in customer context')).toBeDefined(); expect(outbound.mounted).not.toHaveBeenCalled();
+  expect(container.querySelector('a[href="/customer-replies/queue"]')).toBeNull();
+  await enterNotes('Reviewed the saved incoming customer message.'); await click('Mark reviewed');
+  expect(container.textContent).toContain('Reply reviewed. Your review is recorded.'); expect(button('Resolve reply')).toBeDefined(); expect(outbound.mounted).not.toHaveBeenCalled();
+  expect(fetchMock.mock.calls.some(([path]) => path.includes('/response') || path.includes('/agent/'))).toBe(false);
 });

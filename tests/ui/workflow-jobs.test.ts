@@ -82,3 +82,11 @@ it('distinguishes delay notices from recovery offers and preserves report proven
   expect(portal).toContain('Shipment delay update'); expect(portal).toContain('Queued'); expect(portal).not.toContain('Shipment recovery offer'); expect(portal).not.toContain('Message accepted');
   expect(workflowName('shipment_recovery_offer')).toBe('Shipment recovery offer'); expect(workflowName('purchase_confirmation')).toBe('Order confirmation'); expect(workflowName('personalized_followup')).toBe('Personalized follow-up');
 });
+
+it('uses safe hosted customer update states without internal reasons or execution steps', () => {
+  const jobs = (['queued', 'running', 'accepted', 'needs_attention', 'failed', 'skipped', 'cancelled'] as const).map((state, index) => ({ ...job, id: 'safe-' + index, state, reason: 'PRIVATE_CONTACT_BINDING_DIAGNOSTIC', step: 'reasoning' as const }));
+  const safe = renderToStaticMarkup(createElement(PortalWorkflowProgress, { jobs, safe: true }));
+  for (const label of ['Queued', 'Processing', 'Accepted by Telegram', 'Update outcome unconfirmed', 'Update not confirmed', 'No update sent', 'Update cancelled']) expect(safe).toContain(label);
+  expect(safe).not.toContain('PRIVATE_CONTACT'); expect(safe).not.toContain('Current step:');
+  expect(safe).toContain('does not confirm delivery or reading'); expect(safe).toContain('couldn’t confirm whether this update was sent');
+});

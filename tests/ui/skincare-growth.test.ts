@@ -48,6 +48,6 @@ it('selects any audience member for a preview and routes the engagement action t
   expect(Array.from(select.options).find(option => option.value === 'jordan')?.disabled).toBe(true);
 });
 
-it('keeps hosted recommendations visible without a customer impersonation or messaging action', async () => {
-  api.authMode = 'supabase'; await render(); expect(container.querySelector('[data-customer]')).toBeNull(); expect(container.querySelector('a[href^="/shop/"]')).toBeNull(); expect(container.textContent).toContain('Customer messaging is unavailable'); expect(container.querySelector('a[href="/customers/maya"]')).not.toBeNull(); expect(container.textContent).toContain('Cushion Lip Veil');
+it('offers the canonical hosted experience control without customer impersonation', async () => {
+  api.authMode = 'supabase'; await render(); expect(container.querySelector('[data-customer="maya"]')).not.toBeNull(); expect(container.querySelector('a[href^="/shop/"]')).toBeNull(); expect(container.textContent).not.toContain('Customer messaging is unavailable'); expect(container.querySelector('a[href="/customers/maya"]')).not.toBeNull(); expect(container.textContent).toContain('Cushion Lip Veil');
 });
