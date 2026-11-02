@@ -3208,3 +3208,20 @@ single-tenant identity boundary, managed migration strategy and worker authority
 are specified in [33_HOSTED_MVP.md](33_HOSTED_MVP.md). Existing local commerce,
 approval, receipt and portal DTOs remain compatible. Hosted storefront authority
 comes from the verified customer session, never from URL or body identity.
+
+## ADR C54 — Hosted bounded models and Telegram
+
+Integrator-approved 2026-11-01. The rollout in
+[34_HOSTED_MODELS_TELEGRAM.md](34_HOSTED_MODELS_TELEGRAM.md) adds two fixed-purpose
+HTTPS worker queues, verified customer-owned Telegram connections, a durable
+webhook inbox, and receipt-backed outbound delivery. Existing public auth,
+Telegram connection, customer experience and workflow DTOs stay compatible.
+The C49 model policy and C51 execution authority are unchanged. Hosted brand
+messages use shared canonical customer/business context; enabling transport does
+not grant staff access to customer-private agent memory or enable legacy model
+reasoning. New private SQL contracts and migrations are service-only and default
+off. No provider is called by a database transaction or webhook acknowledgement.
+Hosted scheduling uses the additive single-use wake ledger specified there;
+the original bearer dispatcher remains disabled because managed pg_net queues
+cannot provide the required credential confidentiality. Existing manual worker
+bearers remain server-only.

@@ -98,7 +98,8 @@ it('keeps hosted care actions available while hiding excluded messaging and work
   expect(container.querySelector('a[href="/workflows#worker-health"]')).toBeNull();
   expect(container.textContent).not.toContain('Completed A2A exchanges');
   expect(Array.from(container.querySelectorAll('button')).some(item => item.textContent === 'Review response')).toBe(false);
-  expect(Array.from(container.querySelectorAll('button')).some(item => item.textContent === 'Open reply')).toBe(false);
+  expect(Array.from(container.querySelectorAll('button')).some(item => item.textContent === 'Open reply')).toBe(true);
+  await click('Open reply'); expect(navigation.push).toHaveBeenLastCalledWith('/customer-replies?customerId=maya&replyId=reply-2');
   await click('Review offer'); expect(navigation.push).toHaveBeenLastCalledWith('/approvals');
   await click('Open case'); expect(navigation.push).toHaveBeenLastCalledWith('/operator?caseId=case-1');
 });

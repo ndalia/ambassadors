@@ -33,6 +33,17 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe('reply-linked context HTTP and service boundary', () => {
+  it('permits hosted shared-context review with Operator CAS and keeps Manager/customer writes denied', async () => {
+    vi.stubEnv('AMBASSADORS_AUTH_MODE', 'supabase'); vi.stubEnv('AMBASSADORS_HOSTED_PILOT_ENABLED', 'true'); vi.stubEnv('AMBASSADORS_APP_ORIGIN', 'https://invited.example.test');
+    expect((await getCustomerReplyContext(principal, replyId)).canApply).toBe(true);
+    expect((await applyCustomerReplyContext(principal, replyId, input)).contextRevision).toBe(4);
+    expect(m.rpc).toHaveBeenLastCalledWith('ambassadors_local_reply_context_apply', expect.objectContaining({ p_actor: 'operator_demo', p_reply: replyId, p_expected_reply_version: 2, p_expected_context_revision: 3, p_patch: normalized, p_enabled: true }));
+    m.rpc.mockClear();
+    await expect(applyCustomerReplyContext({ ...principal, actorId: 'manager_demo', role: 'manager' }, replyId, input)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    await expect(applyCustomerReplyContext({ ...principal, actorId: 'maya', customerId: 'maya', role: 'customer' }, replyId, input)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    await expect(getCustomerReplyContext({ ...principal, orgId: 'foreign' as 'northline' }, replyId)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    expect(m.rpc).not.toHaveBeenCalled();
+  });
   it('normalizes the five allowed fields and derives actor/source scope without any transport configuration', async () => {
     const response = await POST(request(input), context); expect(response.status).toBe(200);
     expect(m.rpc).toHaveBeenCalledExactlyOnceWith('ambassadors_local_reply_context_apply', {

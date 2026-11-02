@@ -9,6 +9,8 @@ import * as agents from './agents/customer-agent';
 import { generateTaskReasoning, getOptionalTaskReasoning } from './agents/task-reasoning';
 import { createLocalOutreachTelegramService } from './notifications/local-outreach-telegram';
 import { resolveTelegramContact } from './notifications/telegram-contacts';
+import { hostedPilotEnabled } from './runtime';
+import { enqueueHostedTelegramExperience, getHostedTelegramExperience, listHostedTelegramExperiences } from './notifications/hosted-telegram';
 
 export const customerExperienceInput = z.object({ customerId: id, idempotencyKey, expectedActorId: z.enum(['operator_demo', 'manager_demo']) }).strict();
 const timestamp = z.string().datetime({ offset: true });
@@ -35,12 +37,13 @@ function verify<T>(schema: z.ZodType<T>, value: unknown): T {
   return parsed.data;
 }
 function access(principal: Principal) {
-  if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Customer experiences require the local workspace.');
+  if (!hostedPilotEnabled() && (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured())) throw new AppError('NOT_CONFIGURED', 'Customer experiences require the configured workspace.');
   if (!principal || principal.orgId !== ORG_ID || !['operator', 'manager'].includes(principal.role)) throw new AppError('UNAUTHORIZED', 'A staff session is required.');
 }
 export async function enqueueCustomerExperience(request: Request, principal: Principal, input: z.infer<typeof customerExperienceInput>): Promise<CustomerExperience> {
   access(principal); const parsed = customerExperienceInput.parse(input);
   if (parsed.expectedActorId !== principal.actorId) throw new AppError('UNAUTHORIZED', 'The signed-in role changed. Switch away and back to the original role, then recover this experience.', { reason: 'WORKSPACE_ACTOR_CHANGED' });
+  if (hostedPilotEnabled()) return verify(commandSchema, await enqueueHostedTelegramExperience(principal, parsed));
   const status = createLocalOutreachTelegramService().getStatus(request); const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   let raw: unknown;
   try {
@@ -62,6 +65,7 @@ export async function enqueueCustomerExperience(request: Request, principal: Pri
 }
 export async function listCustomerExperiences(principal: Principal, customerId?: string): Promise<CustomerExperienceList> {
   access(principal); const customer = customerId === undefined ? null : id.parse(customerId);
+  if (hostedPilotEnabled()) return verify(listSchema, await listHostedTelegramExperiences(principal, customer ?? undefined));
   const result = verify(listSchema, await rpc('ambassadors_local_customer_experience_list', { p_org: ORG_ID, p_actor: principal.actorId, p_customer: customer }));
   if (result.customerId !== customer || result.commands.length > result.total || new Set(result.commands.map(row => row.id)).size !== result.commands.length
     || result.commands.some(row => customer !== null && row.customerId !== customer)) throw new AppError('INTERNAL_ERROR', 'The customer experience list could not be verified.');
@@ -69,6 +73,7 @@ export async function listCustomerExperiences(principal: Principal, customerId?:
 }
 export async function getCustomerExperience(principal: Principal, commandId: string): Promise<CustomerExperience> {
   access(principal); const command = z.uuid().parse(commandId);
+  if (hostedPilotEnabled()) return verify(commandSchema, await getHostedTelegramExperience(principal, command));
   const result = verify(commandSchema, await rpc('ambassadors_local_customer_experience_get', { p_org: ORG_ID, p_actor: principal.actorId, p_id: command }));
   if (result.id !== command) throw new AppError('INTERNAL_ERROR', 'The customer experience identity could not be verified.');
   return result;

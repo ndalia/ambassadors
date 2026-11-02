@@ -18,7 +18,7 @@ vi.mock('../../src/components/PortalRecoveryOffers', () => ({ PortalRecoveryOffe
 vi.mock('../../src/components/PortalFulfillmentApprovals', () => ({ PortalFulfillmentApprovals: () => null }));
 vi.mock('../../src/components/PortalOrderHistory', () => ({ PortalOrderHistory: () => null }));
 vi.mock('../../src/components/PortalOrderRequests', () => ({ PortalOrderRequests: () => null }));
-vi.mock('../../src/components/TelegramConnectionPanel', () => ({ TelegramConnectionPanel: () => createElement('p', null, 'LOCAL TELEGRAM CONTROL') }));
+vi.mock('../../src/components/TelegramConnectionPanel', () => ({ TelegramConnectionPanel: () => null }));
 vi.mock('../../src/components/PortalWorkflowStatus', () => ({ PortalWorkflowStatus: () => { messaging.workflow(); return createElement('section', { 'aria-label': 'Order follow-through' }, 'INTERNAL TELEGRAM POLICY DETAIL'); } }));
 vi.mock('../../src/components/RecommendationFeedback', () => ({ PortalRecommendationFeedback: () => null, FeedbackProductActions: () => null }));
 vi.mock('../../src/lib/client/use-portal-availability', () => ({ usePortalAvailability: () => ({ loading: false, error: null, snapshot: { products: [] }, refresh: vi.fn() }) }));

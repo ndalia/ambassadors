@@ -7,6 +7,7 @@ import { getCustomer } from './repositories/reads';
 import * as agents from './agents/customer-agent';
 import { generateTaskReasoning, getOptionalTaskReasoning } from './agents/task-reasoning';
 import { createLocalOutreachTelegramService } from './notifications/local-outreach-telegram';
+import { hostedPilotEnabled } from './runtime';
 import { sendRecoveryOfferTelegram } from './notifications/recovery-offer-telegram';
 import { sendShipmentDelayTelegram } from './notifications/shipment-delay-telegram';
 import { resolveTelegramContact } from './notifications/telegram-contacts';
@@ -40,6 +41,9 @@ function access(principal: Principal): void {
 export function listWorkflowJobs(principal: Principal, filters: { customerId?: string; orderId?: string; state?: WorkflowJobState; limit?: number } = {}): Promise<WorkflowJobList> {
   access(principal);
   if (principal.role === 'customer' && filters.customerId && filters.customerId !== principal.customerId) throw new AppError('UNAUTHORIZED', 'The job list belongs to another customer.');
+  if (hostedPilotEnabled()) return rpc<WorkflowJobList>('ambassadors_hosted_telegram_workflow_jobs', { p_org: ORG_ID, p_actor: principal.actorId,
+    p_customer: principal.role === 'customer' ? principal.customerId : filters.customerId ?? null, p_order: filters.orderId ?? null })
+    .then(result => ({ jobs: result.jobs.filter(job => filters.state === undefined || job.state === filters.state).slice(0, filters.limit ?? 50) }));
   return rpc('ambassadors_local_workflow_jobs_list', { p_org: ORG_ID, p_actor: principal.actorId,
     p_customer: principal.role === 'customer' ? principal.customerId : filters.customerId ?? null,
     p_order: filters.orderId ?? null, p_state: filters.state ?? null, p_limit: filters.limit ?? 50 });

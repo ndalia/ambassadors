@@ -3,13 +3,10 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import type { ReplyContextOperation, ReplyContextOperationUpdate } from '@/components/ReplyContextPanel';
-import { HostedFeatureNotice } from '@/components/HostedFeatureNotice';
 import { CustomerRepliesInbox } from '@/components/CustomerRepliesInbox';
 import { useDemoSession } from '@/components/DemoSessionProvider';
 
 export default function CustomerRepliesPage() {
-  const { authMode } = useDemoSession();
-  if (authMode === 'supabase') return <HostedFeatureNotice title="Customer replies" />;
   return <Suspense fallback={<p className="loading-state" role="status">Opening customer replies…</p>}><CustomerRepliesEntry /></Suspense>;
 }
 

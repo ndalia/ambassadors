@@ -65,6 +65,29 @@ describe('hosted customer-owned storefront adapter', () => {
     expect(response.status).toBe(403); expect(m.preference).not.toHaveBeenCalled();
     expect((await hostedPortal(request('telegram'), ['telegram'])).status).toBe(503);
   });
+  it('reuses owned Telegram linking with a Secure hosted-path cookie and same-browser confirmation', async () => {
+    vi.stubEnv('AMBASSADORS_HOSTED_TELEGRAM_ENABLED', 'true'); vi.stubEnv('TELEGRAM_BOT_TOKEN', '12345678:' + 'a'.repeat(32)); vi.stubEnv('TELEGRAM_BOT_USERNAME', 'fixture_bot');
+    vi.stubEnv('AMBASSADORS_HOSTED_TELEGRAM_WEBHOOK_SECRET', 'h'.repeat(40)); vi.stubEnv('AMBASSADORS_HOSTED_TELEGRAM_WORKER_TOKEN', 'w'.repeat(40));
+    const linkId = '11111111-1111-4111-8111-111111111111';
+    m.rpc.mockImplementation(async (name: string) => name.endsWith('_link_issue') ? { id: linkId, customerId: 'maya', state: 'waiting_for_telegram', expiresAt: new Date(Date.now() + 600000).toISOString() }
+      : name.includes('telegram_contact_') || name.endsWith('_link_confirm') ? { customerId: 'maya', contact: null } : { version: 'invited-mvp-v1', ready: true, missing: [] });
+    expect((await hostedPortal(request('telegram?customerId=maya'), ['telegram'])).status).toBe(200);
+    const response = await hostedPortal(request('telegram/links', { customerId: 'maya', purpose: 'transactional_and_proactive', expectedContactRevision: null, idempotencyKey: 'hosted-link-issue' }), ['telegram', 'links']);
+    expect(response.status).toBe(200); const cookie = response.headers.get('set-cookie')!;
+    expect(cookie).toContain('Path=/api/v1/portal/telegram'); expect(cookie).toContain('Secure'); expect(cookie).toContain('HttpOnly; SameSite=Strict');
+    const input = { customerId: 'maya', expectedContactRevision: null, idempotencyKey: 'hosted-link-confirm' };
+    expect((await hostedPortal(request(`telegram/links/${linkId}/confirm`, input), ['telegram', 'links', linkId, 'confirm'])).status).toBe(403);
+    const bound = request(`telegram/links/${linkId}/confirm`, input); bound.headers.set('cookie', cookie.split(';', 1)[0]);
+    expect((await hostedPortal(bound, ['telegram', 'links', linkId, 'confirm'])).status).toBe(200);
+    expect(m.rpc).toHaveBeenLastCalledWith('ambassadors_local_telegram_link_confirm', expect.objectContaining({ p_actor: 'maya', p_expected_revision: null }));
+    for (const action of ['purpose', 'revoke']) {
+      const body = { customerId: 'jordan', expectedRevision: 1, idempotencyKey: 'hosted-link-' + action, ...(action === 'purpose' ? { purpose: 'transactional' } : {}) };
+      expect((await hostedPortal(request(`telegram/contacts/${linkId}/${action}`, body), ['telegram', 'contacts', linkId, action])).status).toBe(403);
+    }
+    vi.stubEnv('AMBASSADORS_HOSTED_TELEGRAM_ENABLED', 'false');
+    expect((await hostedPortal(request('telegram?customerId=maya'), ['telegram'])).status).toBe(503);
+    expect((await hostedPortal(request(`telegram/contacts/${linkId}/revoke`, { customerId: 'maya', expectedRevision: 1, idempotencyKey: 'hosted-revoke-off' }), ['telegram', 'contacts', linkId, 'revoke'])).status).toBe(503);
+  });
 });
 
 describe('invited pilot excluded external capabilities', () => {

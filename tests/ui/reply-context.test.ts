@@ -4,9 +4,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import CustomerRepliesPage from '../../src/app/(workspace)/customer-replies/page';
 import { applyCustomerReplyContext, getCustomerReplyContext } from '../../src/lib/api-client';
-import type { CustomerReply, CustomerReplyContextReceipt, CustomerReplyContextWorkspace } from '../../src/contracts';
+import type { Customer, CustomerReply, CustomerReplyContextReceipt, CustomerReplyContextWorkspace } from '../../src/contracts';
 
-const session = vi.hoisted(() => ({ persona: 'operator_demo' as string | null, selectedCustomerId: 'maya', customers: [{ id: 'maya', name: 'Maya Chen' }, { id: 'alex', name: 'Alex Rivera' }], selectCustomer: vi.fn(), refreshCustomers: vi.fn() }));
+const session = vi.hoisted(() => ({ authMode: 'local-demo', persona: 'operator_demo' as string | null, selectedCustomerId: 'maya', customers: [{ id: 'maya', name: 'Maya Chen' }, { id: 'alex', name: 'Alex Rivera' }] as Pick<Customer, 'id' | 'name' | 'beauty'>[], selectCustomer: vi.fn(), refreshCustomers: vi.fn() }));
 vi.mock('../../src/components/DemoSessionProvider', () => ({ useDemoSession: () => session }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 vi.mock('../../src/components/OperatorReplyComposer', () => ({ OperatorReplyComposer: () => null }));
@@ -53,10 +53,11 @@ function input(label: string) { return Array.from(panel().querySelectorAll('labe
 async function edit(label: string, value: string) { await act(async () => { const node = input(label); Object.getOwnPropertyDescriptor(node instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value')!.set!.call(node, value); node.dispatchEvent(new Event('input', { bubbles: true })); }); }
 async function review() { await act(async () => panel().querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()); }
 const posts = () => fetchMock.mock.calls.filter(([path, init]) => path.includes('/context') && init.method === 'POST');
-beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); session.persona = 'operator_demo'; session.selectedCustomerId = 'maya'; session.refreshCustomers.mockReset().mockResolvedValue(undefined); current = { maya: structuredClone(initial), alex: { ...structuredClone(initial), preferredStyles: ['relaxed'], revision: 8 } }; receipts = {}; fetchMock.mockReset().mockImplementation(defaultFetch); vi.stubGlobal('fetch', fetchMock); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); });
+beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); session.customers = [{ id: 'maya', name: 'Maya Chen' }, { id: 'alex', name: 'Alex Rivera' }]; session.authMode = 'local-demo'; session.persona = 'operator_demo'; session.selectedCustomerId = 'maya'; session.refreshCustomers.mockReset().mockResolvedValue(undefined); current = { maya: structuredClone(initial), alex: { ...structuredClone(initial), preferredStyles: ['relaxed'], revision: 8 } }; receipts = {}; fetchMock.mockReset().mockImplementation(defaultFetch); vi.stubGlobal('fetch', fetchMock); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-it('opens only on demand, renders immutable evidence safely, and applies only explicit reviewed field changes', async () => {
+it.each(['local-demo', 'supabase'])('applies only explicit reviewed field changes from immutable evidence in %s mode', async authMode => {
+  session.authMode = authMode;
   await render(); expect(fetchMock.mock.calls.some(([path]) => path.includes('/context'))).toBe(false);
   await open(); expect(panel().textContent).toContain(reply.text); expect(panel().querySelector('script')).toBeNull();
   expect(input('Proposed context notes').value).toBe(initial.notes); expect(button('Apply context changes').disabled).toBe(true);
@@ -179,4 +180,16 @@ it('encodes source IDs and uses only the frozen POST body', async () => {
   fetchMock.mockImplementation(async (_path: string, init: RequestInit) => init.method === 'POST' ? ok({ id: 'r', replyId: 'source/one', replyVersion: 2, customerId: 'maya', previousContextRevision: 4, contextRevision: 5, patch: { size: 'L' }, previousValues: { size: 'M' }, appliedFields: ['size'], appliedBy: 'operator_demo', appliedAt: '' }) : ok({ ...workspace(), replyId: 'source/one' }));
   await getCustomerReplyContext('source/one'); const command = { expectedReplyVersion: 2, expectedContextRevision: 4, patch: { size: 'L' }, idempotencyKey: 'original-context-key' }; await applyCustomerReplyContext('source/one', command);
   expect(fetchMock.mock.calls.every(([path]) => path === '/api/v1/customer-replies/source%2Fone/context')).toBe(true); expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual(command);
+});
+
+it('uses saved skincare identity to show only notes and budget without changing hidden apparel values', async () => {
+  session.authMode = 'supabase'; session.customers[0].beauty = { routineInterests: ['hydration'], productPreferences: ['lightweight'], vipEarlyAccess: true, source: 'Canonical profile', updatedAt: '2026-11-01T20:00:00Z' };
+  current.maya.preferredStyles = ['MIXED_CASE'];
+  await render(); await open();
+  for (const label of ['Proposed styles', 'Proposed colors', 'Proposed size', 'Preferred styles', 'Preferred colors']) expect(panel().textContent).not.toContain(label);
+  expect(input('Proposed budget ($)')).toBeDefined(); expect(input('Proposed context notes')).toBeDefined();
+  await edit('Proposed budget ($)', '100.00'); await edit('Proposed context notes', 'Customer prefers a simple, lightweight routine.'); await review(); await click('Apply context changes');
+  expect(JSON.parse(posts()[0][1].body).patch).toEqual({ budgetCents: 10000, notes: 'Customer prefers a simple, lightweight routine.' });
+  expect(current.maya.preferredStyles).toEqual(['MIXED_CASE']); expect(current.maya.size).toBe('M');
+  expect(panel().textContent).not.toContain('Customer-confirmed styles and colors');
 });

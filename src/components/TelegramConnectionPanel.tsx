@@ -26,7 +26,9 @@ export function telegramConnectionActionKey(keys: Map<string, string>, scope: st
 const purposeLabel = (purpose: TelegramContactPurpose) => purpose === 'transactional' ? 'Order updates only' : 'Order updates and personal recommendations';
 const purposeOptions = <><option value="transactional">Order updates only</option><option value="transactional_and_proactive">Order updates and personal recommendations</option></>;
 
-export function TelegramConnectionPanel({ customerId }: { customerId: string }) {
+export function TelegramConnectionPanel({ customerId, onAvailability }: { customerId: string; onAvailability?: (available: boolean) => void }) {
+  const [available, setAvailable] = useState<boolean | null>(null);
+  const availabilityCallback = useRef(onAvailability); availabilityCallback.current = onAvailability;
   const [workspace, setWorkspace] = useState<TelegramConnectionWorkspace | null>(null);
   const [issueAttempted, setIssueAttempted] = useState(false);
   const [issueFailed, setIssueFailed] = useState(false);
@@ -57,11 +59,14 @@ export function TelegramConnectionPanel({ customerId }: { customerId: string }) 
     inFlight.current = request;
     try {
       const value = await getPortalTelegramConnection(customerId);
-      if (alive.current && activeCustomer.current === customerId && request === sequence.current) { applyWorkspace(value); setNow(Date.now()); setReadError(null); }
+      if (alive.current && activeCustomer.current === customerId && request === sequence.current) { applyWorkspace(value); setNow(Date.now()); setReadError(null); setAvailable(true); availabilityCallback.current?.(true); }
     } catch (reason) {
       if (alive.current && activeCustomer.current === customerId && request === sequence.current) {
-        setReadError(errorMessage(reason));
-        if (reason instanceof ApiError && reason.code === 'UNAUTHORIZED') automaticReadsBlocked.current = true;
+        const unavailable = reason instanceof ApiError && reason.code === 'NOT_CONFIGURED';
+        setReadError(unavailable ? 'Telegram connections are unavailable for this workspace.' : errorMessage(reason));
+        availabilityCallback.current?.(false);
+        if (unavailable) setAvailable(false);
+        if (reason instanceof ApiError && ['UNAUTHORIZED', 'NOT_CONFIGURED'].includes(reason.code)) automaticReadsBlocked.current = true;
       }
     }
     finally { if (inFlight.current === request) inFlight.current = null; }
@@ -86,7 +91,7 @@ export function TelegramConnectionPanel({ customerId }: { customerId: string }) 
   const revision = contact?.revision ?? null;
   const stage = telegramConnectionStage(workspace, memory?.id, now);
   async function act(action: 'issue' | 'confirm' | 'purpose' | 'revoke', fresh = false) {
-    if (!workspace || busyRef.current) return;
+    if (!workspace || busyRef.current || available !== true || readError) return;
     if (action === 'confirm' && (stage !== 'verified' || !pending)) return;
     if ((action === 'purpose' || action === 'revoke') && contact?.status !== 'active') return;
     const actor = customerId;
@@ -112,6 +117,7 @@ export function TelegramConnectionPanel({ customerId }: { customerId: string }) 
     } catch (reason) {
       if (!current()) return;
       if (action === 'issue') setIssueFailed(true);
+      if (reason instanceof ApiError && reason.code === 'NOT_CONFIGURED') { setAvailable(false); availabilityCallback.current?.(false); automaticReadsBlocked.current = true; setError('Telegram connections are unavailable for this workspace.'); return; }
       const details = reason instanceof ApiError && reason.details && typeof reason.details === 'object' ? reason.details as Record<string, unknown> : undefined;
       setError(reason instanceof ApiError && (reason.code === 'CREDENTIAL_ALREADY_ISSUED' || details?.reason === 'CREDENTIAL_ALREADY_ISSUED') ? 'This private link was already issued and cannot be shown again. Create a new link to continue.' : errorMessage(reason));
     } finally {
@@ -119,14 +125,15 @@ export function TelegramConnectionPanel({ customerId }: { customerId: string }) 
       if (current()) { setBusy(null); void refresh(); }
     }
   }
+  const actionBlocked = Boolean(busy || readError || available !== true);
   return <section className={styles.panel} aria-labelledby="telegram-connection-title">
     <header className={styles.header}><div><div className="shop-eyebrow">YOUR TELEGRAM CONNECTION</div><h2 id="telegram-connection-title">Keep the conversation close.</h2><p>Connect a private Telegram chat and choose what it can receive. Your message preferences below still apply.</p></div><button className={styles.refresh} type="button" disabled={Boolean(busy)} onClick={() => void refresh(true)}>Refresh connection</button></header>
     {!workspace && !readError && <p className={styles.hint} role="status">Loading your connection…</p>}
-    {workspace && <><div className={styles.contact}><strong>{contact?.status === 'active' ? contact.recipientLabel : 'Telegram disconnected'}</strong>{contact && <p>{contact.status === 'active' ? 'Connected · ' + purposeLabel(contact.purpose) : 'Disconnected'}</p>}{contact?.verifiedAt && <p>Verified {new Date(contact.verifiedAt).toLocaleDateString()}</p>}</div>
-      {contact?.status === 'active' && <div className={styles.controls}><label>Messages this chat can receive<select value={editPurpose} disabled={Boolean(busy)} onChange={(event) => setEditPurpose(event.target.value as TelegramContactPurpose)}>{purposeOptions}</select></label><button className={styles.button} type="button" disabled={Boolean(busy) || editPurpose === contact.purpose} onClick={() => void act('purpose')}>{busy === 'purpose' ? 'Saving…' : 'Save message choice'}</button><button className={styles.danger} type="button" disabled={Boolean(busy)} onClick={() => void act('revoke')}>{busy === 'revoke' ? 'Disconnecting…' : 'Disconnect Telegram'}</button></div>}
+    {available !== false && workspace && <><div className={styles.contact}><strong>{contact?.status === 'active' ? contact.recipientLabel : 'Telegram disconnected'}</strong>{contact && <p>{contact.status === 'active' ? 'Connected · ' + purposeLabel(contact.purpose) : 'Disconnected'}</p>}{contact?.verifiedAt && <p>Verified {new Date(contact.verifiedAt).toLocaleDateString()}</p>}</div>
+      {contact?.status === 'active' && <div className={styles.controls}><label>Messages this chat can receive<select value={editPurpose} disabled={actionBlocked} onChange={(event) => setEditPurpose(event.target.value as TelegramContactPurpose)}>{purposeOptions}</select></label><button className={styles.button} type="button" disabled={actionBlocked || editPurpose === contact.purpose} onClick={() => void act('purpose')}>{busy === 'purpose' ? 'Saving…' : 'Save message choice'}</button><button className={styles.danger} type="button" disabled={actionBlocked} onClick={() => void act('revoke')}>{busy === 'revoke' ? 'Disconnecting…' : 'Disconnect Telegram'}</button></div>}
       <div className={styles.pending}><h3>{pending ? stage === 'verified' ? 'Telegram verified. Finish here.' : stage === 'expired' ? 'This link has expired.' : 'Connect your private chat.' : contact?.status === 'active' ? 'Connect a different chat' : 'Connect Telegram'}</h3>
-        {pending && <><p className={styles.hint}>Messages for this chat: {purposeLabel(pending.purpose)} · expires {new Date(pending.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>{stage === 'waiting' && <><p className={styles.hint}>Open Telegram and press Start. Return here to finish connecting.</p><a className={styles.primary} href={memory?.url} target="_blank" rel="noopener noreferrer">Open Telegram</a><p className={styles.hint} role="status">Waiting for verification…</p></>}{stage === 'link_lost' && <p className={styles.hint}>The private link is only available when it is first created. Create a new link to open Telegram from this page.</p>}{stage === 'verified' && <><p className={styles.status}>Telegram proof received. This new chat is not connected until you confirm.</p><button className={styles.primary} type="button" disabled={Boolean(busy)} onClick={() => void act('confirm')}>{busy === 'confirm' ? 'Connecting…' : 'Finish connecting'}</button></>}</>}
-        <div className={styles.controls}><label>What would you like to receive?<select value={newPurpose} disabled={Boolean(busy)} onChange={(event) => setNewPurpose(event.target.value as TelegramContactPurpose)}>{purposeOptions}</select></label><button className={styles.button} type="button" disabled={Boolean(busy)} onClick={() => void act('issue', Boolean(pending) || issueAttempted)}>{busy === 'issue' ? 'Creating link…' : pending || issueAttempted ? 'Create a new link' : 'Create 10-minute link'}</button>{issueFailed && <button className={styles.button} type="button" disabled={Boolean(busy)} onClick={() => void act('issue')}>Retry previous request</button>}</div><p className={styles.hint}>Creating a link does not replace an active connection. Replacement happens only after verification and your confirmation.</p>
+        {pending && <><p className={styles.hint}>Messages for this chat: {purposeLabel(pending.purpose)} · expires {new Date(pending.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>{stage === 'waiting' && <><p className={styles.hint}>Open Telegram and press Start. Return here to finish connecting.</p><a className={styles.primary} href={memory?.url} target="_blank" rel="noopener noreferrer">Open Telegram</a><p className={styles.hint} role="status">Waiting for verification…</p></>}{stage === 'link_lost' && <p className={styles.hint}>The private link is only available when it is first created. Create a new link to open Telegram from this page.</p>}{stage === 'verified' && <><p className={styles.status}>Telegram proof received. This new chat is not connected until you confirm.</p><button className={styles.primary} type="button" disabled={actionBlocked} onClick={() => void act('confirm')}>{busy === 'confirm' ? 'Connecting…' : 'Finish connecting'}</button></>}</>}
+        <div className={styles.controls}><label>What would you like to receive?<select value={newPurpose} disabled={actionBlocked} onChange={(event) => setNewPurpose(event.target.value as TelegramContactPurpose)}>{purposeOptions}</select></label><button className={styles.button} type="button" disabled={actionBlocked} onClick={() => void act('issue', Boolean(pending) || issueAttempted)}>{busy === 'issue' ? 'Creating link…' : pending || issueAttempted ? 'Create a new link' : 'Create 10-minute link'}</button>{issueFailed && <button className={styles.button} type="button" disabled={actionBlocked} onClick={() => void act('issue')}>Retry previous request</button>}</div><p className={styles.hint}>Creating a link does not replace an active connection. Replacement happens only after verification and your confirmation.</p>
       </div></>}
     {readError && <p className={styles.error} role="alert">{readError}</p>}{notice && <p className={styles.status} role="status">{notice}</p>}{error && <p className={styles.error} role="alert">{error}</p>}
   </section>;

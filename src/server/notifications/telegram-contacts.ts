@@ -4,6 +4,7 @@ import type { TelegramContact, TelegramConnectionWorkspace, TelegramLinkIssue } 
 import type { Principal } from '../auth';
 import { rpc, ORG_ID } from '../db';
 import { AppError } from '../errors';
+import { hostedTelegramConfiguration } from './hosted-telegram-config';
 
 export const TELEGRAM_BROWSER_COOKIE = 'ambassadors_telegram_browser';
 const opaque = /^[A-Za-z0-9_-]{43}$/;
@@ -17,6 +18,7 @@ export const telegramRevokeInput = z.object({ customerId, expectedRevision: z.nu
 export const telegramPurposeInput = telegramRevokeInput.extend({ purpose }).strict();
 
 function local(): void {
+  if (process.env.AMBASSADORS_AUTH_MODE === 'supabase') { hostedTelegramConfiguration(); return; }
   if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true') throw new AppError('NOT_CONFIGURED', 'Telegram connections are available only in the local workspace.');
 }
 export function assertTelegramCustomer(principal: Principal, expectedCustomerId: string): string {
@@ -35,7 +37,8 @@ function browser(request: Request): string | null {
 export function telegramBrowserCookie(request: Request): { digest: string; setCookie?: string } {
   const current = browser(request);
   const token = current ?? randomBytes(32).toString('base64url');
-  return { digest: hash(token), ...(!current ? { setCookie: `${TELEGRAM_BROWSER_COOKIE}=${token}; Path=/api/portal/telegram; HttpOnly; SameSite=Strict; Max-Age=2592000` } : {}) };
+  const hosted = process.env.AMBASSADORS_AUTH_MODE === 'supabase';
+  return { digest: hash(token), ...(!current ? { setCookie: `${TELEGRAM_BROWSER_COOKIE}=${token}; Path=${hosted ? '/api/v1/portal/telegram' : '/api/portal/telegram'}; HttpOnly; SameSite=Strict; Max-Age=2592000${hosted ? '; Secure' : ''}` } : {}) };
 }
 function browserDigest(request: Request, required = false): string | null {
   const token = browser(request);
@@ -75,9 +78,11 @@ export function changeTelegramContact(request: Request, principal: Principal, id
 
 /** Internal transport-only destination; never return this object from a browser route. */
 export type ResolvedTelegramContact = TelegramContact & { customerId: string; botDigest: string; chatId: string };
-export function resolveTelegramContact(customer: string, intent: 'transactional' | 'proactive', expected?: { contactId: string; revision: number }): Promise<ResolvedTelegramContact | null> {
-  return rpc('ambassadors_local_telegram_contact_resolve', { p_org: ORG_ID, p_customer: customer, p_bot_digest: telegramBotDigest(), p_purpose: intent,
+export async function resolveTelegramContact(customer: string, intent: 'transactional' | 'proactive', expected?: { contactId: string; revision: number }): Promise<ResolvedTelegramContact | null> {
+  const contact = await rpc<ResolvedTelegramContact | null>('ambassadors_local_telegram_contact_resolve', { p_org: ORG_ID, p_customer: customer, p_bot_digest: telegramBotDigest(), p_purpose: intent,
     p_contact_id: expected?.contactId ?? null, p_revision: expected?.revision ?? null });
+  if (process.env.AMBASSADORS_AUTH_MODE === 'supabase' && contact && (contact.mode !== 'customer_linked' || !contact.verifiedAt)) return null;
+  return contact;
 }
 export async function verifyTelegramLinkProof(input: { botDigest: string; challenge: string; chatId: string; senderId: string; isPrivate: boolean }): Promise<{ verified: boolean }> {
   local();

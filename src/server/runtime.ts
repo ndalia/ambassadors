@@ -21,10 +21,27 @@ export async function assertHostedRuntimeReady(): Promise<void> {
     const valid = (value: string | undefined): value is string => Boolean(value && value.length >= 32 && !/\s/.test(value));
     if (!valid(cron) || !valid(worker) || cron === worker) throw new AppError('NOT_CONFIGURED', 'Distinct scoped hosted worker credentials are required.');
   }
+  if (process.env.AMBASSADORS_HOSTED_TELEGRAM_ENABLED === 'true') {
+    const worker = process.env.AMBASSADORS_HOSTED_TELEGRAM_WORKER_TOKEN;
+    const webhook = process.env.AMBASSADORS_HOSTED_TELEGRAM_WEBHOOK_SECRET;
+    const scoped = (value: string | undefined): value is string => Boolean(value && /^[A-Za-z0-9_-]{32,256}$/.test(value));
+    const other = [process.env.CRON_SECRET, process.env.AMBASSADORS_HOSTED_RELATIONSHIP_WORKER_TOKEN];
+    if (!scoped(worker) || !scoped(webhook) || worker === webhook || other.includes(worker) || other.includes(webhook)
+      || !/^[1-9][0-9]{4,19}:[A-Za-z0-9_-]{20,120}$/.test(process.env.TELEGRAM_BOT_TOKEN?.trim() || '')
+      || !/^[A-Za-z0-9_]{5,32}$/.test(process.env.TELEGRAM_BOT_USERNAME?.replace(/^@/, '') || '')) {
+      throw new AppError('NOT_CONFIGURED', 'The enabled hosted Telegram channel requires distinct scoped credentials and bot configuration.');
+    }
+  }
   if (process.env.AMBASSADORS_RELATIONSHIP_PLANNER_ENABLED === 'true' && !process.env.OPENAI_API_KEY?.trim()) throw new AppError('NOT_CONFIGURED', 'The enabled hosted planner requires its server provider configuration.');
   const result = await rpc<{ version: string; ready: boolean; missing: string[] }>('ambassadors_hosted_readiness', {});
   if (result?.version !== 'invited-mvp-v1' || result.ready !== true || !Array.isArray(result.missing) || result.missing.length) {
     throw new AppError('NOT_CONFIGURED', 'The hosted workspace schema or service permissions need attention.');
+  }
+  if (process.env.AMBASSADORS_HOSTED_TELEGRAM_ENABLED === 'true') {
+    const channel = await rpc<{ ready: boolean; missing: string[] }>('ambassadors_hosted_telegram_readiness', {});
+    if (channel?.ready !== true || !Array.isArray(channel.missing) || channel.missing.length) {
+      throw new AppError('NOT_CONFIGURED', 'The hosted Telegram schema or service permissions need attention.');
+    }
   }
 }
 

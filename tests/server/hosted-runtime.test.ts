@@ -6,12 +6,13 @@ import { runRelationshipObjectiveTick } from '../../src/server/agents/relationsh
 import { handle } from '../../src/server/http';
 import { GET as health } from '../../src/app/api/health/route';
 import { GET as authConfig } from '../../src/app/api/v1/auth/config/route';
+import { assertHostedRuntimeReady } from '../../src/server/runtime';
 import { hostedLimitPolicy } from '../../src/server/hosted-rate-limit';
 const origin = 'https://invited.example.test';
 const token = 'hosted-relationship-worker-fixture-secret-32bytes';
 beforeEach(() => {
   vi.clearAllMocks(); m.orgReady = true; vi.stubEnv('AMBASSADORS_AUTH_MODE', 'supabase'); vi.stubEnv('AMBASSADORS_HOSTED_PILOT_ENABLED', 'true');
-  vi.stubEnv('AMBASSADORS_LOCAL_DEMO', 'false'); vi.stubEnv('AMBASSADORS_APP_ORIGIN', origin);
+  vi.stubEnv('AMBASSADORS_HOSTED_TELEGRAM_ENABLED', 'false'); vi.stubEnv('AMBASSADORS_LOCAL_DEMO', 'false'); vi.stubEnv('AMBASSADORS_APP_ORIGIN', origin);
   vi.stubEnv('AMBASSADORS_RELATIONSHIP_AGENT_ENABLED', 'true'); vi.stubEnv('AMBASSADORS_RELATIONSHIP_PLANNER_ENABLED', 'false');
   vi.stubEnv('AMBASSADORS_RELATIONSHIP_EXECUTION_ENABLED', 'false'); vi.stubEnv('AMBASSADORS_HOSTED_RELATIONSHIP_WORKER_TOKEN', token);
   vi.stubEnv('CRON_SECRET', `${token}-cron`);
@@ -95,5 +96,63 @@ describe('public hosted configuration and health', () => {
     m.rpc.mockResolvedValue({ version: 'invited-mvp-v1', ready: false, missing: ['private_rpc'] });
     const unavailable = await health(); expect(unavailable.status).toBe(503);
     expect(JSON.stringify(await unavailable.json())).not.toContain('private_rpc');
+  });
+});
+
+
+describe('hosted Telegram readiness', () => {
+  const channel = () => {
+    vi.stubEnv('AMBASSADORS_HOSTED_TELEGRAM_ENABLED', 'true');
+    vi.stubEnv('AMBASSADORS_HOSTED_TELEGRAM_WORKER_TOKEN', 'telegram_worker_fixture_secret_32_bytes');
+    vi.stubEnv('AMBASSADORS_HOSTED_TELEGRAM_WEBHOOK_SECRET', 'telegram_webhook_fixture_secret_32_bytes');
+    vi.stubEnv('TELEGRAM_BOT_TOKEN', '123456789:fictional_fixture_bot_token_32_bytes');
+    vi.stubEnv('TELEGRAM_BOT_USERNAME', 'fixture_bot');
+  };
+  it.each(['missing', 'overlap', 'webhookOverlap', 'bot'])('fails closed on %s configuration before database access', async invalid => {
+    channel();
+    if (invalid === 'missing') vi.stubEnv('AMBASSADORS_HOSTED_TELEGRAM_WORKER_TOKEN', '');
+    if (invalid === 'overlap') vi.stubEnv('AMBASSADORS_HOSTED_TELEGRAM_WEBHOOK_SECRET', 'telegram_worker_fixture_secret_32_bytes');
+    if (invalid === 'webhookOverlap') vi.stubEnv('AMBASSADORS_HOSTED_TELEGRAM_WEBHOOK_SECRET', token);
+    if (invalid === 'bot') vi.stubEnv('TELEGRAM_BOT_TOKEN', '');
+    await expect(assertHostedRuntimeReady()).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+    expect(m.rpc).not.toHaveBeenCalled();
+  });
+  it('requires service-only channel schema readiness without contacting a provider', async () => {
+    channel();
+    m.rpc.mockImplementation(async name => name === 'ambassadors_hosted_readiness' ? { version: 'invited-mvp-v1', ready: true, missing: [] } : { ready: true, missing: [] });
+    await expect(assertHostedRuntimeReady()).resolves.toBeUndefined();
+    expect(m.rpc.mock.calls.map(call => call[0])).toEqual(['ambassadors_hosted_readiness', 'ambassadors_hosted_telegram_readiness']);
+    m.rpc.mockImplementation(async name => name === 'ambassadors_hosted_readiness' ? { version: 'invited-mvp-v1', ready: true, missing: [] } : { ready: false, missing: ['private_missing_rpc'] });
+    await expect(assertHostedRuntimeReady()).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+  });
+});
+
+
+describe('one-shot hosted relationship wake adapter', () => {
+  const dispatch = '10000000-0000-4000-8000-000000000001';
+  const nonce = 'n'.repeat(43);
+  const scheduled = (headers: Record<string, string> = {}, path = '/api/internal/relationship-agent/run') => new Request('https://ambassadors-mvp.vercel.app' + path, { headers: { 'x-ambassadors-wake-id': dispatch, 'x-ambassadors-wake-token': nonce, ...headers } });
+  beforeEach(() => vi.stubEnv('AMBASSADORS_APP_ORIGIN', 'https://ambassadors-mvp.vercel.app'));
+  it('runs one consumed wake and makes replay a no-op before canonical work', async () => {
+    let claimed = false;
+    m.rpc.mockImplementation(async name => {
+      if (name === 'ambassadors_hosted_readiness') return { version: 'invited-mvp-v1', ready: true, missing: [] };
+      if (name === 'ambassadors_hosted_http_scheduler_consume') { const result = !claimed; claimed = true; return result; }
+      return { processed: false };
+    });
+    expect(await runRelationshipObjectiveTick(scheduled())).toEqual({ processed: false });
+    expect(await runRelationshipObjectiveTick(scheduled())).toEqual({ processed: false });
+    expect(m.rpc.mock.calls.filter(call => call[0] === 'ambassadors_relationship_due_tick')).toHaveLength(1);
+    expect(m.rpc).toHaveBeenCalledWith('ambassadors_hosted_http_scheduler_consume', { p_queue: 'relationship', p_dispatch: dispatch, p_token: nonce });
+  });
+  const invalidWakeHeaders: Record<string, string>[] = [{ authorization: 'Bearer private-manual-token' }, { cookie: 'session=fixture' }, { origin: 'https://ambassadors-mvp.vercel.app' }, { 'x-forwarded-host': 'foreign.test' }, { 'x-ambassadors-wake-token': '' }];
+  it.each(invalidWakeHeaders)('rejects mixed credentials or browser/proxy input before SQL %#', async headers => {
+    await expect(runRelationshipObjectiveTick(scheduled(headers))).rejects.toMatchObject({ code: 'UNAUTHORIZED' }); expect(m.rpc).not.toHaveBeenCalled();
+  });
+  it('binds the queue to the exact fixed path and rejects query input', async () => {
+    for (const path of ['/api/internal/telegram/run', '/api/internal/relationship-agent/run?customerId=maya']) {
+      await expect(runRelationshipObjectiveTick(scheduled({}, path))).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    }
+    expect(m.rpc).not.toHaveBeenCalled();
   });
 });

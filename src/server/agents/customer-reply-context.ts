@@ -6,6 +6,7 @@ import { AppError } from '../errors';
 import { id, idempotencyKey } from '../validation';
 import { customerContextInput } from './customer-context';
 import { customerRepliesEnabled } from './customer-replies';
+import { operationalRuntimeEnabled } from '../runtime';
 
 const fields = ['preferredStyles', 'preferredColors', 'size', 'budgetCents', 'notes'] as const;
 const inputPatch = customerContextInput.pick({ preferredStyles: true, preferredColors: true, size: true, budgetCents: true, notes: true }).partial().strict();
@@ -23,7 +24,7 @@ const workspaceSchema = z.object({ replyId: z.uuid(), replyVersion: version.min(
   blockedReason: z.enum(['OPERATOR_REQUIRED', 'ALREADY_APPLIED', 'CONSENT_WITHDRAWN', 'CONTACT_CHANGED', 'FEATURE_DISABLED']).nullable() });
 
 function access(principal: Principal, mutation = false): void {
-  if (process.env.AMBASSADORS_AUTH_MODE !== 'local' || process.env.AMBASSADORS_LOCAL_DEMO !== 'true' || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Reply-linked context requires the local workspace.');
+  if (!operationalRuntimeEnabled() || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'Reply-linked context requires the configured workspace.');
   if (!principal || principal.orgId !== ORG_ID || !['operator', 'manager'].includes(principal.role) || (mutation && principal.role !== 'operator')) throw new AppError('UNAUTHORIZED', 'An operator must apply reply-linked context.');
 }
 function verified<T>(schema: z.ZodType<T>, value: unknown): T {
