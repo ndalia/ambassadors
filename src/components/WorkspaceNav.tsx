@@ -17,12 +17,14 @@ export function WorkspaceNav() {
   const intelligence = { href: '/intelligence', label: 'Intelligence & playbooks', icon: BrainCircuit };
   const outcomes = { href: '/dashboard', label: 'Team outcomes', icon: ChartNoAxesCombined };
   const growth = { href: '/growth', label: 'Growth', icon: Megaphone };
+  const analytics = { href: '/analytics', label: 'Analytics', icon: ChartNoAxesCombined };
+  const demoLoop = { href: '/demo-loop', label: 'Maya’s journey', icon: ShoppingBag };
   const growthLinks = audience?.some(customer => customer.beauty) ? [growth] : [];
   const roleLinks = workspaceRole === 'manager' ? [
-    ...growthLinks, { href: '/approvals', label: 'Approvals', icon: CheckCheck }, workflows,
+    analytics, ...(growthLinks.length ? [demoLoop] : []), ...growthLinks, { href: '/approvals', label: 'Approvals', icon: CheckCheck }, workflows,
     intelligence,
     outcomes, campaigns, customers, catalog, conversations, replies,
-  ] : [...growthLinks, conversations, replies, customers, campaigns, { href: '/operator', label: 'Exception inbox', icon: LifeBuoy }, workflows, intelligence, catalog, outcomes];
+  ] : [analytics, ...(growthLinks.length ? [demoLoop] : []), ...growthLinks, conversations, replies, customers, campaigns, { href: '/operator', label: 'Exception inbox', icon: LifeBuoy }, workflows, intelligence, catalog, outcomes];
   const links = authMode === 'supabase' ? roleLinks.filter(link => !['/agent-lab', '/campaigns/queued'].includes(link.href) && !(link.href === '/workflows' && workspaceRole === 'manager')) : roleLinks;
   return <nav aria-label="Workspace">{links.map(({ href, label, icon: Icon }) => <Link key={href} href={href} aria-current={pathname === href || href === '/customers' && pathname.startsWith('/customers/') ? 'page' : undefined}><Icon size={17} />{label}</Link>)}{authMode !== 'supabase' && <a className="storefront-nav-link" href={'/shop/' + encodeURIComponent(selectedCustomerId)} target="_blank" rel="noreferrer"><ShoppingBag size={17} />Open storefront<ArrowUpRight size={13} /></a>}</nav>;
 }
