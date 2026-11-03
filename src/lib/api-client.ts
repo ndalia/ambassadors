@@ -144,6 +144,7 @@ export async function selectDemoPersona(persona: DemoPersona) {
   demoSessionGeneration++;
   return result;
 }
+export const getCustomerDirectory = (query = '') => request<{ customers: Customer[]; hasMore: boolean }>('/customer-directory?q=' + encodeURIComponent(query));
 export const getCustomers = () => request<Customer[]>('/customers');
 export const getCustomer = (id: string) => request<Customer>('/customers/' + encodeURIComponent(id));
 export const createQueuedCampaign = (input: { name: string; customerIds: string[]; idempotencyKey: string }, expectedActorId: 'operator_demo' | 'manager_demo') => request<import('../contracts').QueuedCampaignReceipt>('/queued-campaigns', { ...input, expectedActorId });

@@ -127,6 +127,19 @@ export async function getCustomers(): Promise<Customer[]> {
   return (data ?? []).map((row) => mapCustomer(row as Record<string, unknown>));
 }
 
+export async function getCustomerDirectory(query: string): Promise<{ customers: Customer[]; hasMore: boolean }> {
+  const limit = 50;
+  if (!isDbConfigured()) {
+    const matches = customers.filter(customer => customer.name.toLowerCase().startsWith(query.toLowerCase())).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    return { customers: matches.slice(0, limit), hasMore: matches.length > limit };
+  }
+  let request = getDb().from('customers').select('*').eq('org_id', ORG_ID);
+  if (query) request = request.ilike('name', query.replace(/[\\%_]/g, '\\$&') + '%');
+  const { data, error } = await request.order('name').order('id').limit(limit + 1);
+  if (error) queryFailure('Could not search customers.');
+  return { customers: (data ?? []).slice(0, limit).map(row => mapCustomer(row as Record<string, unknown>)), hasMore: (data?.length ?? 0) > limit };
+}
+
 export async function getCustomer(id: string): Promise<Customer | null> {
   if (!isDbConfigured()) return customers.find((customer) => customer.id === id) ?? null;
   const { data, error } = await getDb().from('customers').select('*').eq('org_id', ORG_ID).eq('id', id).maybeSingle();

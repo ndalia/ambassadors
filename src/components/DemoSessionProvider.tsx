@@ -1,7 +1,7 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { DEMO_SESSION_EXPIRED_EVENT, errorMessage, getCustomer, getCustomers, selectDemoPersona } from '@/lib/api-client';
+import { DEMO_SESSION_EXPIRED_EVENT, errorMessage, getCustomer, getCustomerDirectory, getCustomers, selectDemoPersona } from '@/lib/api-client';
 import { useRouter } from 'next/navigation';
 import { useApplicationSession, type ApplicationSession } from '@/lib/client/use-application-session';
 import { SignInPanel, SessionStatus, SessionUnavailable } from './SignInPanel';
@@ -44,15 +44,17 @@ function CustomerWorkspaceRedirect({ customerId }: { customerId: string }) {
 function HostedWorkspaceSession({ children, auth, session }: { children: ReactNode; auth: ApplicationSession; session: HostedSession }) {
   const persona = session.actorId as StaffPersona; const [customers, setCustomers] = useState<Customer[]>([]); const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [loading, setLoading] = useState(true); const [error, setError] = useState<string | null>(null); const active = useRef(false); const sequence = useRef(0);
+  const selection = useRef(0);
   const key = 'ambassadors.hosted.selectedCustomer.' + persona;
   const refreshCustomers = useCallback(async () => {
     const request = ++sequence.current;
-    try { const response = await getCustomers(); if (!active.current || request !== sequence.current) return; setCustomers(response.data); setSelectedCustomerId(current => response.data.some(item => item.id === current) ? current : (() => { let saved: string | null = null; try { saved = localStorage.getItem(key); } catch {} return response.data.find(item => item.id === saved)?.id ?? response.data[0]?.id ?? ''; })()); setError(null); }
+    const selectedAtStart = selection.current;
+    try { const directory = await getCustomerDirectory(); const response = { data: directory.data.customers }; let saved: string | null = null; try { saved = localStorage.getItem(key); } catch {} if (saved && !response.data.some(item => item.id === saved)) { try { response.data.push((await getCustomer(saved)).data); } catch {} } if (!active.current || request !== sequence.current || selectedAtStart !== selection.current) return; setCustomers(response.data); setSelectedCustomerId(current => response.data.some(item => item.id === current) ? current : (() => { let saved: string | null = null; try { saved = localStorage.getItem(key); } catch {} return response.data.find(item => item.id === saved)?.id ?? response.data[0]?.id ?? ''; })()); setError(null); }
     catch (reason) { if (active.current && request === sequence.current) setError(errorMessage(reason)); }
     finally { if (active.current && request === sequence.current) setLoading(false); }
   }, [key]);
   useEffect(() => { active.current = true; void refreshCustomers(); return () => { active.current = false; sequence.current++; }; }, [refreshCustomers]);
-  const selectCustomer = useCallback(async (id: string) => { if (!customers.some(item => item.id === id) || auth.busy || auth.checking) return false; setSelectedCustomerId(id); try { localStorage.setItem(key, id); } catch {} return true; }, [customers, key, auth.busy, auth.checking]);
+  const selectCustomer = useCallback(async (id: string) => { if (auth.busy || auth.checking) return false; const request = ++selection.current; if (!customers.some(item => item.id === id)) { try { const profile = (await getCustomer(id)).data; if (!active.current || request !== selection.current) return false; setCustomers(current => [...current.slice(0, 50), profile]); } catch (reason) { if (active.current && request === selection.current) setError(errorMessage(reason)); return false; } } if (!active.current || request !== selection.current) return false; setSelectedCustomerId(id); try { localStorage.setItem(key, id); } catch {} return true; }, [customers, key, auth.busy, auth.checking]);
   if (loading) return <SessionStatus>Loading your workspace…<br /><button type="button" className="button button-secondary" disabled={auth.busy} onClick={() => void auth.signOut()}>Sign out</button></SessionStatus>;
   if (error && !customers.length) return <SessionStatus>{error}<br /><button type="button" className="button button-secondary" onClick={() => void refreshCustomers()}>Retry workspace</button> <button type="button" className="button button-secondary" onClick={() => void auth.signOut()}>Sign out</button></SessionStatus>;
   return <DemoSessionContext.Provider value={{ authMode: 'supabase', hostedSession: session, signOut: auth.signOut, persona, workspaceRole: session.role as WorkspaceRole, selectedCustomerId, customers, busy: auth.busy || auth.checking, restoring: false, error: auth.error ?? error, selectWorkspaceRole: async () => false, selectCustomer, refreshCustomers }}>{children}</DemoSessionContext.Provider>;

@@ -1,5 +1,6 @@
 'use client';
 
+import { WorkflowHub } from '@/components/WorkflowHub';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Bell, LifeBuoy, Megaphone, MessageCircle, Pause, Play, ShoppingBag, X } from 'lucide-react';
 import { RecoveryCasePanel } from '@/components/RecoveryCasePanel';
@@ -16,7 +17,7 @@ import type { ShipmentRecoveryPreview, WorkflowId, WorkflowWorkspace } from '@/c
 
 export default function WorkflowsPage() {
   const { authMode } = useDemoSession();
-  return authMode === 'supabase' ? <><PageTitle eyebrow="CUSTOMER CARE" title="Recovery workspace" description="Review saved delivery issues and prepare offers for separate approval." /><p className="notice">Customer messaging workflows are unavailable in this invited workspace.</p><div id="shipment-recovery-cases"><RecoveryCasePanel /></div></> : <LocalWorkflowsPage />;
+  return authMode === 'supabase' ? <WorkflowHub /> : <LocalWorkflowsPage />;
 }
 function LocalWorkflowsPage() {
   const { persona, workspaceRole, selectedCustomerId, customers } = useDemoSession();

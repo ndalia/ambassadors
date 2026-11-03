@@ -52,7 +52,7 @@ export default function Analytics() {
   return <div className={styles.analytics}>
     <header className={styles.heading}>
       <div><div className="eyebrow">BRAND PERFORMANCE</div><h1>Analytics</h1><p>Revenue, checkout conversion, and the outcomes of customer care.</p></div>
-      <Link href="/demo-loop" className="button button-secondary">Show Maya’s journey <ArrowRight size={14} /></Link>
+      <Link href="/demo-loop" className="button button-secondary">Show customer journey <ArrowRight size={14} /></Link>
     </header>
     <div className={styles.viewBar}><div role="group" aria-label="Analytics data source"><button type="button" aria-pressed={view === 'sample'} onClick={() => setView('sample')}>Illustrative impact</button><button type="button" aria-pressed={view === 'recorded'} onClick={() => setView('recorded')}>Recorded activity</button></div>{view === 'recorded' && <button type="button" className="button button-secondary" disabled={!persona || loading} onClick={() => setRevision(value => value + 1)}><RefreshCw size={14} aria-hidden="true" />{loading ? 'Refreshing…' : 'Refresh analytics'}</button>}</div>
     {view === 'sample' && <SampleImpactDashboard />}

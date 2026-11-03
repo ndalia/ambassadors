@@ -87,6 +87,8 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
   const [evidence, setEvidence] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<CaseFilter>('open');
+  const [search, setSearch] = useState('');
+  const [casePage, setCasePage] = useState(0);
   const [reviewing, setReviewing] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [targetNotice, setTargetNotice] = useState<string | null>(null);
@@ -213,7 +215,11 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
     }
   }
 
-  const visibleCases = filterCases(cases, filter);
+  const customerNames = new Map(customers.map(item => [item.id, item.name]));
+  const productNames = new Map(products.map(item => [item.id, item.name]));
+  const matchingCases = filterCases(cases, filter).filter(item => [item.id, item.summary, item.failureCode, customerNames.get(item.customerId) ?? item.customerId].join(' ').toLowerCase().includes(search.toLowerCase()));
+  const page = Math.min(casePage, Math.max(0, Math.ceil(matchingCases.length / 20) - 1));
+  const visibleCases = matchingCases.slice(page * 20, page * 20 + 20);
   const openCount = cases.filter((item) => item.state !== 'resolved').length;
   const attempted = run?.events.filter((event) => event.type === 'tool_called' || event.type === 'tool_failed') ?? [];
   const canResolve = dataMode === 'live_demo';
@@ -232,7 +238,9 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
       {targetNotice && <p className="notice" role="status">{targetNotice}</p>}
       {persona === 'operator_demo' && (
         <>
+          <div className="operations-path" aria-label="Exception resolution process"><span>01 · Investigate</span><ArrowRight size={13} /><span>02 · Record evidence</span><ArrowRight size={13} /><Link href="/approvals">03 · Approve procedure</Link><ArrowRight size={13} /><Link href="/intelligence">04 · Inspect reuse</Link></div>
           <div className="data-toolbar">
+            <button type="button" className="button button-secondary" disabled={loading || submitting} onClick={() => void refreshQueue()}>Refresh inbox</button>
             <span className={canResolve ? 'source-badge live' : 'source-badge'}>
               {canResolve ? 'Operator queue' : dataMode === 'seeded' ? 'Seeded sample queue · resolution disabled' : 'Data source not reported'}
             </span>
@@ -246,9 +254,11 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
                 <h2 id="inbox-title">Operator inbox</h2>
                 <div className="segmented" role="group" aria-label="Filter cases">
                   {([['open', `Open · ${openCount}`], ['resolved', `Resolved · ${cases.length - openCount}`], ['all', `All · ${cases.length}`]] as const).map(([value, label]) => (
-                    <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>
+                    <button key={value} type="button" aria-pressed={filter === value} onClick={() => { setFilter(value); setCasePage(0); }}>{label}</button>
                   ))}
                 </div>
+                <label className="queue-search">Search cases<input type="search" value={search} placeholder="Customer, issue, or case ID" onChange={event => { setSearch(event.target.value); setCasePage(0); }} /></label>
+                <div className="queue-pagination"><span>{matchingCases.length} matching cases</span><button type="button" disabled={page === 0} onClick={() => setCasePage(page - 1)}>Previous</button><span>{page + 1} / {Math.max(1, Math.ceil(matchingCases.length / 20))}</span><button type="button" disabled={(page + 1) * 20 >= matchingCases.length} onClick={() => setCasePage(page + 1)}>Next</button></div>
                 {visibleCases.length ? (
                   <div className="case-list">
                     {visibleCases.map((item) => (
@@ -262,7 +272,7 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
                         <span className={`case-dot case-dot-${item.state}`} aria-hidden="true" />
                         <span>
                           <strong>{formatCode(item.failureCode)}</strong>
-                          <small>{customers.find((entry) => entry.id === item.customerId)?.name ?? item.customerId} · {products.find((entry) => entry.id === item.productId)?.name ?? item.productId}</small>
+                          <small>{customerNames.get(item.customerId) ?? item.customerId} · {productNames.get(item.productId) ?? item.productId}</small>
                           <span className={`status-tag status-${item.state}`}>{item.state.replace('_', ' ')}</span>
                         </span>
                       </button>
@@ -371,8 +381,8 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
                         <div><dt>Store stock at least</dt><dd>{item.constraints.storeStockGte}</dd></div>
                         <div><dt>Customer consent</dt><dd>{item.constraints.customerConsentRequired ? 'Required' : 'Not required'}</dd></div>
                       </dl>
-                      {item.status === 'proposed' && <p className="muted-small">Operators cannot approve playbooks. A manager reviews this scope in Intelligence.</p>}
-                      <Link className="inline-link" href="/intelligence">Manager review in Intelligence <ArrowRight size={14} aria-hidden="true" /></Link>
+                      {item.status === 'proposed' && <p className="muted-small">A manager must review this proposal in Approvals before it can be reused.</p>}
+                      <Link className="inline-link" href="/approvals">Review procedure in Approvals <ArrowRight size={14} aria-hidden="true" /></Link>
                     </div>
                   ))}
                 </section>

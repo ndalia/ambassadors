@@ -3225,3 +3225,15 @@ Hosted scheduling uses the additive single-use wake ledger specified there;
 the original bearer dispatcher remains disabled because managed pg_net queues
 cannot provide the required credential confidentiality. Existing manual worker
 bearers remain server-only.
+
+### Additive staff customer directory — 2026-11-03
+
+Product refinement introduces `GET /api/v1/customer-directory?q=<name-prefix>`.
+It uses existing staff session authorization and returns
+`Result<{ customers: Customer[]; hasMore: boolean }>`. The query is trimmed,
+limited to 80 characters, case-insensitive, and treats SQL wildcard characters
+literally. Duplicate/unknown parameters are invalid. Results sort by name then ID,
+contain at most 50 customer profiles, and use one lookahead row to report
+`hasMore`. Refine the prefix to find another customer; no total count is implied.
+The hosted workspace hydrates a saved selection separately when outside the
+first page. Existing `GET /customers` and commerce DTOs remain unchanged.

@@ -93,6 +93,12 @@ export default function Intelligence() {
                 <p className="muted-small">{playbooks.filter((item) => item.status === 'approved').length} approved · {playbooks.filter((item) => item.status === 'rejected').length} rejected. Review source evidence, constraints, and the full trace in the dedicated queue.</p>
               </section>
 
+              <section className="playbook-ledger" aria-labelledby="playbook-ledger-title">
+                <div className="section-heading"><div><div className="eyebrow">EVIDENCE → REVIEW → REUSE</div><h2 id="playbook-ledger-title">What changed after an exception</h2></div><Link href="/approvals">Review proposals <ArrowRight size={14} /></Link></div>
+                <p className="muted-small">A resolution proposes a procedure. Only an approved, enabled playbook can handle matching cases within its saved constraints.</p>
+                {playbooks.length ? <div className="playbook-ledger-rows">{playbooks.slice(0, 20).map(item => <article key={item.id}><div><strong>{item.code.replaceAll('_', ' ').toLowerCase()}</strong><p>{item.description}</p><Link href={persona === 'manager_demo' ? '/approvals' : '/operator?caseId=' + encodeURIComponent(item.sourceCaseId)}>Source case <ArrowRight size={12} /></Link></div><dl><div><dt>Order limit</dt><dd>{'$' + (item.constraints.maxOrderValueCents / 100).toFixed(2)}</dd></div><div><dt>Stock required</dt><dd>{item.constraints.storeStockGte}+</dd></div><div><dt>Consent</dt><dd>{item.constraints.customerConsentRequired ? 'Required' : 'See policy'}</dd></div></dl><span className={'status-tag status-' + item.status}>{item.status === 'approved' ? item.enabled ? 'Approved · enabled' : 'Approved · paused' : item.status === 'proposed' ? 'Awaiting approval' : 'Rejected'}</span></article>)}</div> : <p className="empty-state">No playbooks recorded. Resolve a fulfillment exception with evidence to propose a reusable procedure.</p>}
+                {playbooks.length > 20 && <p className="muted-small">Showing the first 20 procedures. Open Approvals to review the queue.</p>}
+              </section>
               <div className="two-up">
                 <section className="panel" aria-labelledby="compare-title">
                   <div className="eyebrow">Before and after approval</div>
