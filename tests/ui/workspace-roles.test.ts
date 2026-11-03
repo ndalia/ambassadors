@@ -23,11 +23,11 @@ it('offers staff roles only and gives each role a concrete purpose', () => {
   expect(renderToStaticMarkup(createElement(DemoPersonaPicker))).toContain('Review approvals');
 });
 
-it('switches role to its working destination without changing the selected customer', async () => {
+it('opens Analytics after a role switch without changing the selected customer', async () => {
   const picker = DemoPersonaPicker();
   const roleSelect = picker.props.children[0].props.children[1];
   roleSelect.props.onChange({ target: { value: 'manager' } });
-  await vi.waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/approvals'));
+  await vi.waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/analytics'));
   expect(mocks.selectWorkspaceRole).toHaveBeenCalledWith('manager');
   expect(mocks.selectCustomer).not.toHaveBeenCalled();
 });

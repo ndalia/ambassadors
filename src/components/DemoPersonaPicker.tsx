@@ -8,7 +8,7 @@ export function DemoPersonaPicker() {
   const pathname = usePathname();
   const router = useRouter();
   async function changeRole(role: WorkspaceRole) {
-    if (await selectWorkspaceRole(role)) router.push(role === 'manager' ? '/approvals' : '/agent-lab');
+    if (await selectWorkspaceRole(role)) router.push('/analytics');
   }
   async function changeCustomer(id: string) {
     if (!await selectCustomer(id)) return;
