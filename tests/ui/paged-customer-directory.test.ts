@@ -30,6 +30,14 @@ it('pages on the server, shows the full filtered count, and selects only by expl
   await act(async () => Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Previous')!.click());
   await settle(); expect(container.textContent).toContain('Maya');
 });
+it('keeps a ten-thousand-row directory bounded to one rendered page', async () => {
+  const items = Array.from({ length: 20 }, (_, index) => ({ id: 'customer-' + String(index).padStart(5, '0'), name: 'Customer ' + index, preferredStyles: [] }));
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, data: { items, total: 10000, nextCursor: 'next-page', limit: 20 } }), { headers: { 'Content-Type': 'application/json' } })));
+  await act(async () => root.render(createElement(PagedCustomerDirectory, { actorId: 'operator', selectedCustomerId: 'maya', onChoose: vi.fn() })));
+  await settle();
+  expect(container.querySelectorAll('.directory-person')).toHaveLength(20);
+  expect(container.textContent).toContain('10000 matching customers');
+});
 it('ignores a late page from a previous staff actor', async () => {
   let finish!: (value: Response) => void;
   let reads = 0;

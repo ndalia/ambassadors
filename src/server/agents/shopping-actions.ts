@@ -1,7 +1,7 @@
 import type { Principal } from '../auth';
 import { rpc, ORG_ID } from '../db';
 import { AppError } from '../errors';
-import { getCatalogWithStock } from '../repositories/reads';
+import { getCatalogWithStockByIds } from '../repositories/reads';
 import { getTaskReasoning } from './task-reasoning';
 
 export type ShoppingSelection = {
@@ -20,7 +20,7 @@ export async function recordTelegramProductSelection(principal: Principal, taskI
     throw new AppError('CONFLICT', 'Current model-backed recommendations are required before selecting a product.');
   }
   const candidate = reasoning.result.candidateRationales.find(item => item.productId === input.productId);
-  const stock = (await getCatalogWithStock()).find(item => item.product.id === input.productId);
+  const stock = (await getCatalogWithStockByIds([input.productId])).find(item => item.product.id === input.productId);
   if (!candidate || !stock || stock.product.priceCents !== candidate.priceCents || stock.onlineQty + stock.storeQty <= 0) {
     throw new AppError('CONFLICT', 'This recommendation changed. Prepare current offers before selecting it.');
   }

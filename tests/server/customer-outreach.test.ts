@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ getTask: vi.fn(), getBrain: vi.fn(), getCustomer: vi.fn(), getCatalogWithStock: vi.fn(), reasoning: vi.fn() }));
+const mocks = vi.hoisted(() => ({ getTask: vi.fn(), getBrain: vi.fn(), getCustomer: vi.fn(), getCatalogWithStockByIds: vi.fn(), reasoning: vi.fn() }));
 vi.mock('../../src/server/agents/customer-agent', () => ({ getTask: mocks.getTask, getBrain: mocks.getBrain }));
-vi.mock('../../src/server/repositories/reads', () => ({ getCustomer: mocks.getCustomer, getCatalogWithStock: mocks.getCatalogWithStock }));
+vi.mock('../../src/server/repositories/reads', () => ({ getCustomer: mocks.getCustomer, getCatalogWithStockByIds: mocks.getCatalogWithStockByIds }));
 vi.mock('../../src/server/agents/task-reasoning', () => ({ getOptionalTaskReasoning: mocks.reasoning }));
 import { getCustomerOutreach } from '../../src/server/agents/customer-outreach';
 
@@ -16,7 +16,7 @@ beforeEach(() => {
   mocks.getTask.mockResolvedValue(task);
   mocks.getBrain.mockResolvedValue({ agent: { brainRevision: 0 }, memoryConsentId: null, memories: [] });
   mocks.getCustomer.mockResolvedValue(customer);
-  mocks.getCatalogWithStock.mockResolvedValue([{ product: { id: 'denim', name: 'Wide Leg Denim', priceCents: 8900 }, onlineQty: 0, storeQty: 3 }]);
+  mocks.getCatalogWithStockByIds.mockResolvedValue([{ product: { id: 'denim', name: 'Wide Leg Denim', priceCents: 8900 }, onlineQty: 0, storeQty: 3 }]);
   mocks.reasoning.mockResolvedValue(null);
   vi.stubEnv('OPENAI_API_KEY', '');
 });
@@ -31,6 +31,7 @@ describe('personalized outreach from persisted tasks', () => {
     expect(result.message).toContain('Hi Maya');
     expect(result.message).toContain('Wide Leg Denim ($89.00)');
     expect(result.message).toContain(task.checkpoint.proposals.proposals[0].rationale);
+    expect(mocks.getCatalogWithStockByIds).toHaveBeenCalledExactlyOnceWith(['denim']);
   });
 
   it('rejects stale analysis and unfinished tasks', async () => {
@@ -38,16 +39,16 @@ describe('personalized outreach from persisted tasks', () => {
       mocks.getTask.mockResolvedValue({ ...task, ...change });
       await expect(getCustomerOutreach(principal, task.id)).rejects.toMatchObject({ code: 'CONFLICT' });
     }
-    expect(mocks.getCatalogWithStock).not.toHaveBeenCalled();
+    expect(mocks.getCatalogWithStockByIds).not.toHaveBeenCalled();
   });
 
   it('rechecks consent and current product availability instead of showing obsolete offers', async () => {
     mocks.getCustomer.mockResolvedValue({ ...customer, consented: false });
     await expect(getCustomerOutreach(principal, task.id)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
     mocks.getCustomer.mockResolvedValue(customer);
-    mocks.getCatalogWithStock.mockResolvedValue([{ product: { id: 'denim', priceCents: 9900 }, onlineQty: 3, storeQty: 3 }]);
+    mocks.getCatalogWithStockByIds.mockResolvedValue([{ product: { id: 'denim', priceCents: 9900 }, onlineQty: 3, storeQty: 3 }]);
     await expect(getCustomerOutreach(principal, task.id)).rejects.toMatchObject({ code: 'CONFLICT' });
-    mocks.getCatalogWithStock.mockResolvedValue([{ product: { id: 'denim', priceCents: 8900 }, onlineQty: 0, storeQty: 0 }]);
+    mocks.getCatalogWithStockByIds.mockResolvedValue([{ product: { id: 'denim', priceCents: 8900 }, onlineQty: 0, storeQty: 0 }]);
     await expect(getCustomerOutreach(principal, task.id)).rejects.toMatchObject({ code: 'CONFLICT' });
   });
 

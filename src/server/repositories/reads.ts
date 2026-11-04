@@ -12,8 +12,11 @@ import { z } from 'zod';
 import { customers, products, sampleCases, samplePlaybooks, seededMetrics } from '../../fixtures/demo-data';
 import { AppError } from '../http';
 import { getDb, isDbConfigured, ORG_ID, rpc } from '../db';
+import { id } from '../validation';
 
 export type ProductStock = { product: Product; onlineQty: number; storeQty: number };
+
+const catalogProductIdsSchema = z.array(id).max(5).refine((ids) => new Set(ids).size === ids.length, 'Product IDs must be unique.');
 
 const catalogSearchProductSchema = z.object({
   id: z.string().min(1),
@@ -257,6 +260,54 @@ export async function getCatalogWithStock(): Promise<ProductStock[]> {
     product: mapProduct(row as Record<string, unknown>),
     ...(inventory.get(String(row.id)) ?? { onlineQty: 0, storeQty: 0 }),
   }));
+}
+
+export async function getCatalogWithStockByIds(productIds: string[]): Promise<ProductStock[]> {
+  const parsedIds = catalogProductIdsSchema.safeParse(productIds);
+  if (!parsedIds.success) throw new AppError('INVALID_INPUT', 'Catalog product IDs are invalid.');
+  const ids = parsedIds.data;
+  if (!ids.length) return [];
+  const requested = new Set(ids);
+  if (!isDbConfigured()) {
+    return ids.flatMap((productId) => {
+      const product = products.find((item) => item.id === productId);
+      return product ? [{ product, onlineQty: product.id === 'denim-wide-01' ? 0 : 12, storeQty: product.id === 'denim-wide-01' ? 3 : 5 }] : [];
+    });
+  }
+
+  const db = getDb();
+  const [productResult, inventoryResult] = await Promise.all([
+    db.from('products').select('*').eq('org_id', ORG_ID).in('id', ids).limit(5),
+    db.from('inventory').select('product_id,location_id,qty').eq('org_id', ORG_ID).in('product_id', ids).in('location_id', ['ONLINE', 'SF-STORE']).limit(10),
+  ]);
+  if (productResult.error || inventoryResult.error) queryFailure('Could not load catalog inventory.');
+  const productRows = (productResult.data ?? []) as Record<string, unknown>[];
+  const inventoryRows = (inventoryResult.data ?? []) as Record<string, unknown>[];
+  const inventoryLocations = new Set(['ONLINE', 'SF-STORE']);
+  const inventoryKeys = inventoryRows.map((row) => `${String(row.product_id)}\u0000${String(row.location_id)}`);
+  if (productRows.length > ids.length
+    || new Set(productRows.map((row) => row.id)).size !== productRows.length
+    || productRows.some((row) => typeof row.id !== 'string' || !requested.has(row.id))
+    || inventoryRows.length > ids.length * 2
+    || new Set(inventoryKeys).size !== inventoryRows.length
+    || inventoryRows.some((row) => typeof row.product_id !== 'string' || !requested.has(row.product_id)
+      || typeof row.location_id !== 'string' || !inventoryLocations.has(row.location_id)
+      || !Number.isSafeInteger(row.qty) || (row.qty as number) < 0)) {
+    queryFailure('Could not load catalog inventory.');
+  }
+  const inventory = new Map<string, { onlineQty: number; storeQty: number }>();
+  for (const row of inventoryRows) {
+    const stock = inventory.get(row.product_id as string) ?? { onlineQty: 0, storeQty: 0 };
+    if (row.location_id === 'ONLINE') stock.onlineQty = Number(row.qty);
+    if (row.location_id === 'SF-STORE') stock.storeQty = Number(row.qty);
+    inventory.set(row.product_id as string, stock);
+  }
+  const productsById = new Map(productRows.map((row) => [row.id as string, row]));
+  return ids.flatMap((productId) => {
+    const row = productsById.get(productId);
+    if (!row) return [];
+    return [{ product: mapProduct(row), ...(inventory.get(productId) ?? { onlineQty: 0, storeQty: 0 }) }];
+  });
 }
 
 export async function getCases(): Promise<HumanCase[]> {

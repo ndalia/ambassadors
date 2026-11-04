@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '../../src/server/errors';
-const mocks = vi.hoisted(() => ({ rpc: vi.fn(), task: vi.fn(), brain: vi.fn(), customer: vi.fn(), catalog: vi.fn(), generate: vi.fn() }));
+const mocks = vi.hoisted(() => ({ rpc: vi.fn(), task: vi.fn(), brain: vi.fn(), customer: vi.fn(), catalogByIds: vi.fn(), generate: vi.fn() }));
 vi.mock('../../src/server/db', () => ({ rpc: mocks.rpc, ORG_ID: 'northline' }));
 vi.mock('../../src/server/agents/customer-agent', () => ({ getTask: mocks.task, getBrain: mocks.brain }));
-vi.mock('../../src/server/repositories/reads', () => ({ getCustomer: mocks.customer, getCatalogWithStock: mocks.catalog }));
+vi.mock('../../src/server/repositories/reads', () => ({ getCustomer: mocks.customer, getCatalogWithStockByIds: mocks.catalogByIds }));
 vi.mock('../../src/server/agents/openai-reasoning', () => ({ generateOpenAIReasoning: mocks.generate }));
 import { generateTaskReasoning } from '../../src/server/agents/task-reasoning';
 const taskId = 'decefd59-cc45-4e27-9175-d0f43339b9f3';
@@ -20,7 +20,7 @@ beforeEach(() => {
   mocks.task.mockResolvedValue(task);
   mocks.brain.mockResolvedValue({ agent: { brainRevision: 0 }, memoryConsentId: null, memories: [] });
   mocks.customer.mockResolvedValue({ id: 'maya', name: 'Maya Chen', consented: true, preferredStyles: ['wide-leg'], preferredColors: ['navy'], budgetCents: 15000 });
-  mocks.catalog.mockResolvedValue([{ product: { id: 'denim', name: 'Wide Leg Denim', priceCents: 8900, color: 'navy', tags: ['wide-leg'] }, onlineQty: 0, storeQty: 3 }]);
+  mocks.catalogByIds.mockResolvedValue([{ product: { id: 'denim', name: 'Wide Leg Denim', priceCents: 8900, color: 'navy', tags: ['wide-leg'] }, onlineQty: 0, storeQty: 3 }]);
   mocks.generate.mockResolvedValue(result);
   mocks.rpc.mockImplementation(async (name, args) => name.endsWith('_reserve') ? receipt : { ...receipt, status: args.p_status,
     ...(args.p_result ? { result: args.p_result } : {}), ...(args.p_error_code ? { errorCode: args.p_error_code } : {}), newlyReserved: false });
@@ -35,6 +35,7 @@ describe('bounded persisted task reasoning', () => {
     expect(saved).not.toHaveProperty('newlyReserved');
     expect(mocks.rpc.mock.invocationCallOrder[0]).toBeLessThan(mocks.generate.mock.invocationCallOrder[0]);
     expect(mocks.generate).toHaveBeenCalledWith(expect.objectContaining({ candidates: [expect.objectContaining({ productId: 'denim', priceCents: 8900 })] }));
+    expect(mocks.catalogByIds.mock.calls.map(([ids]) => ids)).toEqual([['denim'], ['denim']]);
   });
   it('preserves a ready provider receipt before a lost workflow lease halts continuation', async () => {
     const afterEffect = vi.fn(async () => { throw new AppError('CONFLICT', 'Workflow lease lost.'); });
