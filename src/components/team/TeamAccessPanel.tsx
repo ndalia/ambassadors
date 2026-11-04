@@ -80,6 +80,7 @@ export function TeamAccessPanel() {
 
   useEffect(() => {
     if (!hostedManager || busy || restoring) {
+      setReview(null);
       setLoading(false);
       return;
     }
@@ -106,7 +107,7 @@ export function TeamAccessPanel() {
   }, [busy, hostedManager, refreshNonce, restoring, scope]);
 
   const disable = useCallback(async (member: TeamAccessMember) => {
-    if (!hostedManager || member.actorId !== 'operator_demo' || !member.enabled
+    if (!hostedManager || busy || restoring || member.actorId !== 'operator_demo' || !member.enabled
       || review?.actorId !== member.actorId || review.version !== member.version || acting) return;
     const requestId = ++sequence.current;
     const controller = new AbortController();
@@ -132,7 +133,7 @@ export function TeamAccessPanel() {
       if (actionController.current === controller) actionController.current = null;
       if (!controller.signal.aborted && requestId === sequence.current && scopeRef.current === actionScope) setActing(false);
     }
-  }, [acting, hostedManager, review, scope]);
+  }, [acting, busy, hostedManager, restoring, review, scope]);
 
   if (authMode !== 'supabase') {
     return <section className={styles.panel} aria-labelledby="team-access-title">
@@ -161,7 +162,7 @@ export function TeamAccessPanel() {
         <h2 id="team-access-title">Team access</h2>
         <p>Review staff access for this workspace. This page does not invite people or change roles.</p>
       </div>
-      <button className="button button-secondary" type="button" onClick={refresh} disabled={loading || acting} aria-label="Refresh team access">
+      <button className="button button-secondary" type="button" onClick={refresh} disabled={loading || acting || busy || restoring} aria-label="Refresh team access">
         {loading ? 'Refreshing…' : 'Refresh access'}
       </button>
     </header>
@@ -187,10 +188,10 @@ export function TeamAccessPanel() {
             </dl>
             {operatorMember && member.enabled && <div className={styles.action}>
               <label className={styles.review}>
-                <input type="checkbox" checked={checked} disabled={acting} onChange={event => setReview(event.currentTarget.checked ? { actorId: 'operator_demo', version: member.version, idempotencyKey: createIdempotencyKey('team-access') } : null)} />
+                <input type="checkbox" checked={checked} disabled={acting || busy || restoring} onChange={event => setReview(event.currentTarget.checked ? { actorId: 'operator_demo', version: member.version, idempotencyKey: createIdempotencyKey('team-access') } : null)} />
                 <span>I reviewed Operator access version {member.version}.</span>
               </label>
-              <button className="button button-secondary" type="button" disabled={!checked || acting} onClick={() => void disable(member)}>
+              <button className="button button-secondary" type="button" disabled={!checked || acting || busy || restoring} onClick={() => void disable(member)}>
                 {acting ? 'Disabling…' : 'Disable workspace access'}
               </button>
             </div>}

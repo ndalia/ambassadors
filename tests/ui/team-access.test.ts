@@ -83,6 +83,56 @@ it('loads the fixed hosted roster and disables only the reviewed Operator versio
   expect(fetchMock.mock.calls.some(([path, init]) => path === '/api/v1/team/access/disable' && init?.method === 'POST')).toBe(true);
 });
 
+it('pauses reviewed offboarding during busy or restoring verification and requires a fresh review', async () => {
+  let posts = 0;
+  const fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === '/api/v1/team/access' && init?.method === 'GET') return ok(enabledRoster);
+    if (path === '/api/v1/team/access/disable' && init?.method === 'POST') {
+      posts++;
+      return ok({ id: 'receipt-pause', actorId: 'operator_demo', enabled: false, version: 4, disabledAt: '2026-11-04T20:01:00.000Z', disabledBy: 'manager_demo', replayed: false });
+    }
+    throw new Error('unexpected request');
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  await render();
+  let checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  let button = Array.from(container.querySelectorAll('button')).find(item => item.textContent?.includes('Disable workspace access')) as HTMLButtonElement;
+  await act(async () => checkbox.click());
+  expect(button.disabled).toBe(false);
+
+  session.busy = true;
+  await render();
+  checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  button = Array.from(container.querySelectorAll('button')).find(item => item.textContent?.includes('Disable workspace access')) as HTMLButtonElement;
+  expect(checkbox.checked).toBe(false);
+  expect(checkbox.disabled).toBe(true);
+  expect(button.disabled).toBe(true);
+  await act(async () => button.click());
+  expect(posts).toBe(0);
+
+  session.busy = false;
+  session.restoring = true;
+  await render();
+  checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  button = Array.from(container.querySelectorAll('button')).find(item => item.textContent?.includes('Disable workspace access')) as HTMLButtonElement;
+  expect(checkbox.checked).toBe(false);
+  expect(checkbox.disabled).toBe(true);
+  expect(button.disabled).toBe(true);
+  await act(async () => button.click());
+  expect(posts).toBe(0);
+
+  session.restoring = false;
+  await render();
+  checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  button = Array.from(container.querySelectorAll('button')).find(item => item.textContent?.includes('Disable workspace access')) as HTMLButtonElement;
+  expect(checkbox.checked).toBe(false);
+  expect(button.disabled).toBe(true);
+  await act(async () => checkbox.click());
+  await act(async () => button.click());
+  expect(posts).toBe(1);
+});
+
 it('retries an unknown disable outcome with the same key and creates a new key for a newer version', async () => {
   let currentVersion = 3;
   let disabled = false;
