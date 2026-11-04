@@ -138,3 +138,33 @@ completed 21,443 requests with zero errors and bounds of 125/250 ms. These are
 separate short local observations, not a controlled causal estimate or the
 30-minute acceptance result. Raw artifacts are retained under
 `output/capacity-http/{baseline-before-customer-rpc,after-customer-rpc}-capacity-http.json`.
+
+## First full Linux component run
+
+[CI run 41809712559](https://github.com/ndalia/ambassadors/actions/runs/41809712559)
+tested PR merge `84d711dff8c0a45cb8a72592554dbcc26717f863` (head `1b4cf3c`).
+Its unchanged raw report is retained locally at
+`output/capacity-http/full-ci-41809712559-capacity-http.json` and in the CI artifacts.
+
+- Steady duration: 1,800,083 ms; 627,590 requests; 76 errors (0.0121%).
+- Search/detail p95/p99 histogram bounds: 250/300 ms; peak 100 signed sessions.
+- Burst observations: 60,277 and 60,314 ms.
+- Ten same-key purchase attempts produced one order/run/case; the two-request
+  stock race completed once with zero remaining units and no oversell.
+- The fake campaign admitted/drained 10,000 recipients with 10,000 unique
+  acceptance receipts; no queued/running/attention rows remained.
+- Owned database restart recovered the API in 543 ms and preserved its midpoint
+  (5,000 accepted) before the restarted worker drained the rest.
+- Linux profile: two logical CPUs, 8.32 GB host RAM, eight peak database
+  connections, 1,694 samples and one failed observer sample. Peak summed process
+  RSS was 1.62 GB and may double-count shared mappings; cloud cost is unmeasured.
+
+The job failed its burst-completion assertion: the second window was marked
+incomplete despite its measured 60,314 ms duration. The harness subtracted
+floating-point absolute deadlines before comparing the planned window length.
+At a binary exponent boundary that subtraction can be microscopically smaller
+than the requested duration. Completion now compares absolute deadlines,
+retaining the full-window/clipping check and the observed-duration acceptance
+assertion. A virtual-clock regression reproduces this numerical boundary.
+The original report is not rewritten; a clean repeat is required. Browser,
+hosted environment and cost gates remain open even after that repeat.

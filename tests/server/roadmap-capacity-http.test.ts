@@ -52,7 +52,7 @@ beforeEach(() => {
   for (const name of providerSecrets) vi.stubEnv(name, undefined);
 });
 
-afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe('roadmap mixed HTTP capacity harness', () => {
   it('retains bounded transport failure evidence after the raw sample window advances', async () => {
@@ -100,6 +100,10 @@ describe('roadmap mixed HTTP capacity harness', () => {
 
   it('seeds the bounded synthetic fixture, exercises mixed reads and retains a short-smoke report', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    // Cross a binary exponent boundary: subtracting the two rounded absolute
+    // deadlines can incorrectly report 14.99999999999 ms for a full 15 ms wave.
+    const monotonicNow = performance.now.bind(performance);
+    vi.spyOn(performance, 'now').mockImplementation(() => 65_500.000000001 + monotonicNow());
     const options = baseOptions();
     const sql = options.sql;
     const requests: string[] = [];

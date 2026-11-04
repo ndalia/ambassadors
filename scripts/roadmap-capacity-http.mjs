@@ -517,6 +517,8 @@ async function runRoadmapCapacityHttp(input) {
             adjoin.status = checked.status;
             adjoin.result = checked.result;
             restart.status = checked.restartStatus;
+            if (checked.status === 'MEASURED') adjoin.detail = 'Governed simulated purchases and the 10,000-recipient fake campaign were verified.';
+            if (checked.restartStatus === 'MEASURED') restart.detail = 'The owned worker checkpoint and database restart preserved admitted work.';
             if (isRecord(checked.result?.databaseRestart)) restart.proof = checked.result.databaseRestart;
             if (checked.detail) adjoin.detail = checked.detail;
             if (checked.status !== 'MEASURED') { failure = checked.detail; runController.abort(); }
@@ -537,10 +539,11 @@ async function runRoadmapCapacityHttp(input) {
         for (let round = 0; round < BURST_ROUNDS && !signal.aborted; round += 1) {
           const windowStartedPerf = performance.now();
           if (steadyDeadlinePerf === null || windowStartedPerf >= steadyDeadlinePerf) break;
+          const fullWindow = windowStartedPerf + burstWindowMs <= steadyDeadlinePerf;
           const windowDeadlinePerf = Math.min(steadyDeadlinePerf, windowStartedPerf + burstWindowMs);
           await runClients(options.staffSessions.slice(STEADY_STAFF_SESSIONS), windowDeadlinePerf, round + 1);
           const observedMs = Math.max(0, performance.now() - windowStartedPerf);
-          const completed = !signal.aborted && windowDeadlinePerf - windowStartedPerf >= burstWindowMs && performance.now() >= windowDeadlinePerf;
+          const completed = !signal.aborted && fullWindow && performance.now() >= windowDeadlinePerf;
           burstWindows.push({ round: round + 1, requestedMs: burstWindowMs, observedMs: Number(observedMs.toFixed(3)), completed });
           if (completed) burstRoundsCompleted += 1;
           if (round + 1 < BURST_ROUNDS && !await delay(Math.min(5_000, Math.floor(options.durationMs / 6)), signal)) break;
