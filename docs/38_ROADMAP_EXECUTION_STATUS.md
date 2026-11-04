@@ -21,10 +21,17 @@ The isolated benchmark seeds 10,000 synthetic customer profiles, 10,000 runs/ord
 The run is a server-side SQL microbenchmark: it excludes HTTP, authorization/session overhead, JSON payload transfer, page rendering and real queue/provider effects. It does not meet the roadmap's 30-minute mixed-workload, 2x burst, restart and no-duplicate-effects acceptance requirements. The six measured indexes are now a managed migration; no hosted installation is claimed. Commands and caveats are in [capacity notes](32_PRODUCT_REFINEMENT_AND_CAPACITY.md) and the [core read inventory](40_CORE_READ_INVENTORY.md).
 
 The separate synthetic campaign SQL rehearsal admitted and drained 10,000 saved
-fictional customer recipients in about 42 seconds, retaining 10,000 unique fake
+fictional customer recipients in about 38 seconds locally, retaining 10,000 unique fake
 acceptance receipts and no commercial effects. This measures fake queue
 execution with the configured synthetic quota, not real SMS throughput or the
 full capacity acceptance workload.
+
+The first expanded Linux CI run exceeded the existing 180-second drain timeout.
+The queue now has a batch/state/sequence index, a single aggregate for outcome
+counts, and avoids unnecessary batch-state refreshes after intermediate accepted
+receipts. The focused local SQL regression passed in 37.5 seconds with the
+original drain limit and receipt assertions unchanged. Outcome aggregation still
+reads the batch; this is not evidence of constant-time execution at larger scale.
 
 ## SMS activation boundary
 

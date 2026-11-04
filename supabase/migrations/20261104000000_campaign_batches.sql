@@ -80,6 +80,7 @@ do $$ declare t text; begin
 end $$;
 create index if not exists campaign_batches_created on ambassadors_local_campaign_batches.batches(org_id,id);
 create index if not exists campaign_batches_recipients_page on ambassadors_local_campaign_batches.recipients(batch_id,sequence,id);
+create index if not exists campaign_batches_recipients_batch_state_sequence on ambassadors_local_campaign_batches.recipients(batch_id,state,sequence,id);
 create index if not exists campaign_batches_recipients_due on ambassadors_local_campaign_batches.recipients(state,next_attempt_at,created_at,id);
 create index if not exists campaign_batches_customer_order on ambassadors_local_campaign_batches.recipients(customer_id,created_at,id);
 
@@ -97,13 +98,16 @@ $$;
 create or replace function ambassadors_local_campaign_batches.detail(b ambassadors_local_campaign_batches.batches)
 returns jsonb language sql stable security invoker set search_path=pg_catalog as $$
   select ambassadors_local_campaign_batches.receipt(b)||jsonb_build_object('content',b.content,
-    'completedCount',(select count(*) from ambassadors_local_campaign_batches.recipients r where r.batch_id=b.id and r.state='accepted'),
-    'failedCount',(select count(*) from ambassadors_local_campaign_batches.recipients r where r.batch_id=b.id and r.state='failed'),
-    'attentionCount',(select count(*) from ambassadors_local_campaign_batches.recipients r where r.batch_id=b.id and r.state='needs_attention'),
-    'cancelledCount',(select count(*) from ambassadors_local_campaign_batches.recipients r where r.batch_id=b.id and r.state='cancelled'),
-    'queuedCount',(select count(*) from ambassadors_local_campaign_batches.recipients r where r.batch_id=b.id and r.state='queued'),
-    'runningCount',(select count(*) from ambassadors_local_campaign_batches.recipients r where r.batch_id=b.id and r.state='running'),
-    'launchedAt',b.launched_at,'cancelledAt',b.cancelled_at);
+    'completedCount',counts.completed_count,'failedCount',counts.failed_count,'attentionCount',counts.attention_count,
+    'cancelledCount',counts.cancelled_count,'queuedCount',counts.queued_count,'runningCount',counts.running_count,
+    'launchedAt',b.launched_at,'cancelledAt',b.cancelled_at)
+  from (select count(*) filter (where r.state='accepted') as completed_count,
+               count(*) filter (where r.state='failed') as failed_count,
+               count(*) filter (where r.state='needs_attention') as attention_count,
+               count(*) filter (where r.state='cancelled') as cancelled_count,
+               count(*) filter (where r.state='queued') as queued_count,
+               count(*) filter (where r.state='running') as running_count
+          from ambassadors_local_campaign_batches.recipients r where r.batch_id=b.id) counts;
 $$;
 
 create or replace function ambassadors_local_campaign_batches.refresh_batch(p_id uuid)
@@ -339,7 +343,11 @@ begin
   if not found or r.state<>'running' or r.owner is distinct from p_owner or r.fence is distinct from p_fence or r.lease_until<=clock_timestamp() then raise exception 'CONFLICT'; end if;
   if p_outcome='accepted' then next_state:='accepted'; code:=null; receipt:=gen_random_uuid(); elsif p_outcome='failed' then next_state:='failed'; code:='FAKE_PROVIDER_REJECTED'; else next_state:='needs_attention'; code:='PROVIDER_OUTCOME_UNKNOWN'; end if;
   update ambassadors_local_campaign_batches.recipients set state=next_state,provider_receipt_id=receipt,last_error_code=code,owner=null,lease_until=null,updated_at=clock_timestamp() where id=r.id returning * into r;
-  perform ambassadors_local_campaign_batches.refresh_batch(r.batch_id);
+  -- Accepted work keeps a running batch running until its last queued/running
+  -- recipient settles. Avoid rescanning the whole batch for every receipt.
+  if p_outcome<>'accepted' or not exists(select 1 from ambassadors_local_campaign_batches.recipients where batch_id=r.batch_id and state in ('queued','running')) then
+    perform ambassadors_local_campaign_batches.refresh_batch(r.batch_id);
+  end if;
   select * into b from ambassadors_local_campaign_batches.batches where id=r.batch_id;
   response:=ambassadors_local_campaign_batches.detail(b)||jsonb_build_object('recipient',ambassadors_local_campaign_batches.recipient_dto(r)); return response;
 end $$;
