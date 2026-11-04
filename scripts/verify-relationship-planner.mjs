@@ -35,7 +35,7 @@ function concurrentRpc(name, args) {
     const child = spawn('psql', ['-X', '-qAt', '-w', '-v', 'ON_ERROR_STOP=1'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     let output = ''; let error = ''; const timeout = setTimeout(() => child.kill('SIGKILL'), 15000);
     child.stdout.on('data', chunk => { output += chunk; }); child.stderr.on('data', chunk => { error += chunk; });
-    child.on('error', reject); child.on('exit', code => {
+    child.on('error', reject); child.on('close', code => {
       clearTimeout(timeout);
       try { resolve({ code, error, value: code === 0 ? JSON.parse(output.trim()) : null }); } catch (failure) { reject(failure); }
     });
