@@ -11,7 +11,7 @@ Agreed pilot: the existing Dew Edit skincare workspace, US customers, Zapier int
 | Phase 2 — reliable integration execution | Default-off official Twilio binding, signed status/STOP routes, authenticated A2UI task links, safe mock Zapier ingress; staff configuration-status screen; synthetic campaign admission in 100-member chunks up to 10,000, exact Manager launch, fake quota/concurrency, ordering, leases/fences, failure replay and cancellation | Real SMS bulk-consent model, hosted workers/provider quotas and delivery reconciliation; full mixed-workload/burst/restart acceptance; production integration onboarding |
 | Phase 3 — daily operations | Search/paging and guarded source navigation; persisted fictional-staff ownership/handoff, internal notes, due/severity fields, optimistic revisions and immutable audit; organization-wide triage with owner/severity/due filters and browser-scoped saved views; source-bound recovery workflow detail with paged jobs/events | Remaining workflow details, shared team views, real team provisioning and usability sessions |
 | Phase 4 — change management | Persisted six-vector policy evaluation; approval stages a revision; separate Manager activation, pause and explicit rollback; bounded version/audit/target APIs and review UI; exact policy/evaluation/rollout provenance on simulated reuse | Hosted rollout, consented replay datasets, cohort rollout, broader policy types and measured outcome attribution |
-| Phase 5 — administration/trust | Existing single-business hosted roles remain; release and SMS setup procedures documented | Tenant provisioning/isolation throughout execution, full team administration, retention/export/deletion, backup/restore drills, alerts with owners and operational service plans |
+| Phase 5 — administration/trust | Hosted Manager access review and exact-version Operator offboarding with immutable command/audit receipts and fresh binding authorization; release and SMS setup procedures documented | Hosted offboarding/restore trial, tenant provisioning/isolation throughout execution, full team administration, retention/export/deletion, backup/restore drills, alerts with owners and operational service plans |
 | Phase 6 — measured growth | No new capacity claim | Requires the 10,000-customer milestone, followed by separately measured 100,000/million-record workloads |
 
 ## Capacity evidence
@@ -161,3 +161,30 @@ passed unit checks and 46 of 47 required SQL checks, then failed a concurrent
 planner assertion expecting the losing request to report `CONFLICT`. That
 failure is being isolated before the next full capacity run; required checks
 have not been waived.
+
+## Single-workspace access review checkpoint
+
+Candidate `d2dfb1a` (tree `aed7532d48edc6ec88c80da3a31d4909f6fb3e7f`)
+passed 2,959 unit/UI checks (132 optional skips), 48 required disposable SQL
+checks across 19 suites with zero skips, build and all built HTTP proofs.
+The [team access slice](ADR_TEAM_ACCESS_REVIEW.md) exposes at most two staff
+actors, requires hosted Manager authority in both API and SQL, and preserves
+exact-command retry, CAS versions, immutable audit and Auth-ID redaction.
+The built hosted-mode app denied the Operator's next session/customer read after
+disabling its binding. Its Auth provider was a loopback fixture, not real
+Supabase Auth; no hosted account was changed. Local demo personas cannot be
+offboarded through this feature. Additional client wire tests pass separately
+(19 API-client checks; full UI suite 884 checks).
+
+Promotion preparation now carries its selected launch product and shares one
+request-local stock snapshot across at most three previews. Per-customer
+authorization, feedback and history remain fresh; full-catalog ranking remains
+an explicit gate. The seven-operation 15-second smoke recorded 8,543 requests,
+zero errors and search/detail p95/p99 bounds 200/300 ms. It does not establish
+a causal speedup or production capacity.
+
+The earlier pushed checkpoint `3817922` is undergoing full Linux CI
+[41837049175](https://github.com/ndalia/ambassadors/actions/runs/41837049175);
+its required SQL, build and short HTTP checks passed before the sustained run.
+The administration candidate above is newer and still needs its own exact-head
+CI, including restart/restore preservation of offboarding state.

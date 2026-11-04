@@ -1,6 +1,6 @@
 # ADR — single-workspace access review and Operator offboarding
 
-Status: integrator-approved additive contract; implementation in progress.
+Status: implemented and verified locally; exact-head CI and hosted verification pending.
 
 The existing hosted authority remains the fixed `northline` workspace with
 `operator_demo` and `manager_demo` staff bindings. This slice exposes the current
@@ -39,3 +39,13 @@ authority, exact replay, changed-command conflicts, stale versions, forbidden
 targets, RLS/ACL and hosted resolver rejection after disabling. The local UI
 must describe its hosted-only boundary without pretending local signed demo
 personas can be offboarded.
+
+Local candidate `d2dfb1a` (tree `aed7532d48edc6ec88c80da3a31d4909f6fb3e7f`)
+passed 2,959 unit/UI checks (132 optional skips), all 48 required SQL checks
+(19 suites, zero skips), the production build and built HTTP proofs. The HTTP
+proof starts a separate app in hosted mode, uses the official Supabase Auth SDK
+against a loopback fake Auth provider and real disposable database bindings,
+and verifies that the disabled Operator loses the next session/customer read.
+It does not establish real Supabase Auth or hosted deployment behavior.
+The new access/binding/audit fingerprints are required during Linux restart
+and backup/restore checks; that new combined CI result remains pending.
