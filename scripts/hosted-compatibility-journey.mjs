@@ -89,8 +89,16 @@ try {
   check(JSON.stringify(await api(`/cases/${first.humanCase.id}/resolve`, operator, resolutionBody)) === JSON.stringify(resolved), 'operator_resolution_replays');
   const playbook = (await api('/playbooks', operator)).find(item => item.sourceCaseId === first.humanCase.id); check(playbook?.status === 'proposed' && !playbook.enabled, 'learned_playbook_waits_for_separate_manager');
   await api(`/playbooks/${playbook.id}/approve`, operator, { approverId: 'operator_demo', decision: 'approve', notes: 'Operator cannot approve their own recorded procedure.', idempotencyKey: key('approval-bypass') }, 'UNAUTHORIZED');
-  await api(`/playbooks/${playbook.id}/approve`, manager, { approverId: 'manager_demo', decision: 'approve', notes: 'Approved bounded reserve fulfillment with verified stock, policy limit and fresh customer consent.', idempotencyKey: key('approve-playbook') });
-  const approvedPlaybook = (await api('/playbooks', manager)).find(item => item.id === playbook.id); check(approvedPlaybook.status === 'approved' && approvedPlaybook.enabled && approvedPlaybook.approvedBy === 'manager_demo', 'manager_activates_bounded_procedure');
+  const stagedPlaybook = await api(`/playbooks/${playbook.id}/approve`, manager, { approverId: 'manager_demo', decision: 'approve', notes: 'Approved bounded reserve fulfillment with verified stock, policy limit and fresh customer consent.', idempotencyKey: key('approve-playbook') });
+  check(stagedPlaybook.status === 'approved' && !stagedPlaybook.enabled && stagedPlaybook.approvedBy === 'manager_demo', 'manager_approval_stages_bounded_procedure');
+  const rolloutDetail = await api(`/playbooks/${playbook.id}/version/page?limit=20`, manager);
+  check(rolloutDetail.playbook?.id === playbook.id && rolloutDetail.rollout?.state === 'staged' && rolloutDetail.rollout?.policyDigest === rolloutDetail.policyDigest, 'staged_rollout_detail_is_source_backed');
+  const activation = await api(`/playbooks/${playbook.id}/rollout`, manager, {
+    action: 'activate', expectedActorId: 'manager_demo', expectedVersion: rolloutDetail.rollout.version,
+    policyDigest: rolloutDetail.policyDigest, idempotencyKey: key('activate-playbook'),
+  });
+  check(activation.action === 'activate' && activation.rollout?.state === 'active', 'manager_activates_bounded_procedure');
+  const approvedPlaybook = (await api('/playbooks', manager)).find(item => item.id === playbook.id); check(approvedPlaybook.status === 'approved' && approvedPlaybook.enabled && approvedPlaybook.approvedBy === 'manager_demo', 'legacy_enabled_after_explicit_activation');
   const firstOutcome = await portal(`/order-requests?productId=${drop.id}&orderKey=${encodeURIComponent(firstBody.idempotencyKey)}`, maya);
   check(firstOutcome.current?.state === 'completed' && firstOutcome.current.receipt?.status === 'completed' && firstOutcome.current.totalCents === drop.priceCents, 'maya_completion_has_saved_receipt');
   journal.receipts.push({ customerId: 'maya', id: firstOutcome.current.receipt.id, orderId: firstOutcome.current.orderId, totalCents: firstOutcome.current.totalCents }); journal.playbookId = playbook.id; save();

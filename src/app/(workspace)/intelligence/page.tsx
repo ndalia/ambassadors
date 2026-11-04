@@ -148,13 +148,13 @@ export default function Intelligence() {
 
               <section className="playbook-ledger" aria-labelledby="playbook-ledger-title">
                 <div className="section-heading"><div><div className="eyebrow">EVIDENCE → REVIEW → REUSE</div><h2 id="playbook-ledger-title">What changed after an exception</h2></div><Link href="/approvals">Review proposals <ArrowRight size={14} /></Link></div>
-                <p className="muted-small">A resolution proposes a procedure. Only an approved, enabled playbook can handle matching cases within its saved constraints.</p>
-                {playbooks.length ? <div className="playbook-ledger-rows">{playbooks.map(item => <article key={item.id}><div><strong>{item.code.replaceAll('_', ' ').toLowerCase()}</strong><p>{item.description}</p><Link href={persona === 'manager_demo' ? '/approvals' : '/operator?caseId=' + encodeURIComponent(item.sourceCaseId)}>Source case <ArrowRight size={12} /></Link></div><dl><div><dt>Order limit</dt><dd>{'$' + (item.constraints.maxOrderValueCents / 100).toFixed(2)}</dd></div><div><dt>Stock required</dt><dd>{item.constraints.storeStockGte}+</dd></div><div><dt>Consent</dt><dd>{item.constraints.customerConsentRequired ? 'Required' : 'See policy'}</dd></div></dl><span className={'status-tag status-' + item.status}>{item.status === 'approved' ? item.enabled ? 'Approved · enabled' : 'Approved · paused' : item.status === 'proposed' ? 'Awaiting approval' : 'Rejected'}</span></article>)}</div> : <p className="empty-state">No playbooks recorded. Resolve a fulfillment exception with evidence to propose a reusable procedure.</p>}
+                <p className="muted-small">A resolution proposes a procedure. Only an approved playbook with an active rollout can handle matching cases within its saved constraints.</p>
+                {playbooks.length ? <div className="playbook-ledger-rows">{playbooks.map(item => <article key={item.id}><div><strong>{item.code.replaceAll('_', ' ').toLowerCase()}</strong><p>{item.description}</p><Link href={persona === 'manager_demo' ? '/approvals' : '/operator?caseId=' + encodeURIComponent(item.sourceCaseId)}>Source case <ArrowRight size={12} /></Link><Link href={'/workflows/playbooks/' + encodeURIComponent(item.id)}>Inspect rollout <ArrowRight size={12} /></Link></div><dl><div><dt>Order limit</dt><dd>{'$' + (item.constraints.maxOrderValueCents / 100).toFixed(2)}</dd></div><div><dt>Stock required</dt><dd>{item.constraints.storeStockGte}+</dd></div><div><dt>Consent</dt><dd>{item.constraints.customerConsentRequired ? 'Required' : 'See policy'}</dd></div></dl><span className={'status-tag status-' + item.status}>{item.status === 'approved' ? 'Approved · inspect rollout' : item.status === 'proposed' ? 'Awaiting approval' : 'Rejected'}</span></article>)}</div> : <p className="empty-state">No playbooks recorded. Resolve a fulfillment exception with evidence to propose a reusable procedure.</p>}
                 <div className="queue-pagination" aria-label="Playbook pages"><button type="button" disabled={!playbookCursorStack.length || loading} onClick={() => { const previous = playbookCursorStack.at(-1); setPlaybookCursorStack(playbookCursorStack.slice(0, -1)); setPlaybookCursor(previous); }}>Previous</button><span>Page {playbookCursorStack.length + 1}</span><button type="button" disabled={!playbookNextCursor || loading} onClick={() => { if (playbookNextCursor) { setPlaybookCursorStack([...playbookCursorStack, playbookCursor]); setPlaybookCursor(playbookNextCursor); } }}>Next</button></div>
               </section>
               <div className="two-up">
                 <section className="panel" aria-labelledby="compare-title">
-                  <div className="eyebrow">Before and after approval</div>
+                  <div className="eyebrow">Before and after rollout activation</div>
                   <h2 id="compare-title">Needed a human → automatic</h2>
                   <div className="compare-grid">
                     <div className="compare-col compare-before">
@@ -166,8 +166,8 @@ export default function Intelligence() {
                       </ul>
                     </div>
                     <div className="compare-col compare-after">
-                      <small>Matching request after approval</small>
-                      <strong>{reuseCount > 0 ? 'Completed by the playbook' : 'Not yet observed'}</strong>
+                        <small>Matching request after activation</small>
+                        <strong>{reuseCount > 0 ? 'Completed by an active rollout' : 'Not yet observed'}</strong>
                       <ul>
                         <li>{reuseCount} recorded playbook {reuseCount === 1 ? 'reuse' : 'reuses'}</li>
                         <li>Fresh customer consent each time</li>

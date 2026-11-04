@@ -59,7 +59,13 @@ TypeScript and the Webpack production build pass. Unit tests pass; database suit
 - [ ] Human resolution persists store, operator evidence, resulting order receipt, and elapsed operator time.
 - [ ] Human trace produces a proposed playbook; proposal is not auto-active.
 - [ ] Only manager approves playbook; must pass positive and negative tests.
-- [ ] Approved playbook automates the same type of *authorized* action for the next task.
+- [ ] Approval persists six policy vectors and stages the exact revision without enabling execution.
+- [ ] A separate Manager activation enables the same type of *authorized* action; reuse retains exact revision, digest, evaluation and rollout IDs.
+- [ ] Stale actor/version/digest and conflicting activation are rejected without state changes; command replay returns the original receipt.
+- [ ] Pause has no implicit fallback; explicit rollback restores only a previously active, evaluated lower revision.
+- [ ] Rollout audit/target pages are bounded and tenant-scoped; Operator reads are permitted and rollout mutations are denied.
+- [ ] Approved policy contents and evaluation/audit history are immutable; migration backfill rejects malformed legacy policy.
+- [ ] Existing local databases apply pending migrations before final rollout overrides, preserving the same canonical checkout guards.
 - [ ] Business dashboard metrics reflect newly created events; refreshing doesn't reset state.
 - [ ] Action retries use idempotency; no duplicate orders, no double stock decrements.
 

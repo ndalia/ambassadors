@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -8,10 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { composeLocalCheckoutInstall } from '../../scripts/local-checkout-install.mjs';
 
 const script = fileURLToPath(new URL('../../scripts/start-local-demo.mjs', import.meta.url));
+const migrationNames = readdirSync(fileURLToPath(new URL('../../supabase/migrations', import.meta.url)))
+  .filter(name => name.endsWith('.sql')).sort();
 const directories: string[] = [];
 afterEach(() => { for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true }); });
 
-function run(args: string[], snapshot: { exists: boolean; initialized: boolean; tables: number; scenario?: string; productionBuild?: boolean; captureLaunch?: boolean; relationshipEnabled?: boolean; plannerEnabled?: boolean; plannerConfigured?: boolean } = { exists: true, initialized: false, tables: 1 }) {
+function run(args: string[], snapshot: { exists: boolean; initialized: boolean; tables: number; scenario?: string; productionBuild?: boolean; captureLaunch?: boolean; relationshipEnabled?: boolean; plannerEnabled?: boolean; plannerConfigured?: boolean; appliedMigrations?: string[] } = { exists: true, initialized: false, tables: 1 }) {
   const directory = mkdtempSync(join(tmpdir(), 'ambassadors-boot-test-'));
   directories.push(directory);
   const trace = join(directory, 'trace.jsonl');
@@ -38,6 +40,7 @@ childProcess.spawnSync=(command,args,options={})=>{
  if(input.includes('from pg_database')) stdout=state.exists?'t':'f';
  else if(input.includes('to_regclass')) stdout=state.initialized?'t':'f';
  else if(input.includes('from pg_tables')) stdout=String(state.tables);
+ else if(input.includes('from ambassadors_local_boot.migrations')) stdout=JSON.stringify(state.appliedMigrations ?? []);
  else if(input.includes('select name from ambassadors_local_boot.scenario')) stdout=state.scenario||'';
  else if(input.includes('select count(*) from public.organizations')) stdout='0';
  return {status:0,signal:null,stdout,stderr:''};
@@ -50,7 +53,8 @@ childProcess.spawn=(command,args,options)=>{
 syncBuiltinESMExports();
 globalThis.fetch=async()=>new Response('{}',{status:200});
 `);
-  const result = spawnSync(process.execPath, ['--import', preload, script, ...args], { encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL', env: { ...process.env, AMBASSADORS_POSTGREST_BIN: join(directory, 'postgrest'), BOOT_TRACE: trace, BOOT_LAUNCH_TRACE: launchTrace, BOOT_SNAPSHOT: JSON.stringify(snapshot), TELEGRAM_BOT_TOKEN: '', TELEGRAM_CHAT_ID: '', OPENAI_API_KEY: snapshot.plannerConfigured ? 'fixture-planner-key-never-sent' : '', AMBASSADORS_RELATIONSHIP_PLANNER_ENABLED: String(snapshot.plannerEnabled ?? false), AMBASSADORS_LOCAL_TELEGRAM_ENABLED: 'false', AMBASSADORS_DURABLE_WORKFLOWS_ENABLED: 'false', AMBASSADORS_RELATIONSHIP_AGENT_ENABLED: String(snapshot.relationshipEnabled ?? false), PGHOST: 'production.invalid', PGHOSTADDR: '203.0.113.1', PGDATABASE: 'production' } });
+  const bootSnapshot = { ...snapshot, appliedMigrations: snapshot.appliedMigrations ?? migrationNames };
+  const result = spawnSync(process.execPath, ['--import', preload, script, ...args], { encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL', env: { ...process.env, AMBASSADORS_POSTGREST_BIN: join(directory, 'postgrest'), BOOT_TRACE: trace, BOOT_LAUNCH_TRACE: launchTrace, BOOT_SNAPSHOT: JSON.stringify(bootSnapshot), TELEGRAM_BOT_TOKEN: '', TELEGRAM_CHAT_ID: '', OPENAI_API_KEY: snapshot.plannerConfigured ? 'fixture-planner-key-never-sent' : '', AMBASSADORS_RELATIONSHIP_PLANNER_ENABLED: String(snapshot.plannerEnabled ?? false), AMBASSADORS_LOCAL_TELEGRAM_ENABLED: 'false', AMBASSADORS_DURABLE_WORKFLOWS_ENABLED: 'false', AMBASSADORS_RELATIONSHIP_AGENT_ENABLED: String(snapshot.relationshipEnabled ?? false), PGHOST: 'production.invalid', PGHOSTADDR: '203.0.113.1', PGDATABASE: 'production' } });
   let calls: Array<{ input: string; host: string; database: string; hostAddress?: string }> = [];
   try { calls = readFileSync(trace, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)); } catch {}
   const diagnostics = JSON.stringify({ args, error: result.error?.message ?? null, status: result.status, signal: result.signal, mockCalls: calls.length });

@@ -3298,3 +3298,25 @@ values and optional `includePreviews`. It returns campaign/audience metadata
 and at most three customer previews, each with at most three recommendations.
 It omits outcomes and receipt history; Promotions uses bounded Analytics for
 those totals and receipt pages. The frozen overview route stays compatible.
+
+### Additive ADR — explicit playbook rollout (2026-11-04)
+
+The [playbook rollout ADR](ADR_PLAYBOOK_ROLLOUT.md) preserves the frozen
+`Playbook` DTO and adds `src/contracts/playbook-rollout.ts`:
+
+- Staff `GET /api/v1/playbooks/:id/version/page` returns the actual revision,
+  policy digest, persisted six-vector evaluation, rollout/current-active state,
+  and bounded audit page (twenty default/fifty maximum).
+- Staff `GET /api/v1/playbooks/:id/rollback-targets/page` lists bounded,
+  previously active, lower-revision targets of the same organization/code.
+- Manager `POST /api/v1/playbooks/:id/rollout` accepts exact actor assertion,
+  expected rollout version, source policy digest, idempotency key, action and
+  an explicit target ID for rollback. Its receipt describes the source rollout;
+  `activeVersion` can identify another revision after rollback.
+
+The existing approve payload/response shape remains unchanged, but a new
+approval stages the tested revision with `enabled=false`. Activation is a
+separate Manager decision. Pause admits no implicit older-version fallback.
+Rollback records both the source retirement and the named target activation.
+Every order retains its existing consent, server-price, budget and stock checks.
+Implementation and parity verification must complete before release.

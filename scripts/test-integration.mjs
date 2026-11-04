@@ -27,6 +27,7 @@ const suites = [
   ['recovery-workflow-sql', 'AMBASSADORS_RECOVERY_WORKFLOW_SQL'],
   ['customer-page-sql', 'AMBASSADORS_CUSTOMER_PAGE_EVALUATION'],
   ['skincare-analytics-sql', 'AMBASSADORS_SKINCARE_ANALYTICS_SQL'],
+  ['playbook-rollout-sql', 'AMBASSADORS_PLAYBOOK_ROLLOUT_SQL'],
   ['campaign-batches-sql', 'AMBASSADORS_CAMPAIGN_BATCH_EVALUATION'],
 ];
 const env = { PATH: process.env.PATH, NODE_ENV: 'test',

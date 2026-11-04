@@ -117,6 +117,7 @@ try {
   const exists = sql(`select exists(select 1 from pg_database where datname='${database}');`, 'postgres') === 't';
   if (!exists) sql(`create database ${database};`, 'postgres');
   const bootstrapped = sql("select to_regclass('ambassadors_local_boot.migrations') is not null;") === 't';
+  const migrations = readdirSync(`${root}/supabase/migrations`).filter(name => name.endsWith('.sql')).sort();
   if (!bootstrapped) {
     if (sql("select count(*) from pg_tables where schemaname='public';") !== '0') throw new Error('Refusing to initialize an existing database without the local demo marker.');
     const roles = `do $$ begin
@@ -124,12 +125,19 @@ try {
       if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated nologin; end if;
       if not exists(select 1 from pg_roles where rolname='service_role') then create role service_role nologin bypassrls; end if;
     end $$;`;
-    const migrations = readdirSync(`${root}/supabase/migrations`).filter(name => name.endsWith('.sql')).sort();
     // These two tables satisfy migration foreign keys, not hosted Supabase Auth.
     const fixture = 'create schema auth; create table auth.users(id uuid primary key); create table auth.sessions(id uuid primary key,user_id uuid not null references auth.users(id));';
     sql(`begin; ${roles} ${fixture}\n${migrations.map(name => readFileSync(`${root}/supabase/migrations/${name}`, 'utf8')).join('\n')}\ncreate schema ambassadors_local_boot; create table ambassadors_local_boot.migrations(name text primary key); ${migrations.map(name => `insert into ambassadors_local_boot.migrations values('${name}');`).join('\n')}\ncommit;`);
     sql(readFileSync(`${root}/scripts/seed.sql`, 'utf8'));
     console.log('Initialized isolated local demo database.');
+  } else {
+    const applied = new Set(JSON.parse(sql("select coalesce(jsonb_agg(name),'[]'::jsonb) from ambassadors_local_boot.migrations;")));
+    if ([...applied].some(name => !migrations.includes(name))) throw new Error('The local database includes migrations missing from this checkout; use its matching source revision.');
+    for (const name of migrations.filter(name => !applied.has(name))) {
+      if (!/^[0-9]+_[a-z0-9_]+\.sql$/.test(name)) throw new Error('The local migration filename is invalid.');
+      sql(`begin;\n${readFileSync(`${root}/supabase/migrations/${name}`, 'utf8')}\ninsert into ambassadors_local_boot.migrations(name) values('${name}');\ncommit;`);
+      console.log(`Applied pending isolated local migration: ${name}`);
+    }
   }
   install(readFileSync(`${root}/scripts/local-customer-context.sql`, 'utf8'));
   install(readFileSync(`${root}/scripts/local-recommendation-feedback.sql`, 'utf8'));
@@ -189,6 +197,9 @@ try {
   install(readFileSync(`${root}/scripts/local-relationship-planning.sql`, 'utf8'));
   install(readFileSync(`${root}/scripts/local-relationship-knowledge.sql`, 'utf8'));
   install(readFileSync(`${root}/scripts/local-relationship-execution.sql`, 'utf8'));
+  // Rollout selection is the final local override: it must follow every
+  // relationship evidence reader and the checkout composer.
+  install(readFileSync(`${root}/scripts/local-playbook-rollout.sql`, 'utf8'));
   sql(`select public.ambassadors_relationship_planner_configure(${relationshipPlannerEnabled});`);
   const customerRepliesEnabled = localEnv.AMBASSADORS_CUSTOMER_REPLIES_ENABLED?.trim().toLowerCase() !== 'false';
   const operatorRepliesEnabled = customerRepliesEnabled && durableWorkflowsEnabled && localEnv.AMBASSADORS_LOCAL_TELEGRAM_ENABLED === 'true'

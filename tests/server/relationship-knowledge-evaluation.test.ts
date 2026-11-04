@@ -461,17 +461,38 @@ describe.skipIf(process.env.AMBASSADORS_RELATIONSHIP_KNOWLEDGE_EVALUATION !== 't
         const withdrawn = f.workspace().brain.retrieval; expect(withdrawn.items).toEqual([]); expect(k.sources('maya').sources.some((source: any) => source.scope.kind === 'customer')).toBe(false);
         expect(k.detail(boundedNotes[0]).currentReviewedRevision.eligibility.reason).toBe('CONSENT_WITHDRAWN'); expect(f.effects()).toEqual(consentEffects);
         noteCase('withdrawn_customer_consent_excludes_all_staff_retrieval_and_customer_sources');
-        // Canonical fixture states test source eligibility, not a new playbook approval flow.
-        const proposedProcedure = randomUUID(); const approvedProcedure = randomUUID();
+        // Canonical source eligibility requires a persisted, evaluated rollout;
+        // an arbitrary approved/enabled row must not become a business source.
+        const proposedProcedure = randomUUID(); const unboundApprovedProcedure = randomUUID();
         f.sql(`insert into public.playbooks(id,org_id,code,description,status,conditions,action_spec,approved_by,approved_at,enabled) values
           (${q(proposedProcedure)},'northline','KNOWLEDGE-PROPOSED','Fixture procedure awaiting review','proposed','{}','{}',null,null,false),
-          (${q(approvedProcedure)},'northline','KNOWLEDGE-APPROVED','Fixture approved reserve procedure','approved','{}','{}','manager_demo',clock_timestamp(),true);`);
-        const procedureRef = k.source('approved_playbook', approvedProcedure); expect(procedureRef.expectedRevision).toMatch(/^[a-f0-9]{64}$/);
+          (${q(unboundApprovedProcedure)},'northline','KNOWLEDGE-APPROVED','Fixture approved reserve procedure','approved','{}','{}','manager_demo',clock_timestamp(),true);`);
+        expect(() => k.source('approved_playbook', unboundApprovedProcedure)).toThrow(/Missing canonical source/);
         expect(() => k.source('approved_playbook', proposedProcedure)).toThrow(/Missing canonical source/);
-        expect(() => k.propose(null, [{ kind: 'approved_playbook', id: proposedProcedure, expectedRevision: procedureRef.expectedRevision }], 'Unapproved procedure source', 'Reserve fulfillment context cannot promote an unapproved procedure.')).toThrow(/CONFLICT/);
+        expect(() => k.propose(null, [{ kind: 'approved_playbook', id: proposedProcedure, expectedRevision: 'unbound' }], 'Unapproved procedure source', 'Reserve fulfillment context cannot promote an unapproved procedure.')).toThrow(/CONFLICT/);
+
+        const sourceCaseId = noorOrders[0].humanCase.id;
+        f.rpc('ambassadors_resolve', `'northline','operator_demo',${q(sourceCaseId)}::uuid,${j({
+          operatorId: 'operator_demo', storeId: 'SF-STORE',
+          resolution: 'Complete the consented reserve fulfillment from verified store stock.',
+          evidence: 'Confirmed current SF-STORE stock and the persisted customer purchase permission.',
+          idempotencyKey: key('knowledge-playbook-resolve'),
+        })}`);
+        const evaluatedProcedure = f.sql(`select id::text from public.playbooks where org_id='northline' and source_case_id=${q(sourceCaseId)}::uuid order by revision desc limit 1;`);
+        expect(f.rpc('ambassadors_approve', `'northline','manager_demo',${q(evaluatedProcedure)}::uuid,${j({
+          approverId: 'manager_demo', decision: 'approve',
+          notes: 'Reviewed the persisted store evidence and bounded policy vectors.',
+          idempotencyKey: key('knowledge-playbook-approve'),
+        })}`)).toMatchObject({ status: 'approved', enabled: false });
+        const staged = f.value<{ policy_digest: string; version: number }>(`select jsonb_build_object('policy_digest',policy_digest,'version',version) from public.playbook_rollouts where playbook_id=${q(evaluatedProcedure)}::uuid;`);
+        expect(f.rpc('ambassadors_playbook_rollout', `'northline','manager_demo',${q(evaluatedProcedure)}::uuid,${j({
+          action: 'activate', expectedActorId: 'manager_demo', expectedVersion: staged.version,
+          policyDigest: staged.policy_digest, idempotencyKey: key('knowledge-playbook-activate'),
+        })}`)).toMatchObject({ rollout: { state: 'active' } });
+        const procedureRef = k.source('approved_playbook', evaluatedProcedure); expect(procedureRef.expectedRevision).toMatch(/^[a-f0-9]{64}$/);
         const procedureNote = k.propose(null, [procedureRef], 'Approved reserve procedure context', 'Reserve fulfillment context refers to an already approved procedure without extending its limits.'); k.review(procedureNote.receipt.noteId);
         expect(k.detail(procedureNote.receipt.noteId).currentReviewedRevision.sources[0].trust).toBe('approved_procedure');
-        noteCase('source_catalog_includes_only_enabled_approved_procedures_without_new_authority');
+        noteCase('source_catalog_requires_evaluated_active_rollout_without_new_authority');
 
         expect(f.sql("select has_schema_privilege('anon','ambassadors_local_relationship_knowledge','usage') or has_schema_privilege('authenticated','ambassadors_local_relationship_knowledge','usage');")).toBe('f');
         expect(f.sql("select has_table_privilege('service_role','ambassadors_local_relationship_knowledge.revisions','update,delete') or has_table_privilege('service_role','ambassadors_local_relationship_knowledge.commands','update,delete');")).toBe('f');

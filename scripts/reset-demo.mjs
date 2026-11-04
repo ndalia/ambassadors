@@ -27,6 +27,9 @@ const canonicalRelations = [
   'organizations',
   'orders',
   'playbooks',
+  'playbook_evaluations',
+  'playbook_rollout_audit',
+  'playbook_rollouts',
   'products',
   'recommendation_sets',
 ];

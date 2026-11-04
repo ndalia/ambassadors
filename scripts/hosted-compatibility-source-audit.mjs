@@ -43,8 +43,24 @@ export function auditHostedCompatibilitySource(root) {
     table: statement.match(/^insert\s+into\s+([^\s(]+)/i)?.[1] ?? null,
     insertOnly: /^insert\b/i.test(statement), onConflictDoNothing: /on conflict(?:\s*\([^)]*\))?\s+do nothing\s*$/i.test(statement), sql: normalize(statement).slice(0, 280),
   }));
+  const rolloutNames = readdirSync(`${root}/supabase/migrations`).filter(name => /_playbook_rollouts\.sql$/.test(name));
+  assert.equal(rolloutNames.length, 1, 'The final rollout override requires one managed owner.');
+  const rolloutSql = readFileSync(`${root}/supabase/migrations/${rolloutNames[0]}`, 'utf8');
+  const localRollout = splitSqlStatements(readFileSync(`${root}/scripts/local-playbook-rollout.sql`, 'utf8'))
+    .filter(statement => !/^(begin|commit)$/i.test(statement) && !(/^do\b/i.test(statement) && /current_database\(\)/.test(statement)));
+  const managedRollout = splitSqlStatements(rolloutSql).map(normalize);
+  let previous = -1;
+  const rolloutEqual = localRollout.every(statement => {
+    const found = managedRollout.indexOf(normalize(statement), previous + 1);
+    if (found < 0) return false;
+    previous = found;
+    return true;
+  });
+  const rolloutOverride = { source: 'local-playbook-rollout.sql', migration: rolloutNames[0], equal: rolloutEqual,
+    statements: localRollout.length, sha256: createHash('sha256').update(rolloutSql).digest('hex'),
+    topLevelDataChanges: localRollout.filter(statement => /^(?:insert|update|delete|truncate|copy|call)\b/i.test(statement)).map(normalize) };
   return { mode: 'read_only_source_comparison', migration: name, sha256: createHash('sha256').update(runtime).digest('hex'),
-    comparison: 'Statement order and SQL text compared after whitespace normalization; only transaction wrappers, local installation guards and named historical settlement updates are excluded.', sections, topLevelDataChanges };
+    comparison: 'Statement order and SQL text compared after whitespace normalization; only transaction wrappers, local installation guards and named historical settlement updates are excluded.', sections, topLevelDataChanges, rolloutOverride };
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   assert.equal(process.argv.length, 2, 'This source audit accepts no target or credentials.');

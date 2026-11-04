@@ -54,6 +54,11 @@ const capacityResourceProfile = {
 };
 let resourceUnits;
 let previousPostgresCpu;
+const playbookStateSql = `jsonb_build_object(
+  'policies',(select count(*) from public.playbooks),
+  'evaluations',(select count(*) from public.playbook_evaluations),
+  'audit',(select count(*) from public.playbook_rollout_audit),
+  'rollouts',md5(coalesce((select string_agg(id::text||':'||playbook_id::text||':'||version::text||':'||state||':'||policy_digest||':'||evaluation_id::text,'|' order by id) from public.playbook_rollouts),'')))`;
 
 function assert(condition, message) { if (!condition) throw new Error(message); }
 function quoteIdentifier(value) { assert(/^[a-z][a-z0-9_]{0,62}$/.test(value), 'Refusing an invalid disposable database identifier.'); return `"${value}"`; }
@@ -412,7 +417,7 @@ async function main() {
     };
     const restartDatabase = async signal => {
       assert(restartDrill && createdCluster && createdDatabase, 'Capacity may only restart its own isolated cluster.');
-      const fingerprintSql = `select jsonb_build_object('customers',(select count(*) from public.customers),'orders',(select count(*) from public.orders),'events',(select count(*) from public.agent_events),'recipients',(select count(*) from ambassadors_local_campaign_batches.recipients),'accepted',(select count(*) from ambassadors_local_campaign_batches.recipients where state='accepted'));`;
+      const fingerprintSql = `select jsonb_build_object('customers',(select count(*) from public.customers),'orders',(select count(*) from public.orders),'events',(select count(*) from public.agent_events),'recipients',(select count(*) from ambassadors_local_campaign_batches.recipients),'accepted',(select count(*) from ambassadors_local_campaign_batches.recipients where state='accepted'),'playbookState',${playbookStateSql});`;
       const before = sql(fingerprintSql);
       const started = Date.now();
       const stop = launch(pgBin('pg_ctl'), ['-w', '-D', clusterPath, '-m', 'immediate', 'stop'], pgEnvironment('postgres'), 'capacity database stop');
@@ -459,7 +464,7 @@ async function main() {
   let recoveryDrill = null;
   if (restartDrill) {
     const recoveredAt = Date.now();
-    const fingerprintSql = `select jsonb_build_object('customers',(select count(*) from public.customers),'orders',(select count(*) from public.orders),'events',(select count(*) from public.agent_events),'merchantFacts',(select count(*) from ambassadors_local_merchant.facts),'merchantEvents',(select count(*) from ambassadors_local_merchant.events),'merchantNotifications',(select count(*) from ambassadors_local_merchant.notifications),'smsOutbox',(select count(*) from ambassadors_sms_private.outbox));`;
+    const fingerprintSql = `select jsonb_build_object('customers',(select count(*) from public.customers),'orders',(select count(*) from public.orders),'events',(select count(*) from public.agent_events),'merchantFacts',(select count(*) from ambassadors_local_merchant.facts),'merchantEvents',(select count(*) from ambassadors_local_merchant.events),'merchantNotifications',(select count(*) from ambassadors_local_merchant.notifications),'smsOutbox',(select count(*) from ambassadors_sms_private.outbox),'playbookState',${playbookStateSql});`;
     const beforeRestart = sql(fingerprintSql);
     clusterCommand('pg_ctl', ['-w', '-D', clusterPath, '-m', 'immediate', 'stop']);
     startCluster();

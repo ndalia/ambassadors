@@ -10,7 +10,7 @@ Agreed pilot: the existing Dew Edit skincare workspace, US customers, Zapier int
 | Phase 1 — bounded data path | Paged customer/case/playbook APIs and consuming screens; bounded run summaries/event history in operator/approvals with customer evidence redaction; customer-owned historical order cursors; filtered counts/cursors; bounded skincare comparisons; recorded Analytics aggregates and six/twenty-row receipt pages; managed measured read indexes | Remaining purchase/catalog/legacy outcome reads; asynchronous projections; hosted index application/plans; complete mixed HTTP/UI workload and realistic retention |
 | Phase 2 — reliable integration execution | Default-off official Twilio binding, signed status/STOP routes, authenticated A2UI task links, safe mock Zapier ingress; synthetic campaign admission in 100-member chunks up to 10,000, exact Manager launch, fake quota/concurrency, ordering, leases/fences, failure replay and cancellation | Real SMS bulk-consent model, hosted workers/provider quotas and delivery reconciliation; full mixed-workload/burst/restart acceptance; production integration onboarding |
 | Phase 3 — daily operations | Search/paging and guarded source navigation; persisted fictional-staff ownership/handoff, internal notes, due/severity fields, optimistic revisions and immutable audit; organization-wide triage with owner/severity/due filters and browser-scoped saved views; source-bound recovery workflow detail with paged jobs/events | Remaining workflow details, shared team views, real team provisioning and usability sessions |
-| Phase 4 — change management | Existing governed source-case/playbook decisions remain intact | Versioned evaluation sets, staged rollout/pause/rollback and outcome attribution by executable version |
+| Phase 4 — change management | Persisted six-vector policy evaluation; approval stages a revision; separate Manager activation, pause and explicit rollback; bounded version/audit/target APIs and review UI; exact policy/evaluation/rollout provenance on simulated reuse | Hosted rollout, consented replay datasets, cohort rollout, broader policy types and measured outcome attribution |
 | Phase 5 — administration/trust | Existing single-business hosted roles remain; release and SMS setup procedures documented | Tenant provisioning/isolation throughout execution, full team administration, retention/export/deletion, backup/restore drills, alerts with owners and operational service plans |
 | Phase 6 — measured growth | No new capacity claim | Requires the 10,000-customer milestone, followed by separately measured 100,000/million-record workloads |
 
@@ -95,3 +95,24 @@ selection while traversing six/newer and one/older receipts with complete
 seven-order totals; the 390-pixel layout had no document overflow or browser
 errors. Existing catalog and customer-context work inside recommendation
 preparation remains an explicit performance gate.
+
+The first [versioned playbook rollout](44_VERSIONED_PLAYBOOK_ROLLOUT_DESIGN.md)
+slice separates approval from activation. Approval saves six deterministic
+policy vectors and a staged revision. Manager commands explicitly activate,
+pause or roll back to a previously active evaluated revision. The canonical
+store path retains all consent, price, budget and stock guards and emits exact
+revision/digest/evaluation/rollout provenance. Paused or staged policy has no
+implicit fallback. Version, audit and rollback-target reads are bounded.
+
+The built HTTP proof covered exact command replay, stale version/digest and
+role rejection, conflicting activation, explicit rollback, canonical simulated
+store fulfillment, reuse provenance and pause with no fallback. Browser checks
+verified Operator read-only access and Manager activation, pause and rollback
+receipts. A long-digest mobile overflow was fixed; both Operator and Manager
+views fit a 390-pixel viewport without document overflow or browser errors.
+Disposable SQL checks cover legacy backfill, immutable history, concurrent
+commands and malformed policy/evaluation identities. No hosted migration or
+live provider action is claimed. Combined source-bound test/build/HTTP reports
+are retained in release artifacts; exact final commit CI remains the release
+authority. Customer cohorts, consented replay datasets and broader policy types
+remain outside this first slice.
