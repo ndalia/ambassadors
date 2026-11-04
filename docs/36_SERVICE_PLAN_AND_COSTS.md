@@ -1,6 +1,6 @@
 # Service plan and costs — US SMS-first pilot
 
-Updated 2026-11-03. Recommendation, not evidence that accounts are subscribed or connected. Prices USD before tax; confirm billing cadence, quota and checkout price before purchase. Assumptions: one business, 10,000 customer profiles, one developer, simulated orders, Zapier merchant ingress, and SMS linking to authenticated A2UI web cards. Customer count does not determine traffic or capacity.
+Updated 2026-11-04 (toll-free sender comparison; other stack prices checked 2026-11-03). Recommendation, not evidence that accounts are subscribed or connected. Prices USD before tax; confirm billing cadence, quota and checkout price before purchase. Assumptions: one business, 10,000 customer profiles, one developer, simulated orders, Zapier merchant ingress, and SMS linking to authenticated A2UI web cards. Customer count does not determine traffic or capacity.
 
 The user selected the existing **Dew Edit** skincare workspace for this pilot.
 Its catalog and customer data remain fictional; a registered sending entity and
@@ -30,7 +30,7 @@ gate; no visibility or protection setting was changed.
 | Vercel Pro | Keep the existing hosting platform | $20/month starting price, usage overages and additional paid developer seats extra | Next.js app/API and preview deployments. Staff using Ambassadors are not Vercel developer seats. |
 | GitHub Pro | Needed to enforce required CI on this private personal repository | $4/month | Protected branches and required review/check controls; Actions usage beyond included compute is extra. |
 | Supabase Pro | Use for the production pilot, separate staging DB | $25/month organization plan, $10 monthly compute credit; Micro about $10/project/month | Database, Auth and persisted queues. Production + staging Micro projects total about $35/month before overages. This is a cost example, not a compute sizing result. |
-| Twilio Programmable Messaging | Required for live SMS | $0.0083 per US outbound/inbound SMS segment plus carrier fees; local number $1.15/month | Send a short notification and HTTPS link to customer task cards; signed delivery callbacks and opt-out handling. Use a paid account and approved registered sender. |
+| Twilio Programmable Messaging | Required for live SMS | $0.0083 per US outbound/inbound SMS segment plus carrier fees; local number $1.15/month or toll-free $2.15/month | Send a short notification and HTTPS link to customer task cards; signed delivery callbacks and opt-out handling. Use a paid account and approved registered sender. |
 | Zapier Professional | Use for merchant integration as requested | Advertised from $19.99/month; task tier and billing cadence change price | Webhook-based customer/catalog/order/stock events. Keep commercial authorization, deduplication and durable execution inside Ambassadors. |
 | Background execution | Reuse the existing Supabase/Vercel scheduler initially; separate worker host only when measured needs require it | Reserve an extra $25–60/month if a continuous worker host is needed; estimate | Existing scheduled dispatch already handles bounded hosted work. SMS bulk execution still needs implementation and throughput verification. Render is a candidate for continuous Node workers; its Pro workspace is $25/month plus compute. |
 | Monitoring | Required capability; paid vendor optional initially | Reserve $0–30/month initially; estimate | Error alerts, uptime, queue age and worker freshness with an accountable owner. Configure redaction before external error reporting. |
@@ -68,6 +68,28 @@ The one-segment copy test covers the three short seeded IDs and a short origin;
 it is not a guarantee for arbitrary customer names/IDs, Unicode or production URLs.
 
 For a low-volume standard brand, Twilio's current help article lists $4.50 one-time brand registration and $15 campaign vetting. Its overview advertises campaign recurring fees of $1.50–10/month; other brand types and review options differ. Budget **$20–70 one-time setup** as an allowance and verify the selected brand/use-case quote. A 10,000-recipient campaign may need throttling over multiple days depending on approved carrier throughput; customer count does not grant throughput. [Registration overview](https://www.twilio.com/en-us/phone-numbers/a2p-10dlc), [registration guide](https://www.twilio.com/docs/messaging/compliance/a2p-10dlc/direct-standard-onboarding).
+
+For a new US notification sender, my first choice is a **verified toll-free
+number** if Dew Edit has the required registered business identity and does not
+need a local area code. This is a recommendation, not a verification result.
+Twilio lists $2.15/month rental and the same $0.0083 SMS base; the AT&T/T-Mobile
+example surcharges above also apply to its toll-free table. Toll-free has its
+own verification process; the 10DLC brand/campaign fee example above describes
+the local-number alternative. Confirm the selected sender quote before paying.
+[Toll-free pricing](https://www.twilio.com/en-us/sms/pricing/us),
+[verification requirements](https://www.twilio.com/docs/messaging/compliance/toll-free/api-onboarding).
+
+With that sender, the small-pilot fixed example is about **$61/month before
+SMS**, or **$81/month with entry-tier Zapier**, before tax/overages. Registration
+still requires business evidence and an approved opt-in flow. Do not purchase a
+number solely on the fictional workspace name. A registered local 10DLC sender
+is the alternative when a local identity or existing approved sender matters.
+
+Leave optional per-message add-ons out of the initial quote. Twilio currently
+lists Engagement Suite and Compliance Toolkit at $0.015 per outbound message
+each; those are separate from the core messaging price. The pilot must still
+meet its consent and opt-out requirements.
+[Optional SMS feature pricing](https://www.twilio.com/en-us/sms/pricing/us).
 
 Zapier bills successful action tasks rather than customer records: 10,000 order events with two billable actions means about 20,000 tasks, excluding other flows. Do not assume the entry price covers that. Recommended flow: merchant trigger → one authenticated Ambassadors webhook; Ambassadors then owns queueing, approvals, outcomes and messaging. Mock orders can use local fixtures without purchasing Zapier immediately. Purchase the appropriate paid tier when connecting the first real merchant.
 

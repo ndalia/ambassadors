@@ -3,6 +3,27 @@ import { CAPACITY_MARKER } from './roadmap-capacity-http.mjs';
 
 const check = (value, message) => { if (!value) throw new Error(message); };
 
+const boundedWorkerCounts = value => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const fields = ['admitted', 'accepted', 'queued', 'running', 'attention'];
+  if (!fields.every(field => Number.isSafeInteger(value[field]) && value[field] >= 0)) return null;
+  const distinctReceipts = value.distinctReceipts ?? value.receipts;
+  if (!Number.isSafeInteger(distinctReceipts) || distinctReceipts < 0) return null;
+  return { admitted: value.admitted, accepted: value.accepted, queued: value.queued, running: value.running, attention: value.attention, distinctReceipts };
+};
+
+function workerFailure(error, phase, target, sql, countsSql) {
+  let counts = null;
+  try { counts = boundedWorkerCounts(JSON.parse(sql(countsSql))); } catch {}
+  counts ??= boundedWorkerCounts(error?.capacityFailure?.counts);
+  const latestWorkerProgress = Number.isSafeInteger(error?.capacityFailure?.latestWorkerProgress)
+    && error.capacityFailure.latestWorkerProgress >= 0 && error.capacityFailure.latestWorkerProgress <= 10_000
+    ? error.capacityFailure.latestWorkerProgress : null;
+  const failure = new Error('The capacity campaign worker failed before its target.');
+  failure.capacityFailure = { phase, target, latestWorkerProgress, counts };
+  return failure;
+}
+
 /** Called only inside the HTTP harness's newly created, provider-free database. */
 export async function verifyCapacityOperations({ origin, jsonRequest, dataOf, sql, quoteLiteral, staffSessions, runWorker, restartDatabase, signal }) {
   const operator = { cookie: staffSessions.find(item => item.actor === 'operator_demo').cookie };
@@ -61,13 +82,21 @@ export async function verifyCapacityOperations({ origin, jsonRequest, dataOf, sq
   const launched = dataOf(await request(batchPath + '/launch', manager, { expectedVersion: version, contentDigest: draft.contentDigest, recipientCount: 10000, expectedActorId: 'manager_demo', idempotencyKey: 'launch-' + key }), 'capacity exact Manager launch');
   check(launched.affectedRecipients === 10000, 'The Manager launch did not admit the exact 10k audience.');
   const countsSql = `select jsonb_build_object('admitted',count(*),'accepted',count(*) filter(where state='accepted'),'queued',count(*) filter(where state='queued'),'running',count(*) filter(where state='running'),'attention',count(*) filter(where state='needs_attention'),'receipts',count(distinct provider_receipt_id)) from ambassadors_local_campaign_batches.recipients where batch_id=${quoteLiteral(draft.id)}::uuid;`;
-  await runWorker(draft.id, 5000, signal);
+  try {
+    await runWorker(draft.id, 5000, signal);
+  } catch (error) {
+    throw workerFailure(error, 'checkpoint_worker', 5000, sql, countsSql);
+  }
   const checkpointText = sql(countsSql);
   const checkpoint = JSON.parse(checkpointText);
   check(checkpoint.admitted === 10000 && checkpoint.accepted === 5000 && checkpoint.receipts === 5000 && checkpoint.running === 0 && checkpoint.attention === 0 && checkpoint.queued === 5000, 'The worker did not stop at a safe durable midpoint.');
   const restart = await restartDatabase(signal);
   check(sql(countsSql) === checkpointText && restart.apiRecovered === true, 'The owned database restart lost admitted jobs or accepted receipts.');
-  await runWorker(draft.id, 10000, signal);
+  try {
+    await runWorker(draft.id, 10000, signal);
+  } catch (error) {
+    throw workerFailure(error, 'drain_worker', 10000, sql, countsSql);
+  }
   const final = JSON.parse(sql(countsSql));
   check(final.admitted === 10000 && final.accepted === 10000 && final.receipts === 10000 && final.queued === 0 && final.running === 0 && final.attention === 0, 'The restarted worker did not drain all unique fake receipts.');
   const detail = dataOf(await request(batchPath, operator), 'capacity final campaign');

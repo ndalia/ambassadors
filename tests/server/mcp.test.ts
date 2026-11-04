@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   getDb: vi.fn(),
   rpc: vi.fn(),
   getCatalog: vi.fn(),
+  searchCatalogPage: vi.fn(),
   getCustomer: vi.fn(),
 }));
 
@@ -17,6 +18,7 @@ vi.mock('../../src/server/db', () => ({
 
 vi.mock('../../src/server/repositories/reads', () => ({
   getCatalog: mocks.getCatalog,
+  searchCatalogPage: mocks.searchCatalogPage,
   getCustomer: mocks.getCustomer,
 }));
 
@@ -108,6 +110,7 @@ beforeEach(() => {
   inventoryQuery.eq.mockReturnValue(inventoryQuery);
   mocks.getDb.mockReturnValue({ from: vi.fn(() => inventoryQuery) });
   mocks.getCatalog.mockResolvedValue([product]);
+  mocks.searchCatalogPage.mockResolvedValue({ products: [product], total: 1, offset: 0, hasMore: false, simulated: true });
   mocks.getCustomer.mockResolvedValue({
     id: 'maya', name: 'Maya Chen', preferredStyles: ['minimal', 'wide-leg'],
     preferredColors: ['cream', 'navy'], size: 'M', budgetCents: 15000, consented: true,

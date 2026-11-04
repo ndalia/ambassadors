@@ -3320,3 +3320,22 @@ separate Manager decision. Pause admits no implicit older-version fallback.
 Rollback records both the source retirement and the named target activation.
 Every order retains its existing consent, server-price, budget and stock checks.
 Implementation and parity verification must complete before release.
+
+
+### Read-only integration setup
+
+`GET /api/v1/integrations/setup` is staff-only and returns
+`IntegrationSetup` from `src/contracts/integration-setup.ts`. It reports pure
+configuration readiness for five local-only Zapier adapters and the bounded
+SMS notification binding. Provider capability, sender registration and delivery
+evidence remain `not_checked`; no live provider query occurs. Manager responses
+include relative endpoint templates; Operator responses omit them. The read
+rejects query parameters, is not cacheable and changes no persisted state.
+See `ADR_INTEGRATION_SETUP_STATUS.md`.
+
+The existing MCP `catalog_search` wire shape is unchanged. Its internal
+service-only database read now returns at most 30 products with exact counts,
+validated offsets through 10,000 and stable name/ID ordering. Literal substring
+matching includes individual tags and preserves JavaScript query whitespace
+normalization. Existing unpaged catalog endpoints remain separate. See
+`ADR_BOUNDED_CATALOG_SEARCH.md`.

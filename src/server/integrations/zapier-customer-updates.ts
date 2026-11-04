@@ -20,6 +20,24 @@ function validToken(): string | undefined {
   const token = process.env.AMBASSADORS_ZAPIER_TOKEN;
   return token && token.length >= 32 && token.trim() === token ? token : undefined;
 }
+
+/** Pure configuration predicates for staff setup status. They never compare a credential or touch the database. */
+export function isZapierTokenConfigured(): boolean {
+  return Boolean(validToken());
+}
+
+export function isZapierAppOriginConfigured(): boolean {
+  const rawOrigin = process.env.AMBASSADORS_APP_ORIGIN ?? '';
+  let expected: URL;
+  try { expected = new URL(rawOrigin); } catch { return false; }
+  return expected.origin === rawOrigin && expected.protocol === 'http:' && loopbackHosts.has(expected.hostname) && !expected.username && !expected.password
+    && expected.pathname === '/' && !expected.search && !expected.hash;
+}
+
+export function isMockZapierDatabaseConfigured(): boolean {
+  try { assertMockZapierDatabase(); return true; } catch { return false; }
+}
+
 export function assertMockZapierDatabase(): void {
   const configured = process.env.SUPABASE_URL;
   let url: URL;

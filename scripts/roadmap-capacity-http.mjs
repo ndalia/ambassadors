@@ -289,6 +289,26 @@ function isRecord(value) {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
+function boundedWorkerCounts(value) {
+  if (!isRecord(value)) return null;
+  const fields = ['admitted', 'accepted', 'queued', 'running', 'attention'];
+  if (!fields.every(field => Number.isSafeInteger(value[field]) && value[field] >= 0)) return null;
+  const distinctReceipts = value.distinctReceipts;
+  if (!Number.isSafeInteger(distinctReceipts) || distinctReceipts < 0) return null;
+  return { admitted: value.admitted, accepted: value.accepted, queued: value.queued, running: value.running, attention: value.attention, distinctReceipts };
+}
+
+function sanitizeWorkerFailure(value) {
+  if (!isRecord(value)) return null;
+  const phases = new Set(['checkpoint_worker', 'drain_worker']);
+  const phase = phases.has(value.phase) ? value.phase : null;
+  const target = Number.isSafeInteger(value.target) && value.target >= 1 && value.target <= 10_000 ? value.target : null;
+  if (!phase || target === null) return null;
+  const latestWorkerProgress = Number.isSafeInteger(value.latestWorkerProgress)
+    && value.latestWorkerProgress >= 0 && value.latestWorkerProgress <= 10_000 ? value.latestWorkerProgress : null;
+  return { phase, target, latestWorkerProgress, counts: boundedWorkerCounts(value.counts) };
+}
+
 function boundedPage(data, itemCheck) {
   return isRecord(data) && Array.isArray(data.items) && Number.isInteger(data.total) && data.total >= data.items.length
     && Number.isInteger(data.limit) && data.limit >= 1 && data.limit <= 50 && data.items.length <= data.limit
@@ -391,6 +411,7 @@ async function runRoadmapCapacityHttp(input) {
   let peakConnections = null;
   let seeded = false;
   let failure = null;
+  let failureEvidence = null;
   let cancelled = Boolean(options.signal?.aborted);
   let activeClients = 0;
   let peakActiveClients = 0;
@@ -530,7 +551,9 @@ async function runRoadmapCapacityHttp(input) {
           catch (error) {
             adjoin.status = 'FAILED';
             restart.status = 'FAILED';
-            adjoin.detail = error instanceof Error ? error.message : 'Operations callback failed.';
+            failureEvidence = sanitizeWorkerFailure(error?.capacityFailure);
+            if (failureEvidence) adjoin.failureEvidence = failureEvidence;
+            adjoin.detail = 'The capacity operations callback failed before its campaign target.';
             failure = adjoin.detail;
             runController.abort();
           }
@@ -619,6 +642,7 @@ async function runRoadmapCapacityHttp(input) {
       purchaseAndCampaignAdjoin: adjoin.status,
     },
     failure,
+    failureEvidence,
     cleanupOwner: 'parent-http-harness',
     cleanup: { owner: 'parent-http-harness', seeded },
   };

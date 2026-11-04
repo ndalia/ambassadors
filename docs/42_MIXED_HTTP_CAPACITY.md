@@ -178,3 +178,30 @@ reset; yielding one timer turn allowed pending socket-close callbacks to drain.
 The harness now yields after seeding and before measurement/dispatch. It adds no
 retries, excludes no errors, and changes no acceptance threshold. The real-socket
 test exercises this lifecycle; the precise race remains timing-dependent.
+
+## Third CI run: sustained bursts verified; campaign worker timed out
+
+[CI run 41820691395](https://github.com/ndalia/ambassadors/actions/runs/41820691395)
+used PR head `0dfdb8e92b40ad5a52b74f79f9b321fd927964ad` and actual merge
+`65e6f955cfed65ec454ceea0a921a1393290de2c`. It failed after 1,237,436 ms
+of the requested 1,800,000 ms because an owned campaign worker exceeded its
+20-minute bound. The two burst windows completed (60,477.888 and 60,385.703 ms).
+Across 278,611 requests, six timed out (0.002154%); fifty in-flight requests
+were cancelled during failure cleanup. Search/detail p95/p99 bounds were
+400/500 ms, within the unchanged targets. Peak clients were 100 and observed
+database connections peaked at eight. These partial observations do not
+complete the duration, campaign drain or restart gates.
+
+The artifact did not retain the worker's accepted/queued counts on timeout,
+so its exact progress and restart phase cannot be inferred. The worker opens
+two `psql` processes/connections per accepted recipient; 5,000 acceptances
+therefore require roughly 10,000 serial client startups under concurrent load.
+The first successful adjoin run used the same worker, so this is a
+load-sensitive bottleneck candidate rather than proof of a deterministic
+failure. The next repair retains bounded failure progress and reuses one
+owned SQL session with separately committed claim/settle statements. Keep
+all workload sizes, deadlines and acceptance thresholds unchanged and rerun.
+
+Raw report: `output/capacity-http/full-ci-41820691395-capacity-http.json`.
+This remains `NOT_PRODUCTION_CAPACITY`; hosted cost and browser/network
+usability remain separate requirements.

@@ -7,8 +7,8 @@ Agreed pilot: the existing Dew Edit skincare workspace, US customers, Zapier int
 | Roadmap area | Implemented in this change | Exit gates still open |
 | --- | --- | --- |
 | Phase 0 — release integrity | Node 24 selection/enforcement and verified Vercel runtime; explicit provider-free database CI gate; source-fingerprinted build/test/HTTP evidence; isolated database restart/restore and interruption cleanup rehearsal; rollback runbook | Exact merged-commit CI, separate hosted staging/production, deployment association, hosted staging rollback and restore rehearsal |
-| Phase 1 — bounded data path | Paged customer/case/playbook APIs and consuming screens; bounded run summaries/event history in operator/approvals with customer evidence redaction; customer-owned historical order cursors; filtered counts/cursors; bounded skincare comparisons; recorded Analytics aggregates and six/twenty-row receipt pages; managed measured read indexes | Remaining purchase/catalog/legacy outcome reads; asynchronous projections; hosted index application/plans; complete mixed HTTP/UI workload and realistic retention |
-| Phase 2 — reliable integration execution | Default-off official Twilio binding, signed status/STOP routes, authenticated A2UI task links, safe mock Zapier ingress; synthetic campaign admission in 100-member chunks up to 10,000, exact Manager launch, fake quota/concurrency, ordering, leases/fences, failure replay and cancellation | Real SMS bulk-consent model, hosted workers/provider quotas and delivery reconciliation; full mixed-workload/burst/restart acceptance; production integration onboarding |
+| Phase 1 — bounded data path | Paged customer/case/playbook APIs and consuming screens; bounded run summaries/event history in operator/approvals with customer evidence redaction; customer-owned historical order cursors; filtered counts/cursors; bounded skincare comparisons; recorded Analytics aggregates and six/twenty-row receipt pages; managed measured read indexes; bounded MCP catalog search | Remaining recommendation/catalog/legacy outcome reads; asynchronous projections; hosted index application/plans; complete mixed HTTP/UI workload and realistic retention |
+| Phase 2 — reliable integration execution | Default-off official Twilio binding, signed status/STOP routes, authenticated A2UI task links, safe mock Zapier ingress; staff configuration-status screen; synthetic campaign admission in 100-member chunks up to 10,000, exact Manager launch, fake quota/concurrency, ordering, leases/fences, failure replay and cancellation | Real SMS bulk-consent model, hosted workers/provider quotas and delivery reconciliation; full mixed-workload/burst/restart acceptance; production integration onboarding |
 | Phase 3 — daily operations | Search/paging and guarded source navigation; persisted fictional-staff ownership/handoff, internal notes, due/severity fields, optimistic revisions and immutable audit; organization-wide triage with owner/severity/due filters and browser-scoped saved views; source-bound recovery workflow detail with paged jobs/events | Remaining workflow details, shared team views, real team provisioning and usability sessions |
 | Phase 4 — change management | Persisted six-vector policy evaluation; approval stages a revision; separate Manager activation, pause and explicit rollback; bounded version/audit/target APIs and review UI; exact policy/evaluation/rollout provenance on simulated reuse | Hosted rollout, consented replay datasets, cohort rollout, broader policy types and measured outcome attribution |
 | Phase 5 — administration/trust | Existing single-business hosted roles remain; release and SMS setup procedures documented | Tenant provisioning/isolation throughout execution, full team administration, retention/export/deletion, backup/restore drills, alerts with owners and operational service plans |
@@ -116,3 +116,14 @@ live provider action is claimed. Combined source-bound test/build/HTTP reports
 are retained in release artifacts; exact final commit CI remains the release
 authority. Customer cohorts, consented replay datasets and broader policy types
 remain outside this first slice.
+
+Bounded external-agent catalog search and the staff integration setup screen
+passed an isolated production build, 2,926 unit/UI checks (131 optional skips),
+and their built HTTP proofs. The MCP proof used the official SDK and verified
+literal `%`/`_`, whitespace normalization, exact SQL totals, stable order,
+missing/cross-origin authority rejection, read telemetry and unchanged commerce.
+The setup proof verified exact capability states, Manager-only templates,
+customer rejection, read-only refresh and no provider-verification claims.
+Browser checks verified Operator/Manager scope, refreshed timestamps and a
+390-pixel layout without overflow or errors. The complete required SQL gate
+and final combined revision checks remain release gates.

@@ -300,6 +300,7 @@ async function main() {
   const serviceToken = createServiceToken(jwtSecret);
   const sessionSecret = randomBytes(48).toString('hex');
   const zapierToken = randomBytes(48).toString('hex');
+  const agentToken = randomBytes(48).toString('hex');
   const exists = sql(`select exists(select 1 from pg_database where datname=${quoteLiteral(database)});`, 'postgres') === 't';
   assert(!exists, 'Refusing to use an existing database name.');
   assert(sql("select count(*)=3 from pg_roles where rolname in ('anon','authenticated','service_role');", 'postgres') === 't', 'Prepare the isolated fixture database roles before running the rehearsal.');
@@ -322,6 +323,7 @@ async function main() {
     NODE_ENV: 'production', __NEXT_PROCESSED_ENV: 'true', NEXT_TELEMETRY_DISABLED: '1', AMBASSADORS_AUTH_MODE: 'local', AMBASSADORS_LOCAL_DEMO: 'true', AMBASSADORS_APP_ORIGIN: origin,
     AMBASSADORS_SESSION_SECRET: sessionSecret, SUPABASE_URL: proxyOrigin, SUPABASE_SERVICE_ROLE_KEY: serviceToken,
     AMBASSADORS_ZAPIER_TOKEN: zapierToken, AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED: 'true',
+    AMBASSADORS_AGENT_TOKEN: agentToken, AMBASSADORS_AGENT_CUSTOMER_ID: 'maya', AMBASSADORS_AGENT_ALLOW_PURCHASES: 'false', AMBASSADORS_AGENT_EXPIRES_AT: new Date(Date.now() + 60 * 60_000).toISOString(),
     AMBASSADORS_ZAPIER_CUSTOMER_UPDATES_ENABLED: 'false', AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED: 'false', AMBASSADORS_ZAPIER_STOCK_ADJUSTMENTS_ENABLED: 'false', AMBASSADORS_ZAPIER_SHIPMENT_DELAYS_ENABLED: 'false',
     AMBASSADORS_LOCAL_TELEGRAM_ENABLED: 'false', AMBASSADORS_DURABLE_WORKFLOWS_ENABLED: 'false', AMBASSADORS_SMS_NOTIFICATIONS_ENABLED: 'false',
     AMBASSADORS_HOSTED_PILOT_ENABLED: 'false', AMBASSADORS_HOSTED_TELEGRAM_ENABLED: 'false', AMBASSADORS_RELATIONSHIP_AGENT_ENABLED: 'false', AMBASSADORS_RELATIONSHIP_EXECUTION_ENABLED: 'false', AMBASSADORS_RELATIONSHIP_PLANNER_ENABLED: 'false', AMBASSADORS_RECOVERY_OFFERS_ENABLED: 'false', AMBASSADORS_CUSTOMER_REPLIES_ENABLED: 'false', AMBASSADORS_OPERATOR_REPLIES_ENABLED: 'false', AMBASSADORS_LOCAL_COORDINATOR_ENABLED: 'false',
@@ -388,7 +390,7 @@ async function main() {
   const playbooksData = dataOf(playbooksPage, 'staff playbooks page');
   assert(casesData.total === 0, 'The seeded cases page was not empty.');
   assert(playbooksData.total === 0, 'The seeded playbooks page was not empty.');
-  const operations = await verifyOperationsHttp({ origin, jsonRequest, dataOf, staffHeaders, sql, quoteLiteral });
+  const operations = await verifyOperationsHttp({ origin, jsonRequest, dataOf, staffHeaders, sql, quoteLiteral, agentToken });
   let capacity = null;
   let capacitySessionIssues = 0;
   if (capacitySeconds !== null) {
@@ -407,13 +409,55 @@ async function main() {
     assert(staffSessions.length === 100, 'The capacity workload did not obtain 100 distinct signed staff sessions.');
     const runWorker = async (batchId, maximum, signal) => {
       assert(createdDatabase && !stopRequested, 'The capacity worker requires its newly owned database.');
-      const worker = launch(process.execPath, ['scripts/campaign-batch-worker.mjs', batchId], baseEnv({
+      const worker = spawn(process.execPath, ['scripts/campaign-batch-worker.mjs', batchId], { cwd: projectRoot, env: baseEnv({
         PGHOST: '127.0.0.1', PGPORT: pgPort, PGUSER: pgUser, PGDATABASE: database,
         SUPABASE_URL: proxyOrigin, AMBASSADORS_AUTH_MODE: 'local', AMBASSADORS_LOCAL_DEMO: 'true',
         AMBASSADORS_CAMPAIGN_FAKE_TRANSPORT: 'true', AMBASSADORS_CAMPAIGN_REHEARSAL_DATABASE: database,
         AMBASSADORS_CAMPAIGN_WORKER_MAX: String(maximum),
-      }), 'capacity campaign worker', true);
-      await awaitOwnedChild(worker, signal, 20 * 60_000);
+      }), detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      worker.__ownedProcessGroup = true;
+      worker.__label = 'capacity campaign worker';
+      // Worker stderr is deliberately discarded. Failure reports retain only
+      // bounded progress/count evidence, never command output or identifiers.
+      worker.__stderr = () => '';
+      children.push(worker);
+      worker.once('error', error => { worker.__spawnError = error; });
+      worker.stdout?.setEncoding('utf8');
+      let stdoutBuffer = '';
+      let latestWorkerProgress = null;
+      worker.stdout?.on('data', chunk => {
+        stdoutBuffer = `${stdoutBuffer}${chunk}`.slice(-2_000);
+        const lines = stdoutBuffer.split(/\r?\n/);
+        stdoutBuffer = lines.pop() ?? '';
+        for (const line of lines) {
+          try {
+            const value = JSON.parse(line);
+            if (Number.isSafeInteger(value?.processed) && value.processed >= 0 && value.processed <= 10_000) latestWorkerProgress = value.processed;
+          } catch {}
+        }
+      });
+      worker.stderr?.on('data', () => {});
+      const countsSql = `select jsonb_build_object('admitted',count(*),'accepted',count(*) filter(where state='accepted'),'queued',count(*) filter(where state='queued'),'running',count(*) filter(where state='running'),'attention',count(*) filter(where state='needs_attention'),'distinctReceipts',count(distinct provider_receipt_id)) from ambassadors_local_campaign_batches.recipients where batch_id=${quoteLiteral(batchId)}::uuid;`;
+      try {
+        await awaitOwnedChild(worker, signal, 20 * 60_000);
+      } catch {
+        let counts = null;
+        try {
+          const parsed = JSON.parse(sql(countsSql));
+          const fields = ['admitted', 'accepted', 'queued', 'running', 'attention', 'distinctReceipts'];
+          if (fields.every(field => Number.isSafeInteger(parsed?.[field]) && parsed[field] >= 0)) {
+            counts = Object.fromEntries(fields.map(field => [field, parsed[field]]));
+          }
+        } catch {}
+        const failure = new Error('The capacity campaign worker failed before its target.');
+        failure.capacityFailure = {
+          phase: maximum === 5_000 ? 'checkpoint_worker' : 'drain_worker',
+          target: maximum,
+          latestWorkerProgress,
+          counts,
+        };
+        throw failure;
+      }
     };
     const restartDatabase = async signal => {
       assert(restartDrill && createdCluster && createdDatabase, 'Capacity may only restart its own isolated cluster.');

@@ -8,11 +8,34 @@ import type {
   Product,
   RecommendationSet,
 } from '../../contracts';
+import { z } from 'zod';
 import { customers, products, sampleCases, samplePlaybooks, seededMetrics } from '../../fixtures/demo-data';
 import { AppError } from '../http';
 import { getDb, isDbConfigured, ORG_ID, rpc } from '../db';
 
 export type ProductStock = { product: Product; onlineQty: number; storeQty: number };
+
+const catalogSearchProductSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  category: z.string(),
+  color: z.string(),
+  tags: z.array(z.string()),
+  priceCents: z.number().int().positive(),
+  isSale: z.boolean(),
+  imageHint: z.string(),
+  beauty: z.unknown().optional(),
+}).strict();
+
+const catalogSearchPageSchema = z.object({
+  products: z.array(catalogSearchProductSchema),
+  total: z.number().int().nonnegative(),
+  offset: z.number().int().nonnegative(),
+  hasMore: z.boolean(),
+  simulated: z.literal(true),
+}).strict();
+
+export type CatalogSearchPage = z.infer<typeof catalogSearchPageSchema>;
 
 function queryFailure(message: string): never {
   throw new AppError('INTERNAL_ERROR', message);
@@ -185,6 +208,27 @@ export async function getCatalog(): Promise<Product[]> {
   const { data, error } = await getDb().from('products').select('*').eq('org_id', ORG_ID).order('name');
   if (error) queryFailure('Could not load catalog.');
   return (data ?? []).map((row) => mapProduct(row as Record<string, unknown>));
+}
+
+export async function searchCatalogPage(query: string, limit: number, offset: number): Promise<CatalogSearchPage> {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 30 || !Number.isInteger(offset) || offset < 0 || offset > 10000 || query.length > 120) {
+    throw new AppError('INVALID_INPUT', 'Catalog search parameters are invalid.');
+  }
+  const normalizedQuery = query.trim().toLowerCase();
+  const parsed = catalogSearchPageSchema.safeParse(await rpc<unknown>('ambassadors_catalog_search_page', {
+    p_org: ORG_ID,
+    p_query: normalizedQuery,
+    p_limit: limit,
+    p_offset: offset,
+  }));
+  const expectedPageLength = parsed.success ? Math.max(0, Math.min(limit, parsed.data.total - offset)) : -1;
+  const uniqueProductIds = parsed.success ? new Set(parsed.data.products.map(product => product.id)).size : -1;
+  if (!parsed.success || parsed.data.offset !== offset || parsed.data.products.length !== expectedPageLength
+    || uniqueProductIds !== parsed.data.products.length
+    || parsed.data.hasMore !== (offset + limit < parsed.data.total)) {
+    throw new AppError('INTERNAL_ERROR', 'Could not search catalog.');
+  }
+  return parsed.data;
 }
 
 export async function getCatalogWithStock(): Promise<ProductStock[]> {

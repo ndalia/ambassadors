@@ -6,7 +6,7 @@ import { createTaskNotificationHandler } from './customer-task';
 import { officialTwilioSdk } from './official-sdk';
 import { createTwilioProvider } from './twilio';
 import { createTwilioWebhooks } from './webhooks';
-import type { TwilioConfig } from './twilio';
+import { httpsOrigin, type TwilioConfig } from './twilio';
 
 const configSchema = z.object({
   accountSid: z.string().regex(/^AC[0-9a-fA-F]{32}$/),
@@ -14,6 +14,24 @@ const configSchema = z.object({
   messagingServiceSid: z.string().regex(/^MG[0-9a-fA-F]{32}$/),
   callbackOrigin: z.string().url(),
 }).strict();
+
+export type SmsConfigurationState = 'disabled' | 'configuration_incomplete' | 'server_configured';
+
+/** Pure server-environment status. It deliberately does not construct a provider or contact Twilio. */
+export function getSmsConfigurationState(env: NodeJS.ProcessEnv = process.env): SmsConfigurationState {
+  if (env.AMBASSADORS_SMS_NOTIFICATIONS_ENABLED !== 'true') return 'disabled';
+  const parsed = configSchema.safeParse({
+    accountSid: env.TWILIO_ACCOUNT_SID,
+    authToken: env.TWILIO_AUTH_TOKEN,
+    messagingServiceSid: env.TWILIO_MESSAGING_SERVICE_SID,
+    callbackOrigin: env.AMBASSADORS_SMS_CALLBACK_ORIGIN,
+  });
+  if (!parsed.success) return 'configuration_incomplete';
+  try { httpsOrigin(parsed.data.callbackOrigin); } catch { return 'configuration_incomplete'; }
+  const inbound = (env.AMBASSADORS_SMS_INBOUND_NUMBERS ?? '').split(',').map(value => value.trim()).filter(Boolean);
+  if (!inbound.length || inbound.some(value => !/^\+[1-9][0-9]{7,14}$/.test(value))) return 'configuration_incomplete';
+  return 'server_configured';
+}
 
 function configured(): { config: TwilioConfig; inboundNumbers: string[] } | null {
   if (process.env.AMBASSADORS_SMS_NOTIFICATIONS_ENABLED !== 'true') return null;

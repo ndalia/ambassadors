@@ -68,6 +68,23 @@ describe('HTTP capacity transactional and checkpoint proof', () => {
     await expect(verifyCapacityOperations(f.options)).rejects.toThrow(/safe durable midpoint/);
     expect(f.restartDatabase).not.toHaveBeenCalled();
   });
+  it('retains bounded batch counts when the worker fails before cleanup', async () => {
+    const f = fixture();
+    f.runWorker.mockRejectedValueOnce(new Error('private batch id and raw worker stderr'));
+
+    const error = await verifyCapacityOperations(f.options).then(() => null, value => value as Error & { capacityFailure?: any });
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error?.message).toBe('The capacity campaign worker failed before its target.');
+    expect(error?.capacityFailure).toEqual({
+      phase: 'checkpoint_worker', target: 5_000, latestWorkerProgress: null,
+      counts: { admitted: 10_000, accepted: 0, queued: 10_000, running: 0, attention: 0, distinctReceipts: 0 },
+    });
+    expect(f.restartDatabase).not.toHaveBeenCalled();
+    expect(JSON.stringify(error)).not.toContain('private batch id');
+    expect(JSON.stringify(error)).not.toContain('raw worker stderr');
+  });
+
   it('rejects oversold stock before admitting a campaign', async () => {
     const f = fixture({ oversell: true });
     await expect(verifyCapacityOperations(f.options)).rejects.toThrow(/oversold/);

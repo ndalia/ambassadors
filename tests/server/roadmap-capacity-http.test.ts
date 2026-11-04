@@ -210,6 +210,33 @@ describe('roadmap mixed HTTP capacity harness', () => {
     expect(report.gates.purchaseAndCampaignAdjoin).toBe('FAILED_CONTRACT');
   });
 
+  it('retains sanitized worker counts before cleanup without claiming restart or completion', async () => {
+    const options = baseOptions();
+    options.durationMs = 30;
+    options.fetchImpl = vi.fn(async (url: string) => new Response(JSON.stringify({ ok: true, data: successForUrl(url) }), { status: 200 }));
+    options.runAdjoin = async () => {
+      const failure = new Error('private batch id and raw worker stderr');
+      (failure as Error & { capacityFailure?: unknown }).capacityFailure = {
+        phase: 'checkpoint_worker', target: 5_000, latestWorkerProgress: 250,
+        counts: { admitted: 10_000, accepted: 250, queued: 9_750, running: 0, attention: 0, distinctReceipts: 250 },
+      };
+      throw failure;
+    };
+
+    const report = await runRoadmapCapacityHttp(options);
+
+    expect(report.status).toBe('FAILED_RUN');
+    expect(report.failureEvidence).toEqual({ phase: 'checkpoint_worker', target: 5_000, latestWorkerProgress: 250, counts: { admitted: 10_000, accepted: 250, queued: 9_750, running: 0, attention: 0, distinctReceipts: 250 } });
+    expect(report.adjoin).toMatchObject({ status: 'FAILED', failureEvidence: report.failureEvidence });
+    expect(report.restart.status).toBe('FAILED');
+    expect(report.adjoin).not.toHaveProperty('result');
+    expect(report.restart).not.toHaveProperty('proof');
+    expect(report.gates.workerDatabaseRestart).toBe('FAILED');
+    expect(report.gates.purchaseAndCampaignAdjoin).toBe('FAILED');
+    expect(JSON.stringify(report)).not.toContain('private batch id');
+    expect(JSON.stringify(report)).not.toContain('raw worker stderr');
+  });
+
   it('counts HTTP 200 error envelopes and malformed bounded results as failures', async () => {
     const options = baseOptions();
     options.durationMs = 30;
