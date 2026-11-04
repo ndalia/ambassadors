@@ -17,16 +17,16 @@ it('uses one tenant-bound aggregate rather than capped directory rows', async ()
   expect(state.rpc).toHaveBeenCalledExactlyOnceWith('ambassadors_skincare_audience_counts', {
     p_org: 'northline', p_as_of: '2026-11-03T00:00:00.000Z',
     p_early_access_at: '2026-11-01T00:00:00.000Z', p_public_release_at: '2026-11-05T00:00:00.000Z',
-  });
+  }, { get: true });
   expect(state.from).not.toHaveBeenCalled();
 });
 it('does not count eligibility before a valid launch, and public eligibility includes all consented beauty customers', async () => {
   state.rpc.mockResolvedValue({ total: 10_000, vip: 2000, new: 3000, returning: 5000, eligible: 0 });
   expect((await getSkincareAudience(product, '2026-10-01T00:00:00Z')).eligible).toBe(0);
-  expect(state.rpc).toHaveBeenLastCalledWith('ambassadors_skincare_audience_counts', expect.objectContaining({ p_as_of: '2026-10-01T00:00:00.000Z' }));
+  expect(state.rpc).toHaveBeenLastCalledWith('ambassadors_skincare_audience_counts', expect.objectContaining({ p_as_of: '2026-10-01T00:00:00.000Z' }), { get: true });
   state.rpc.mockResolvedValue({ total: 10_000, vip: 2000, new: 3000, returning: 5000, eligible: 10_000 });
   await getSkincareAudience(product, '2026-11-06T00:00:00Z');
-  expect(state.rpc).toHaveBeenLastCalledWith('ambassadors_skincare_audience_counts', expect.objectContaining({ p_as_of: '2026-11-06T00:00:00.000Z' }));
+  expect(state.rpc).toHaveBeenLastCalledWith('ambassadors_skincare_audience_counts', expect.objectContaining({ p_as_of: '2026-11-06T00:00:00.000Z' }), { get: true });
 });
 it('refuses malformed aggregate counts instead of reporting zero', async () => {
   state.rpc.mockResolvedValue({ total: 10_000, vip: 10_001, new: 3000, returning: 5000, eligible: 1500 });

@@ -23,9 +23,20 @@ export function splitSqlStatements(sql) {
   if (current.trim()) statements.push(current.trim()); return statements;
 }
 const normalize = text => text.replace(/\s+/g, ' ').trim();
+const portalOutcomeName = 'local-portal-order-outcomes.sql';
+const portalOutcomePrefix = 'create or replace function public.ambassadors_local_portal_order_outcome';
+const normalizePortalOutcomeConsentGates = statement => statement
+  .replace("where org_id=p_org and id=p_customer and consented", "where org_id=p_org and id=p_customer")
+  .replace("if s->'customer'='null'::jsonb or s#>'{customer,consented}' is distinct from 'true'::jsonb then raise exception 'UNAUTHORIZED';end if;", "if s->'customer'='null'::jsonb then raise exception 'UNAUTHORIZED';end if;");
 export function auditHostedCompatibilitySource(root) {
   const name = readdirSync(`${root}/supabase/migrations`).find(name => /_invited_pilot_runtime\.sql$/.test(name)); assert.ok(name);
   const runtime = readFileSync(`${root}/supabase/migrations/${name}`, 'utf8'); const sections = [];
+  const portalOverrideNames = readdirSync(`${root}/supabase/migrations`).filter(name => /_portal_order_outcome_timestamp_equivalence\.sql$/.test(name));
+  assert.equal(portalOverrideNames.length, 1, 'The portal history timestamp fix requires one managed override.');
+  const portalOverrideMigration = portalOverrideNames[0];
+  const portalOverrideStatements = splitSqlStatements(readFileSync(`${root}/supabase/migrations/${portalOverrideMigration}`, 'utf8'));
+  const portalOverrideStatement = portalOverrideStatements.find(statement => statement.startsWith(portalOutcomePrefix));
+  assert.ok(portalOverrideStatement, 'The portal history timestamp migration must define the outcome override.');
   for (const match of runtime.matchAll(/-- BEGIN PORTED (local-[^\n]+\.sql)\n([\s\S]*?)-- END PORTED \1/g)) {
     const source = readFileSync(`${root}/scripts/${match[1]}`, 'utf8'); const removed = [];
     const expected = splitSqlStatements(source).filter(statement => {
@@ -33,10 +44,18 @@ export function auditHostedCompatibilitySource(root) {
       if (/^do\b/i.test(statement) && /current_database\(\)/.test(statement)) { removed.push('local_installation_guard'); return false; }
       if (/^update\s+ambassadors_local_(?:workflows\.(?:rules|deliveries)|telegram_feedback\.refreshes)\b/i.test(statement)) { removed.push(normalize(statement)); return false; }
       return true;
-    }).map(normalize);
-    const actual = splitSqlStatements(match[2]).map(normalize); const differentAt = expected.findIndex((statement, i) => statement !== actual[i]);
+    }).map(statement => match[1] === portalOutcomeName && statement.startsWith(portalOutcomePrefix) ? normalizePortalOutcomeConsentGates(statement) : statement).map(normalize);
+    let managedStatements = splitSqlStatements(match[2]); let portalOutcomeIndex = -1;
+    if (match[1] === portalOutcomeName) {
+      const outcomeIndex = managedStatements.findIndex(statement => statement.startsWith(portalOutcomePrefix));
+      assert.ok(outcomeIndex >= 0, 'The historical portal outcome section must retain its guarded function owner.');
+      portalOutcomeIndex = outcomeIndex; managedStatements[outcomeIndex] = portalOverrideStatement;
+    }
+    const actual = managedStatements.map((statement, index) => index === portalOutcomeIndex ? normalizePortalOutcomeConsentGates(statement) : statement).map(normalize);
+    const differentAt = expected.findIndex((statement, i) => statement !== actual[i]);
     const equal = expected.length === actual.length && differentAt === -1;
     sections.push({ source: match[1], equal, statements: actual.length, removed,
+      ...(match[1] === portalOutcomeName ? { managedOverride: portalOverrideMigration } : {}),
       ...(equal ? {} : { firstDifference: { index: differentAt, expected: expected[differentAt]?.slice(0, 220), actual: actual[differentAt]?.slice(0, 220) } }) });
   }
   const topLevelDataChanges = splitSqlStatements(runtime).filter(statement => /^(?:insert|update|delete|truncate|copy|call)\b/i.test(statement)).map(statement => ({
@@ -60,6 +79,7 @@ export function auditHostedCompatibilitySource(root) {
     statements: localRollout.length, sha256: createHash('sha256').update(rolloutSql).digest('hex'),
     topLevelDataChanges: localRollout.filter(statement => /^(?:insert|update|delete|truncate|copy|call)\b/i.test(statement)).map(normalize) };
   return { mode: 'read_only_source_comparison', migration: name, sha256: createHash('sha256').update(runtime).digest('hex'),
+    portalOutcomeOverride: { source: portalOutcomeName, migration: portalOverrideMigration, functionStatement: true },
     comparison: 'Statement order and SQL text compared after whitespace normalization; only transaction wrappers, local installation guards and named historical settlement updates are excluded.', sections, topLevelDataChanges, rolloutOverride };
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

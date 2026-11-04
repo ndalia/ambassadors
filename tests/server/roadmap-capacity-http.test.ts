@@ -134,6 +134,9 @@ describe('roadmap mixed HTTP capacity harness', () => {
     expect(report.errorCodes).toEqual({ ECONNRESET: 1 });
     expect(report.errorSamples).toHaveLength(1);
     expect(report.errorSamples[0].errorCode).toBe('ECONNRESET');
+    expect(Date.parse(report.errorSamples[0].startedAt)).toBeLessThanOrEqual(Date.parse(report.errorSamples[0].completedAt));
+    expect(report.errorWindows.reduce((total: number, window: { errors: number }) => total + window.errors, 0)).toBe(report.requests.errors);
+    expect(report.errorWindows[0].codes).toEqual({ ECONNRESET: 1 });
     expect(report.rawSamples).toHaveLength(1);
     expect(JSON.stringify(report)).not.toContain('private fixture transport message');
   });

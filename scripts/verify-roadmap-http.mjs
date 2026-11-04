@@ -47,6 +47,7 @@ let cleanupPromise;
 let releaseHold;
 let activeCapacityController;
 let activeCapacityRun;
+const postgrestDiagnostics = { total: 0, records: [], pending: '' };
 const capacityResourceProfile = {
   platform: process.platform, logicalCpus: cpus().length, cpuModel: cpus()[0]?.model ?? null,
   hostMemoryBytes: totalmem(), status: 'UNMEASURED', samples: 0,
@@ -130,6 +131,38 @@ function launch(command, commandArgs, env, label, ownedProcessGroup = false) {
   child.__stderr = () => stderr;
   children.push(child);
   child.once('error', error => { child.__spawnError = error; });
+  return child;
+}
+function collectPostgrestDiagnostics(child) {
+  const parse = line => {
+    let value;
+    try { value = JSON.parse(line); } catch { return; }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+    const keys = Object.keys(value).sort();
+    if (keys.join(',') !== 'code,method,routeClass,status,timestamp') return;
+    const code = typeof value.code === 'string' && (/^PGRST[0-9]{3}$/.test(value.code) || /^[0-9A-Z]{5}$/.test(value.code) || value.code === 'UPSTREAM_TRANSPORT' || value.code === 'UNKNOWN') ? value.code : null;
+    const method = typeof value.method === 'string' && /^[A-Z]+$/.test(value.method) ? value.method : null;
+    const routeClass = value.routeClass === 'rpc' || value.routeClass === 'table' ? value.routeClass : null;
+    const status = Number.isInteger(value.status) && value.status >= 400 && value.status <= 599 ? value.status : null;
+    const timestamp = typeof value.timestamp === 'string' && !Number.isNaN(Date.parse(value.timestamp)) && value.timestamp === new Date(value.timestamp).toISOString() ? value.timestamp : null;
+    if (!code || !method || !routeClass || status === null || !timestamp) return;
+    postgrestDiagnostics.total += 1;
+    postgrestDiagnostics.records.push({ timestamp, method, routeClass, status, code });
+    if (postgrestDiagnostics.records.length > 1_000) postgrestDiagnostics.records.shift();
+  };
+  const consume = chunk => {
+    postgrestDiagnostics.pending += String(chunk);
+    const lines = postgrestDiagnostics.pending.split(/\r?\n/);
+    postgrestDiagnostics.pending = lines.pop() || '';
+    for (const line of lines) if (line.trim()) parse(line.trim());
+  };
+  child.stderr?.setEncoding('utf8');
+  child.stderr?.on('data', consume);
+  postgrestDiagnostics.flush = () => {
+    if (postgrestDiagnostics.pending.trim()) parse(postgrestDiagnostics.pending.trim());
+    postgrestDiagnostics.pending = '';
+    return { scope: 'owned_http_rehearsal', total: postgrestDiagnostics.total, truncated: postgrestDiagnostics.total > postgrestDiagnostics.records.length, records: [...postgrestDiagnostics.records] };
+  };
   return child;
 }
 async function stopChildren() {
@@ -341,7 +374,12 @@ async function main() {
   const postgrestEnv = baseEnv({ ...sharedEnv, PGRST_DB_URI: `postgresql://${pgUser}@127.0.0.1:${pgPort}/${database}`, PGRST_DB_SCHEMAS: 'public', PGRST_DB_ANON_ROLE: 'anon', PGRST_JWT_SECRET: jwtSecret, PGRST_SERVER_HOST: '127.0.0.1', PGRST_SERVER_PORT: String(postgrestPort), PGRST_DB_POOL: '5' });
   launch(postgrestBin, [], postgrestEnv, 'postgrest');
   await waitFor(`${postgrestOrigin}/organizations?select=id`, { authorization: `Bearer ${serviceToken}` });
-  launch(process.execPath, ['scripts/local-postgrest-proxy.mjs'], sharedEnv, 'proxy');
+  collectPostgrestDiagnostics(launch(process.execPath, ['scripts/local-postgrest-proxy.mjs'], {
+    ...sharedEnv,
+    // The owned rehearsal proxy is the only process allowed to receive this
+    // test-only flag; the application environment remains provider-free.
+    AMBASSADORS_POSTGREST_DIAGNOSTICS: 'true',
+  }, 'proxy'));
   await waitFor(`${proxyOrigin}/rest/v1/organizations?select=id`, { authorization: `Bearer ${serviceToken}` });
   launch(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(appPort)], sharedEnv, 'next');
   await waitFor(`${origin}/api/health`);
@@ -395,7 +433,7 @@ async function main() {
   const playbooksData = dataOf(playbooksPage, 'staff playbooks page');
   assert(casesData.total === 0, 'The seeded cases page was not empty.');
   assert(playbooksData.total === 0, 'The seeded playbooks page was not empty.');
-  const operations = await verifyOperationsHttp({ origin, jsonRequest, dataOf, staffHeaders, sql, quoteLiteral, agentToken, ownedDatabase: database, postgresPort: Number(pgPort) });
+  const operations = await verifyOperationsHttp({ origin, jsonRequest, dataOf, staffHeaders, sql, quoteLiteral, agentToken, ownedDatabase: database, postgresPort: Number(pgPort), sharedEnv, launch, freePort, waitFor });
   operations.teamAccess = await verifyTeamAccessHttp({ sql, quoteLiteral, sharedEnv, launch, freePort, waitFor, jsonRequest, dataOf, jwtSecret, proxyOrigin, ownedDatabase: database, postgresPort: Number(pgPort) });
   let capacity = null;
   let capacitySessionIssues = 0;
@@ -470,6 +508,7 @@ async function main() {
       const fingerprintSql = `select jsonb_build_object('customers',(select count(*) from public.customers),'orders',(select count(*) from public.orders),'events',(select count(*) from public.agent_events),'recipients',(select count(*) from ambassadors_local_campaign_batches.recipients),'accepted',(select count(*) from ambassadors_local_campaign_batches.recipients where state='accepted'),'playbookState',${playbookStateSql},'teamAccessState',${teamAccessStateSql});`;
       const before = sql(fingerprintSql);
       const started = Date.now();
+      const startedAt = new Date(started).toISOString();
       const stop = launch(pgBin('pg_ctl'), ['-w', '-D', clusterPath, '-m', 'immediate', 'stop'], pgEnvironment('postgres'), 'capacity database stop');
       await awaitOwnedChild(stop, signal);
       const start = launch(pgBin('pg_ctl'), ['-w', '-D', clusterPath, '-l', join(tempHome, 'postgres.log'), '-o', `-h 127.0.0.1 -p ${pgPort} -k ${tempHome}`, 'start'], pgEnvironment('postgres'), 'capacity database restart');
@@ -478,7 +517,8 @@ async function main() {
       assert(sql(fingerprintSql) === before, 'Capacity restart changed persisted fixture counts.');
       const recovered = await jsonRequest(`${origin}/api/v1/customers/page?limit=1`, { headers: staffHeaders, signal });
       assert(dataOf(recovered, 'capacity recovered staff API').total === 10012, 'The capacity staff API did not recover its complete customer count.');
-      return { apiRecovered: true, recoveryMs: Date.now() - started, mode: 'immediate', realMoney: false, liveDelivery: false };
+      const finished = Date.now();
+      return { apiRecovered: true, recoveryMs: finished - started, startedAt, finishedAt: new Date(finished).toISOString(), mode: 'immediate', realMoney: false, liveDelivery: false };
     };
     const controller = new AbortController();
     activeCapacityController = controller;
@@ -492,6 +532,8 @@ async function main() {
         ...(capacitySeconds === 1800 ? { runAdjoin: ({ signal }) => verifyCapacityOperations({ origin, jsonRequest, dataOf, sql, quoteLiteral, staffSessions, runWorker, restartDatabase, signal }) } : {}),
       });
       capacity = await activeCapacityRun;
+      await new Promise(resolve => setImmediate(resolve));
+      capacity.databaseTransportErrors = postgrestDiagnostics.flush();
       mkdirSync(join(projectRoot, 'output', 'release'), { recursive: true });
       const capacityArchive = join(projectRoot, 'output', 'release', 'capacity-http');
       mkdirSync(capacityArchive, { recursive: true });

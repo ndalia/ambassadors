@@ -14,9 +14,10 @@ import { FeedbackProductActions, PortalRecommendationFeedback } from '@/componen
 import { TelegramConnectionPanel } from '@/components/TelegramConnectionPanel';
 import { PortalWorkflowStatus } from '@/components/PortalWorkflowStatus';
 import { CustomerSmsTaskSurface } from '@/components/CustomerSmsTaskSurface';
+import { CustomerSmsConsentPanel } from '@/components/CustomerSmsConsentPanel';
 import { productVisuals } from '@/fixtures/product-visuals';
-import { ApiError, createIdempotencyKey, errorMessage } from '@/lib/api-client';
-import { getPortalCatalog, getPortalSkincareContext, getPortalCustomer, getPortalCustomers, openPortalSession, purchasePortalProduct, updatePortalPreferences, type PortalPendingPurchase } from '@/lib/client/portal-api';
+import { ApiError, createIdempotencyKey, demoPersonas, errorMessage } from '@/lib/api-client';
+import { getPortalCatalog, getPortalSkincareContext, getPortalCustomer, openPortalSession, purchasePortalProduct, updatePortalPreferences, type PortalPendingPurchase } from '@/lib/client/portal-api';
 import { usePortalOrderRecovery } from '@/lib/client/use-portal-order-recovery';
 import type { PortalOrderRequestEntry } from '@/lib/client/portal-order-journal';
 import { usePortalAvailability } from '@/lib/client/use-portal-availability';
@@ -26,6 +27,11 @@ import type { CustomerContextView, PortalOrderResult, Product, SkincareContext }
 export default function CustomerStorefront() {
   const { id } = useParams<{ id: string }>();
   return <PortalSessionGate customerId={id}><CustomerStorefrontContent /></PortalSessionGate>;
+}
+function localPortalCustomerChoices(current: { id: string; name: string }) {
+  const choices: { id: string; name: string }[] = demoPersonas.filter((persona) => persona.role === 'Customer').map((persona) => ({ id: persona.id, name: persona.label }));
+  if (!choices.some((choice) => choice.id === current.id)) choices.push(current);
+  return choices;
 }
 function CustomerStorefrontContent() {
   const account = usePortalAccount();
@@ -65,13 +71,13 @@ function CustomerStorefrontContent() {
     setLoading(true); setDropContext(null); setDropError(null); setError(null); setResult(null); setSelected(null); setPurchasing(false); setSavingPreferences(false); pending.current.clear();
     openPortalSession(id).then(async (session) => {
       if (session.customerId !== id) throw new Error('The selected customer session could not be opened.');
-      const [profile, products, customers] = await Promise.all([getPortalCustomer(id), getPortalCatalog(), getPortalCustomers()]);
+      const [profile, products] = await Promise.all([getPortalCustomer(id), getPortalCatalog()]);
       if (!active) return;
       if (profile.customer.id !== id) throw new Error('The store session changed. Reload this customer view.');
-      setContext(profile); setCatalog(products); setPeople(customers);
+      setContext(profile); setCatalog(products); setPeople(account.mode === 'local-demo' ? localPortalCustomerChoices(profile.customer) : []);
     }).catch((reason) => { if (active) setError(errorMessage(reason)); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [id]);
+  }, [account.mode, id]);
   const beauty = context?.customer.id === id ? context.customer.beauty : undefined;
   useEffect(() => {
     if (loading || !beauty) return;
@@ -155,6 +161,7 @@ function CustomerStorefrontContent() {
       {!loading && context?.customer.id === id && <PortalRecoveryOffers key={'recovery-' + id} retiredRequest={retiredRequest} customerId={id} journal={orderRecovery.journal} blocksProduct={orderRecovery.blocksProduct} onPurchased={(response) => { if (activeCustomer.current !== id) return; setResult(response); void feedback.refresh(); void availability.refresh(); }} />}
       {!loading && context?.customer.id === id && <PortalOrderHistory customerId={id} />}
       {!loading && context?.customer.id === id && <section className="shop-purchase-history" aria-label="Your purchase history"><div className="shop-eyebrow">YOUR PURCHASES</div><h2>Your purchase history</h2>{context.purchaseHistory.length ? <PurchaseHistoryRows purchases={context.purchaseHistory} limit={20} /> : <p>No purchases recorded yet.</p>}</section>}
+      <CustomerSmsConsentPanel customerId={id} />
       {!loading && context?.customer.id === id && <TelegramConnectionPanel key={id} customerId={id} onAvailability={available => setTelegramAvailability({ customerId: id, available })} />}
       {channelReady && <section className="shop-contact-preferences"><div><div className="shop-eyebrow">YOUR RELATIONSHIP, YOUR PACE</div><h2>Stay in the loop, your way.</h2><p>Choose how your Ambassador keeps in touch.</p></div><div className="shop-contact-control"><label htmlFor="shop-message-preference">Message preferences<select id="shop-message-preference" value={context?.messagePreference ?? 'none'} disabled={loading || savingPreferences} onChange={(event) => void savePreference(event.target.value as 'proactive' | 'transactional' | 'none')}><option value="proactive">Recommendations and updates</option><option value="transactional">Order updates only</option><option value="none">No messages</option></select></label>{preferenceFeedback && <p className="shop-contact-feedback" role="status">{preferenceFeedback}</p>}</div></section>}
     </main><footer className="shop-footer"><span>{loading ? 'AMBASSADORS' : beauty ? 'DEW EDIT' : 'NORTHLINE APPAREL'}</span><span>Personal relationships, powered by Ambassadors.</span>{beauty && <small>Sample store · simulated orders</small>}</footer>

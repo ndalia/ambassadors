@@ -118,7 +118,9 @@ describe.skipIf(!enabled)('managed SMS notification migration', () => {
         'nonInvokerFunctions',(select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where (n.nspname='ambassadors_sms_private' or (n.nspname='public' and p.proname like 'ambassadors_sms_%')) and p.prosecdef),
         'smsRows',(select (select count(*) from ambassadors_sms_private.contacts)+(select count(*) from ambassadors_sms_private.consents)+(select count(*) from ambassadors_sms_private.outbox)+(select count(*) from ambassadors_sms_private.callbacks)),
         'events',(select count(*) from public.agent_events));`);
-      expect(audit).toEqual({ smsTables: 4, smsRlsTables: 4, anonSchemaUsage: false, authenticatedSchemaUsage: false, anonTableSelect: 0, authenticatedTableSelect: 0, anonFunctionExecute: 0, authenticatedFunctionExecute: 0, serviceFunctionExecute: 22, nonInvokerFunctions: 0, smsRows: 0, events: 0 });
+      // The customer-owned preference implementation and its two public
+      // wrappers are the three additional service-only SMS functions.
+      expect(audit).toEqual({ smsTables: 4, smsRlsTables: 4, anonSchemaUsage: false, authenticatedSchemaUsage: false, anonTableSelect: 0, authenticatedTableSelect: 0, anonFunctionExecute: 0, authenticatedFunctionExecute: 0, serviceFunctionExecute: 25, nonInvokerFunctions: 0, smsRows: 0, events: 0 });
 
       f.sql(`begin;
         insert into public.customer_agents(id,org_id,customer_id,status,brain_revision) values('70000000-0000-4000-8000-000000000001','northline','maya','active',0);

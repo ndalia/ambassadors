@@ -52,8 +52,8 @@ describe('case triage page boundary', () => {
     expect(state.rpc).toHaveBeenCalledTimes(1);
     expect(state.rpc).toHaveBeenCalledWith('ambassadors_case_triage_page', {
       p_org: 'northline', p_actor: 'operator_demo', p_q: 'a",org_id.eq.other', p_status: 'open', p_customer_id: 'maya',
-      p_owner_id: 'operator_demo', p_severity: 'high', p_due: 'scheduled', p_limit: 20, p_after: null,
-    });
+      p_owner_id: 'operator_demo', p_severity: 'high', p_due: 'scheduled', p_limit: 20,
+    }, { get: true });
   });
 
   it('returns fixture cases with the persisted-work defaults when storage is unavailable', async () => {

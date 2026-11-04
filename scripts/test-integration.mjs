@@ -21,6 +21,7 @@ const suites = [
   ['relationship-knowledge-evaluation', 'AMBASSADORS_RELATIONSHIP_KNOWLEDGE_EVALUATION'],
   ['relationship-execution-evaluation', 'AMBASSADORS_RELATIONSHIP_EXECUTION_EVALUATION'],
   ['sms-managed-migration', 'AMBASSADORS_SMS_MANAGED_MIGRATION_EVALUATION'],
+  ['customer-sms-controls-sql', 'AMBASSADORS_SMS_CONTROLS_SQL'],
   ['case-work-sql', 'AMBASSADORS_CASE_WORK_EVALUATION'],
   ['case-triage-sql', 'AMBASSADORS_CASE_TRIAGE_EVALUATION'],
   ['portal-order-history-page-sql', 'AMBASSADORS_PORTAL_ORDER_HISTORY_PAGE_SQL'],

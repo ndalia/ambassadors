@@ -170,15 +170,15 @@ export async function getCaseTriagePage(principal: Principal | undefined, page: 
   const raw = await rpc<unknown>('ambassadors_case_triage_page', {
     p_org: ORG_ID,
     p_actor: principal!.actorId,
-    p_q: page.q || null,
-    p_status: page.status || null,
-    p_customer_id: page.customerId || null,
-    p_owner_id: page.ownerId || null,
-    p_severity: page.severity || null,
-    p_due: page.due || null,
     p_limit: page.limit,
-    p_after: page.after,
-  });
+    ...(page.q ? { p_q: page.q } : {}),
+    ...(page.status ? { p_status: page.status } : {}),
+    ...(page.customerId ? { p_customer_id: page.customerId } : {}),
+    ...(page.ownerId ? { p_owner_id: page.ownerId } : {}),
+    ...(page.severity ? { p_severity: page.severity } : {}),
+    ...(page.due ? { p_due: page.due } : {}),
+    ...(page.after === null ? {} : { p_after: page.after }),
+  }, { get: true });
   const result = checkedPage(raw, page.limit);
   return { ...result, nextCursor: encodeCursor(page.scope, result.nextCursor) };
 }

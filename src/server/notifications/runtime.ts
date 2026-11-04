@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { rpc } from '../db';
 import { AppError } from '../errors';
-import { createSmsWebhookRepository } from './repository';
+import { createSmsWebhookRepository, type SmsDeliveryScope } from './repository';
 import { createTaskNotificationHandler } from './customer-task';
 import { officialTwilioSdk } from './official-sdk';
 import { createTwilioProvider } from './twilio';
@@ -31,6 +31,16 @@ export function getSmsConfigurationState(env: NodeJS.ProcessEnv = process.env): 
   const inbound = (env.AMBASSADORS_SMS_INBOUND_NUMBERS ?? '').split(',').map(value => value.trim()).filter(Boolean);
   if (!inbound.length || inbound.some(value => !/^\+[1-9][0-9]{7,14}$/.test(value))) return 'configuration_incomplete';
   return 'server_configured';
+}
+
+/** Returns only the configured provider scope for server-side consent fencing; no secret or provider call crosses this boundary. */
+export function getSmsDeliveryScope(env: NodeJS.ProcessEnv = process.env): SmsDeliveryScope | null {
+  if (getSmsConfigurationState(env) !== 'server_configured') return null;
+  const parsed = z.object({
+    accountSid: z.string().regex(/^AC[0-9a-fA-F]{32}$/),
+    messagingServiceSid: z.string().regex(/^MG[0-9a-fA-F]{32}$/),
+  }).strict().safeParse({ accountSid: env.TWILIO_ACCOUNT_SID, messagingServiceSid: env.TWILIO_MESSAGING_SERVICE_SID });
+  return parsed.success ? parsed.data : null;
 }
 
 function configured(): { config: TwilioConfig; inboundNumbers: string[] } | null {

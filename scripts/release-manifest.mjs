@@ -88,6 +88,14 @@ export function createReleaseManifest(root) {
   assert.equal(operations.integrationSetup?.status, 'PASS_INTEGRATION_SETUP_HTTP', 'The integration configuration proof is missing.');
   for (const field of ['staffRead', 'managerOnlyEndpointTemplates', 'exactCapabilities', 'configurationOnly', 'providerCapabilityNotChecked', 'smsDisabled', 'refreshReadOnly', 'credentialsRedacted', 'persistedStateUnchanged']) assert.equal(operations.integrationSetup[field], true, 'The integration configuration proof is incomplete.');
   assert.equal(operations.integrationSetup.customerStatus, 403, 'Integration setup staff privacy was not verified.');
+  assert.equal(operations.smsControls?.status, 'PASS_SMS_CONTROLS_HTTP', 'The customer SMS controls proof is missing.');
+  for (const field of ['maskedContact', 'grantPersisted', 'grantReplay', 'ownerReceipt', 'revokePersisted', 'revokeReplay', 'unsentSuppressed', 'privacyRedacted', 'readsDoNotMutate']) assert.equal(operations.smsControls[field], true, 'The customer SMS controls proof is incomplete.');
+  assert.equal(operations.smsControls.providerSend, false, 'The SMS controls rehearsal must not send to a provider.');
+  assert.equal(operations.smsControls.realTwilio, false, 'The SMS controls rehearsal must identify its synthetic Twilio configuration.');
+  assert.equal(operations.smsControls.ownership?.foreignCustomerGrantStatus, 403, 'SMS foreign-customer grant denial was not verified.');
+  assert([403, 404].includes(operations.smsControls.ownership?.foreignCustomerReceiptStatus), 'SMS foreign-customer receipt denial was not verified.');
+  assert.equal(operations.smsControls.ownership?.staffPreferencesStatus, 403, 'SMS staff preferences denial was not verified.');
+  assert([403, 404].includes(operations.smsControls.ownership?.staffReceiptStatus), 'SMS staff receipt denial was not verified.');
   assert.equal(operations.teamAccess?.status, 'PASS_TEAM_ACCESS_HTTP', 'The team access HTTP proof is missing.');
   for (const field of ['hostedMode', 'managerOnly', 'sameOrigin', 'exactVersion', 'exactReplay', 'conflictingReplayDenied', 'selfDisableDenied', 'authUserIdsRedacted', 'nextAuthorizationDenied']) assert.equal(operations.teamAccess[field], true, 'The team access proof is incomplete.');
   assert.equal(operations.teamAccess.realSupabaseAuth, false, 'The team rehearsal must identify its fake Auth provider.');

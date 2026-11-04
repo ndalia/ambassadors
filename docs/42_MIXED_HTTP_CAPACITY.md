@@ -314,3 +314,51 @@ launch-window predicate. Behavioral 10k SQL/ACL/boundary checks pass; a fresh
 combined CI is required to determine its load effect. Deadlines and acceptance
 thresholds remain unchanged. Raw failure:
 `output/capacity-http/failed-team-ci-41844253862-capacity-http.json`.
+
+## Current administration/source CI: full error-rate gate missed
+
+[CI 41854734368](https://github.com/ndalia/ambassadors/actions/runs/41854734368),
+PR head `7fe706d5abc0b7181b28eeb887a6bb043ba27161`, actual merge
+`8083474192f71c61ebbdda3c870cd40af00339d5`, passed typecheck, unit/UI, all
+50 required SQL checks, build and the short HTTP/restart/restore rehearsal.
+The full component workload then failed the unchanged error-rate gate:
+**379 / 330,016 requests, 0.11484%**, against **<0.1%**. All 362 HTTP 500
+responses and 17 timeouts remain counted; no requests were cancelled.
+
+The run observed 1,800,179 ms, completed both 60-second 100-client bursts
+(60,894 and 60,910 ms), and met search/detail p95/p99 bounds of 400/600 ms.
+It preserved the purchase/stock invariants and 10,000 unique fake acceptance
+receipts, with zero queued/running/attention rows. The controlled worker and
+database restart retained the 5,000-receipt checkpoint and recovered API access
+in 3,737 ms. Because the error assertion stops the parent harness, this long
+run did not reach its subsequent independent backup/restore drill or final
+release manifest; the separate short rehearsal did pass those checks.
+
+This runner used two AMD EPYC 7763 logical CPUs and about 7.75 GiB host RAM;
+PostgreSQL peak CPU was 112.7% of one core and nine DB connections were observed.
+Cloud cost remains unmeasured. The report remains `MEASURED_WITH_GAPS` /
+`NOT_PRODUCTION_CAPACITY`, with an explicitly failed acceptance gate.
+
+The report lacks per-request timestamps, so it cannot establish which failures
+coincided with the injected restart. The next diagnostic revision retains
+timestamped request samples, complete per-second error counts and restart
+boundaries, plus opt-in sanitized upstream error codes from the owned test
+proxy. Timestamp/code collection itself does not retry, exclude or reclassify
+failed requests, change deadlines or relax thresholds. Causation remains open
+until that evidence is collected. The upstream log covers the entire owned
+HTTP rehearsal, including negative probes before the capacity workload; use
+its timestamps and scope rather than equating its total with API failures.
+
+A separate limited resilience change uses the official SDK's GET mode for
+three audited `STABLE` read RPCs: customer pages, case triage and audience counts
+with valid launch dates. Optional null arguments are omitted to retain their
+SQL defaults; audience requests with required null launch arguments stay POST.
+Mutation and volatile RPCs remain POST. This lets the SDK's existing read retry
+policy apply and enforces a read-only database transaction. It is not a claim
+that the full error-rate failure is repaired; the next source-bound workload is
+the verification authority.
+
+Raw failure: `output/capacity-http/failed-full-ci-41854734368-capacity-http.json`.
+The retained unit/SQL/short-recovery reports are under
+`output/release/failed-full-ci-41854734368/`. The earlier successful run remains
+associated only with its own source revision.

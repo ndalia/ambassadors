@@ -216,3 +216,40 @@ capacity ledger; a fresh full exact-head CI is being requested. The prior
 30-minute successful component result remains associated with its earlier
 commit. Realistic hosted Auth/network load, retained-data query plans, cloud
 cost, deployment isolation and live-provider activation remain separate gates.
+
+## Customer SMS controls and current capacity failure
+
+The newer source adds [customer SMS controls](ADR_CUSTOMER_SMS_CONTROLS.md): a
+separate customer panel, masked contact/status, explicit one-message
+`demo_notification` grant/revoke and owner-only redacted receipt reads. This
+does not broaden the three-customer pilot scope, enable marketing or add a
+delivery worker. Revocation remains available with provider configuration off
+and after base profile consent is withdrawn. New grants require the exact
+reviewed contact and current server delivery scope. Combined SQL/HTTP/browser
+verification and exact-commit CI are still required for this newer slice.
+
+The 10,012-profile browser fixture exposed a separate local storefront picker
+that still fetched and rendered the entire customer list. Storefront bootstrap
+now reads only its selected profile and uses the three authorized local demo
+personas plus that profile as its choices (at most four). Hosted identity stays
+fixed. The frozen legacy customer-list endpoint remains a compatibility path;
+no directory completeness claim is made by this persona picker.
+
+Final storefront inspection also caught a legitimate receipt timing gap:
+saved command completion timestamps can precede durable receipt insertion by
+tens of milliseconds. The read adapter compares all receipt fields exactly
+except that timestamp, requires a valid ordered completion time, and still
+returns the unchanged canonical durable receipt. Identity, product, run, total,
+status and ambiguity guards remain strict. The HTTP rehearsal now rechecks
+customer history after all later analytics/playbook fixtures, not only after
+the first two orders. A separate public `/try` experience is being prepared
+for the user's storefront/try-it choice; it must stay illustrative and make
+no customer, SMS or commerce API calls.
+
+The prior source checkpoint's full [CI 41854734368](https://github.com/ndalia/ambassadors/actions/runs/41854734368)
+passed all 50 SQL checks, build and short recovery rehearsal, then missed the
+full error-rate gate: 379/330,016 requests (0.11484%) against <0.1%. Duration,
+bursts, search/detail latency, 10k fake receipts and checkpoint restart passed.
+The earlier successful component run does not establish this newer revision's
+acceptance. Raw failures and timestamped diagnostic follow-up are recorded in
+[the capacity ledger](42_MIXED_HTTP_CAPACITY.md); thresholds remain unchanged.

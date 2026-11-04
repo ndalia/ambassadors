@@ -437,6 +437,7 @@ async function runRoadmapCapacityHttp(input) {
   const allMetrics = metricSet();
   const errorCounts = new Map();
   const errorSamples = [];
+  const errorWindows = new Map();
   const operationMetrics = new Map();
   const searchDetailMetrics = metricSet();
   const retain = (items, value, seen) => {
@@ -455,6 +456,11 @@ async function runRoadmapCapacityHttp(input) {
     if (sample.outcome === 'error') {
       const code = sample.errorCode ?? 'ERROR';
       errorCounts.set(code, (errorCounts.get(code) ?? 0) + 1);
+      const second = `${sample.startedAt.slice(0, 19)}Z`;
+      const window = errorWindows.get(second) ?? { startedAt: second, errors: 0, codes: {} };
+      window.errors += 1;
+      window.codes[code] = (window.codes[code] ?? 0) + 1;
+      errorWindows.set(second, window);
       errorSamples.push(sample);
       if (errorSamples.length > 20) errorSamples.shift();
     }
@@ -518,6 +524,7 @@ async function runRoadmapCapacityHttp(input) {
   const execute = async (operation, session, client, iteration, round) => {
     if (signal.aborted) return;
     const started = performance.now();
+    const requestStartedAt = new Date().toISOString();
     const controller = new AbortController();
     let timedOut = false;
     const forwardAbort = () => controller.abort();
@@ -557,7 +564,7 @@ async function runRoadmapCapacityHttp(input) {
       clearTimeout(timeout);
       signal.removeEventListener('abort', forwardAbort);
     }
-    recordSample({ operation, client, round, status, durationMs: Number((performance.now() - started).toFixed(3)), payloadBytes, outcome, ...(errorCode ? { errorCode } : {}) });
+    recordSample({ operation, client, round, status, startedAt: requestStartedAt, completedAt: new Date().toISOString(), durationMs: Number((performance.now() - started).toFixed(3)), payloadBytes, outcome, ...(errorCode ? { errorCode } : {}) });
   };
 
   const runClients = async (sessions, deadline, round) => {
@@ -692,6 +699,7 @@ async function runRoadmapCapacityHttp(input) {
     activeClients: { peak: peakActiveClients, targetSteady: STEADY_STAFF_SESSIONS, targetBurst: STEADY_STAFF_SESSIONS + BURST_ADDITIONAL_SESSIONS },
     burst: { requestedWindowMs: burstWindowMs, roundsRequested: BURST_ROUNDS, roundsCompleted: burstRoundsCompleted, windows: burstWindows },
     errorCodes: Object.fromEntries(errorCounts),
+    errorWindows: [...errorWindows.values()].sort((left, right) => left.startedAt.localeCompare(right.startedAt)),
     errorSamples,
     rawSamples: allMetrics.samples,
     rawSamplesTruncated: allMetrics.total > options.maxRawSamples,

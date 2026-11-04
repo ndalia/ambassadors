@@ -6,9 +6,10 @@ import { verifyPlaybookRolloutHttp } from './roadmap-playbook-rollout-http.mjs';
 import { verifyCatalogSearchHttp } from './roadmap-catalog-search-http.mjs';
 import { verifyIntegrationSetupHttp } from './roadmap-integration-setup-http.mjs';
 import { verifySourcePagesHttp } from './roadmap-source-pages-http.mjs';
+import { verifySmsControlsHttp } from './roadmap-sms-controls-http.mjs';
 
 /** Runs only inside verify-roadmap-http's newly created fictional database. */
-export async function verifyOperationsHttp({ origin, jsonRequest, dataOf, staffHeaders, sql, quoteLiteral, agentToken, ownedDatabase, postgresPort }) {
+export async function verifyOperationsHttp({ origin, jsonRequest, dataOf, staffHeaders, sql, quoteLiteral, agentToken, ownedDatabase, postgresPort, sharedEnv, launch, freePort, waitFor }) {
   const check = (condition, message) => { if (!condition) throw new Error(message); };
   const commerceSql = `select jsonb_build_object('orders',(select count(*) from public.orders),'consents',(select count(*) from public.demo_consents),'inventoryFingerprint',md5(coalesce((select string_agg(id||':'||qty::text,'|' order by id) from public.inventory),'')));`;
   const endpoint = path => origin + '/api/v1' + path;
@@ -148,11 +149,40 @@ export async function verifyOperationsHttp({ origin, jsonRequest, dataOf, staffH
   const cancelLaunch = dataOf(await mutate(cancelPath + '/launch', { expectedVersion: cancelAudience.version, contentDigest: cancelAudience.contentDigest, recipientCount: 1, idempotencyKey: 'cancel-launch-' + campaignKey, expectedActorId: 'manager_demo' }, managerHeaders), 'cancellation launch');
   const cancelled = dataOf(await mutate(cancelPath + '/cancel', { expectedVersion: cancelLaunch.version, idempotencyKey: 'cancel-action-' + campaignKey, expectedActorId: 'manager_demo' }, managerHeaders), 'campaign cancellation');
   check(cancelled.state === 'cancelled' && cancelled.affectedRecipients === 1, 'Campaign cancellation did not preserve unstarted work as cancelled.');
+  const smsControls = await verifySmsControlsHttp({ origin, jsonRequest, dataOf, staffHeaders, managerHeaders, customerHeaders, sql, quoteLiteral, sharedEnv, launch, freePort, waitFor, ownedDatabase, postgresPort });
   const recoveryWorkflow = await verifyRecoveryWorkflowHttp({ origin, jsonRequest, dataOf, staffHeaders, managerHeaders, customerHeaders, sql, quoteLiteral });
   check(sql(commerceSql) === commerceBefore, 'Case work, history or synthetic campaigns changed commerce, consent or inventory.');
   const analytics = await verifyAnalyticsHttp({ origin, jsonRequest, dataOf, staffHeaders, managerHeaders, customerHeaders, sql, quoteLiteral });
   const promotionOverview = await verifyPromotionOverviewHttp({ origin, jsonRequest, dataOf, staffHeaders, managerHeaders, customerHeaders, sql });
   const playbookRollout = await verifyPlaybookRolloutHttp({ origin, jsonRequest, dataOf, staffHeaders, managerHeaders, customerHeaders, sql, quoteLiteral, initialCaseId: caseId });
+
+  // Re-read customer-owned history after every operation, including analytics and
+  // governed playbook store fulfillments. This catches stale saved receipts or
+  // mismatched durable action receipts that the pre-operation read cannot see.
+  const finalHistory = dataOf(await jsonRequest(historyOrigin + '?customerId=maya', { headers: portalHeaders }), 'final historical order history');
+  const finalHistoryPage = dataOf(await jsonRequest(historyOrigin + '/page?customerId=maya&limit=20', { headers: portalHeaders }), 'final paged historical order history');
+  const finalOrderIds = finalHistory.orders.map(item => item.orderId);
+  const finalPageOrderIds = finalHistoryPage.orders.map(item => item.orderId);
+  const finalCompleted = finalHistory.orders.filter(item => item.state === 'completed');
+  const historyProof = item => ({ orderId: item.orderId, runId: item.runId, state: item.state, totalCents: item.totalCents,
+    receipt: item.receipt ? { id: item.receipt.id, runId: item.receipt.runId, kind: item.receipt.kind, completedAt: item.receipt.completedAt,
+      simulated: item.receipt.simulated, totalCents: item.receipt.totalCents, status: item.receipt.status, productId: item.receipt.productId } : null });
+  check(finalHistory.customerId === 'maya' && finalHistory.orders.length <= 20
+    && finalHistory.total === Number(sql("select count(*) from public.orders where org_id='northline' and customer_id='maya';"))
+    && new Set(finalOrderIds).size === finalOrderIds.length
+    && finalCompleted.every(item => item.receipt && item.receipt.runId === item.runId && item.receipt.productId === item.productId
+      && item.receipt.totalCents === item.totalCents && item.receipt.status === 'completed' && item.receipt.simulated === true),
+  'The post-operation customer history lost canonical receipts, exact totals, or unique order identity.');
+  check(finalHistoryPage.customerId === 'maya' && finalHistoryPage.total === finalHistory.total
+    && finalHistoryPage.orders.length === Math.min(finalHistory.total, 20)
+    && JSON.stringify(finalPageOrderIds) === JSON.stringify(finalOrderIds)
+    && JSON.stringify(finalHistoryPage.orders.map(historyProof)) === JSON.stringify(finalHistory.orders.map(historyProof))
+    && (finalHistory.total > 20 ? typeof finalHistoryPage.nextCursor === 'string' && finalHistoryPage.nextCursor.length > 0 : finalHistoryPage.nextCursor === null),
+  'The post-operation paged history disagreed with the legacy history or returned an incoherent cursor.');
+  check(!JSON.stringify(finalHistory).includes('authorizationToken') && !JSON.stringify(finalHistory).includes('PRIVATE'),
+    'The post-operation customer history exposed private checkout evidence.');
+  check(!JSON.stringify(finalHistoryPage).includes('authorizationToken') && !JSON.stringify(finalHistoryPage).includes('PRIVATE'),
+    'The post-operation paged customer history exposed private checkout evidence.');
 
   const catalogSearch = await verifyCatalogSearchHttp({ origin, agentToken, sql, quoteLiteral });
   const integrationSetup = await verifyIntegrationSetupHttp({ origin, jsonRequest, dataOf, staffHeaders, managerHeaders, customerHeaders, sql });
@@ -165,9 +195,12 @@ export async function verifyOperationsHttp({ origin, jsonRequest, dataOf, staffH
     simulatedPurchaseRace: { attempts: 10, distinctRuns: 1, distinctOrders: 1, distinctCases: 1, foreignCustomerStatus: foreignPurchase.response.status, realMoney: false },
     caseWork: { claimPersisted: true, handoffPersisted: true, triagePersisted: true, exactReceiptReplay: true, staleVersionStatus: stale.response.status, operatorUnassignStatus: unauthorizedUnassign.response.status, internalAuditEntries: triage.workspace.auditCount, customerAuditStatus: customerWork.response.status },
     triageQueue: { persistedFilters: true, auditNotesExcluded: true, customerStatus: customerQueue.response.status },
-    portalHistory: { traversedOrders: historyIds.length, exactOrderAndNoDuplicates: true, foreignCustomerStatus: foreignHistory.response.status },
+    portalHistory: { traversedOrders: historyIds.length, exactOrderAndNoDuplicates: true, foreignCustomerStatus: foreignHistory.response.status,
+      finalReadAfterOperations: true, finalPagedReadAfterOperations: true, finalTotal: finalHistory.total, finalCompletedCanonical: finalCompleted.length,
+      finalPagedNextCursor: finalHistoryPage.nextCursor },
     runHistory: { boundedSummary: true, totalEvents: firstEvents.total, firstPage: firstEvents.items.length, secondPage: secondEvents.items.length, exactMicrosecondTies: true, customerReviewEvidenceRedacted: true, foreignCustomerStatus: foreignEvents.response.status },
     syntheticCampaign: { recipients: 3, acceptedFakeReceipts: 3, exactLaunchAndTickReplay: true, operatorLaunchStatus: deniedLaunch.response.status, unknownCustomerStatus: unknownMember.response.status, unstartedCancellation: true, liveDelivery: false },
+    smsControls,
     recoveryWorkflow,
     analytics,
     promotionOverview,

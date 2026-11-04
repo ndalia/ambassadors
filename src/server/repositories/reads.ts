@@ -182,12 +182,16 @@ export async function getSkincareAudience(product: Product, asOf: string) {
   const opens = Date.parse(launch?.earlyAccessAt ?? '');
   const publicAt = Date.parse(launch?.publicReleaseAt ?? '');
   const validLaunch = Number.isFinite(opens) && Number.isFinite(publicAt) && publicAt > opens;
-  const parsed = skincareAudienceSchema.safeParse(await rpc<unknown>('ambassadors_skincare_audience_counts', {
+  const args = {
     p_org: ORG_ID,
     p_as_of: new Date(now).toISOString(),
     p_early_access_at: validLaunch ? new Date(opens).toISOString() : null,
     p_public_release_at: validLaunch ? new Date(publicAt).toISOString() : null,
-  }));
+  };
+  const raw = validLaunch
+    ? await rpc<unknown>('ambassadors_skincare_audience_counts', args, { get: true })
+    : await rpc<unknown>('ambassadors_skincare_audience_counts', args);
+  const parsed = skincareAudienceSchema.safeParse(raw);
   if (!parsed.success || [parsed.data.vip, parsed.data.new, parsed.data.returning, parsed.data.eligible].some(value => value > parsed.data.total)) {
     queryFailure('Could not count the skincare audience.');
   }

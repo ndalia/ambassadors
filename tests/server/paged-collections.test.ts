@@ -52,7 +52,7 @@ it('reads at most one page plus lookahead from 10,000 matching rows with a full 
   expect(result.items).toHaveLength(20); expect(result.total).toBe(10_000); expect(result.nextCursor).toBeTruthy();
   expect(state.calls).toEqual([]);
   expect(state.rpc).toHaveBeenCalledTimes(1);
-  expect(state.rpc.mock.calls[0]).toEqual(['ambassadors_local_customer_page', { p_org: 'northline', p_q: null, p_limit: 20, p_after: null }]);
+  expect(state.rpc.mock.calls[0]).toEqual(['ambassadors_local_customer_page', { p_org: 'northline', p_limit: 20 }, { get: true }]);
 });
 
 it('uses unique ID ordering through identical name/timestamp ties, deleted anchors and concurrent inserts', async () => {
@@ -82,7 +82,7 @@ it.each(['limit=0', 'limit=51', 'limit=10000', 'limit=2.5', 'limit=01', 'limit=2
 
 it('applies literal prefix escaping to both count and rows', async () => {
   await getCustomerPage(parsePage(request('q=A_%25'), 'customers'));
-  expect(state.rpc).toHaveBeenCalledWith('ambassadors_local_customer_page', { p_org: 'northline', p_q: 'A_%', p_limit: 20, p_after: null });
+  expect(state.rpc).toHaveBeenCalledWith('ambassadors_local_customer_page', { p_org: 'northline', p_q: 'A_%', p_limit: 20 }, { get: true });
 });
 
 it('fails closed when the bounded customer RPC returns an invalid page', async () => {

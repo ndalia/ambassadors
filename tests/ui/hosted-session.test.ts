@@ -127,7 +127,7 @@ it('omits hosted customer messaging traces and unavailable channel settings even
   expect(messaging.workflow).not.toHaveBeenCalled(); expect(host.querySelector('[aria-label="Order follow-through"]')).toBeNull();
   expect(host.querySelector('#shop-message-preference')).toBeNull(); expect(host.querySelector('.shop-contact-preferences')).toBeNull();
   expect(host.textContent).not.toContain('INTERNAL TELEGRAM POLICY DETAIL'); expect(host.textContent).not.toContain('Stay in the loop');
-  expect(fetchMock.mock.calls.some(([url]) => url.includes('/workflow-jobs') || url.includes('/telegram') || url.endsWith('/preferences'))).toBe(false);
+  expect(fetchMock.mock.calls.some(([url]) => url.includes('/workflow-jobs') || url.includes('/telegram') || String(url).startsWith('/api/v1/portal/preferences'))).toBe(false);
 });
 
 it('explains a held background session check while keeping sign-out available', async () => {

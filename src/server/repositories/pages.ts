@@ -123,10 +123,10 @@ async function readCustomerPage(page: ParsedPage): Promise<Page<Customer>> {
   }
   const raw = await rpc<unknown>('ambassadors_local_customer_page', {
     p_org: ORG_ID,
-    p_q: page.q || null,
     p_limit: page.limit,
-    p_after: page.after,
-  });
+    ...(page.q ? { p_q: page.q } : {}),
+    ...(page.after === null ? {} : { p_after: page.after }),
+  }, { get: true });
   const result = checkedCustomerPage(raw, page);
   const items = result.items.map(row => mapCustomer(row));
   const nextCursor = result.nextCursor === null
