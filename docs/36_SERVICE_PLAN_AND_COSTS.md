@@ -54,6 +54,8 @@ SMS**, before taxes, overages and other projects' compute. Adding entry-tier
 Zapier brings that example to about **$82–90/month plus SMS**. This is a small
 pilot budget, not the 10,000-person onboarding/traffic budget.
 
+The completed Linux component run used two logical CPUs and about 7.75 GiB host RAM, with observed PostgreSQL CPU approaching one core. It does not validate Supabase Micro sizing or map that host to a cloud invoice. Keep the Micro figures below as a small-pilot budget example and measure hosted compute before the 10,000-customer workload.
+
 The five core paid plans (Vercel, GitHub Pro, two Micro Supabase projects, entry-tier Zapier and Resend Pro) total about **$99/month**, before messaging, domain, overages and optional monitoring/worker hosting. A sensible fixed operating allowance is **$120–230/month**, plus SMS, optional model API usage and merchant-integration task overages. This combines the core service allowances above (excluding the optional OpenAI allocation) and is not a guaranteed invoice or proof of capacity. Add tax, backup/PITR requirements, extra developer seats and higher database/worker compute when measured needs justify them.
 
 Twilio publishes example outbound carrier surcharges of $0.0035 (AT&T) and $0.0045 (T-Mobile). Using those examples gives $0.0118–0.0128 per outbound segment. Actual carrier mix and fee schedule may differ.

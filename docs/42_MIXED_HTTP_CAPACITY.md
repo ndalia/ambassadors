@@ -234,3 +234,63 @@ errors. This seven-operation mix differs from the earlier six-operation smokes,
 so request totals are not a like-for-like throughput comparison. A full rerun is
 still required. The planner SQL verifier also now waits for process `close`
 before asserting the concurrent loser stderr; no CAS assertions were weakened.
+
+## Local browser readiness profile
+
+On the administration candidate `d2dfb1a` (tree
+`aed7532d48edc6ec88c80da3a31d4909f6fb3e7f`), five fresh-document customer
+page reloads reached a verified ready DOM in **162, 143, 135, 137 and 135 ms**.
+The Cua wall clock brackets reload, documented DOM locator waits and DOM
+observation; these are upper bounds including automation overhead, with the
+subsequent accessibility confirmation capture excluded. Ready means the
+10,012-profile fixture has 20 rendered directory rows, `aria-busy=false`, 21
+sidebar options with Maya selected, a visible Maya form and no context-loading
+indicator. An immediate 43 ms observation with zero rows was explicitly rejected
+as unready. A first protocol including native AX capture took 5,670 ms and was
+inconclusive for app latency; it is retained rather than interpreted as a
+comparable page measurement.
+
+Profile: Apple M5 Pro, 48 GiB RAM, macOS 26.6.2, Codex in-app browser (engine
+not reported), 1280×720 viewport, loopback network, no artificial throttling,
+local fictional Operator auth and existing Maya selection. Browser assets and
+server/database caches were warm; the document was reloaded each time. No
+concurrent load was active during these browser trials. All five observations
+are below the 2-second target on this profile only. Cold-cache, WAN, slower
+devices, hosted Auth and simultaneous load remain unmeasured, so this does not
+complete the production usability or capacity gate. Raw observations and both
+controls: `output/release/team-access-candidate-evidence/browser-readiness.json`.
+
+## Fourth CI run: full component workload completed
+
+[CI 41837049175](https://github.com/ndalia/ambassadors/actions/runs/41837049175)
+passed for PR head `3817922da72de21d7cfb97a27f27b0ff4ac1e4b1`, actual merge
+`947f9eac2f93e6979a4b45abf20c81ba4d407d42`. The seven-operation workload
+observed 1,800,222 ms against the unchanged 1,800,000 ms target. Both requested
+60-second burst windows completed (61,831 and 61,674 ms), reaching 100 clients.
+Across 357,131 requests, 313 failed: 311 HTTP 500 responses and two timeouts,
+**0.08764%**, below the unchanged 0.1% threshold. None were excluded. The raw
+report has no per-error timestamps, so it cannot establish that every 500 was
+caused by the controlled restart. Search/detail p95/p99 bounds were **300/500
+ms**, within the 500/1,500 ms targets; peak observed DB connections were nine.
+
+The adjoin proof retained one order/run/case for ten duplicate simulated
+purchases, one completion for two competing stock attempts with zero oversell,
+and 10,000 distinct fake recipient acceptances with zero queued/running/attention
+rows. It reached a durable 5,000-acceptance checkpoint, restarted the worker and
+database, recovered API access in 2,827 ms and preserved admitted work. A
+subsequent independent restart/backup/restore drill preserved fixture counts
+and the exact mock replay receipt in a separate owned database. No real money
+or live message delivery occurred. Unit/UI: 2,941 passed, 131 optional skips;
+required SQL: 47 passed with zero skips.
+
+Linux resource observations used two logical CPUs and about 7.75 GiB host RAM.
+Peak observed PostgreSQL CPU was 98.2% of one core. Peak summed process RSS was
+about 1.63 GiB, including shared mappings; it is not unique physical usage or a
+hosted compute-sizing result. The report correctly remains
+`MEASURED_WITH_GAPS` / `NOT_PRODUCTION_CAPACITY`: hosted/cloud cost, realistic
+browser/network profiles and other roadmap gates remain open. The newer team
+access and merchant-source changes require their own exact-head CI.
+
+Raw evidence: `output/capacity-http/full-ci-41837049175-capacity-http.json`;
+source-bound manifest, SQL/unit and recovery evidence are retained under
+`output/release/full-ci-41837049175/`. Earlier failed reports remain retained.

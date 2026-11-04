@@ -7,8 +7,8 @@ Agreed pilot: the existing Dew Edit skincare workspace, US customers, Zapier int
 | Roadmap area | Implemented in this change | Exit gates still open |
 | --- | --- | --- |
 | Phase 0 — release integrity | Node 24 selection/enforcement and verified Vercel runtime; explicit provider-free database CI gate; source-fingerprinted build/test/HTTP evidence; isolated database restart/restore and interruption cleanup rehearsal; rollback runbook | Exact merged-commit CI, separate hosted staging/production, deployment association, hosted staging rollback and restore rehearsal |
-| Phase 1 — bounded data path | Paged customer/case/playbook APIs and consuming screens; bounded run summaries/event history in operator/approvals with customer evidence redaction; customer-owned historical order cursors; filtered counts/cursors; bounded skincare comparisons; recorded Analytics aggregates and six/twenty-row receipt pages; managed measured read indexes; bounded MCP catalog search | Remaining recommendation/catalog/legacy outcome reads; asynchronous projections; hosted index application/plans; complete mixed HTTP/UI workload and realistic retention |
-| Phase 2 — reliable integration execution | Default-off official Twilio binding, signed status/STOP routes, authenticated A2UI task links, safe mock Zapier ingress; staff configuration-status screen; synthetic campaign admission in 100-member chunks up to 10,000, exact Manager launch, fake quota/concurrency, ordering, leases/fences, failure replay and cancellation | Real SMS bulk-consent model, hosted workers/provider quotas and delivery reconciliation; full mixed-workload/burst/restart acceptance; production integration onboarding |
+| Phase 1 — bounded data path | Paged customer/case/playbook APIs and consuming screens; bounded run summaries/event history in operator/approvals with customer evidence redaction; customer-owned historical order cursors; filtered counts/cursors; bounded skincare comparisons; recorded Analytics aggregates and six/twenty-row receipt pages; managed measured read indexes; bounded MCP catalog search | Remaining recommendation/catalog/legacy outcome reads; asynchronous projections; hosted index application/plans; realistic browser/network and retained-history workload; hosted cost and compute sizing |
+| Phase 2 — reliable integration execution | Default-off official Twilio binding, signed status/STOP routes, authenticated A2UI task links, safe mock Zapier ingress; staff configuration-status screen; synthetic campaign admission in 100-member chunks up to 10,000, exact Manager launch, fake quota/concurrency, ordering, leases/fences, failure replay and cancellation | Real SMS bulk-consent model, hosted workers/provider quotas and delivery reconciliation; hosted mixed-workload/throughput verification; production integration onboarding |
 | Phase 3 — daily operations | Search/paging and guarded source navigation; persisted fictional-staff ownership/handoff, internal notes, due/severity fields, optimistic revisions and immutable audit; organization-wide triage with owner/severity/due filters and browser-scoped saved views; source-bound recovery workflow detail with paged jobs/events | Remaining workflow details, shared team views, real team provisioning and usability sessions |
 | Phase 4 — change management | Persisted six-vector policy evaluation; approval stages a revision; separate Manager activation, pause and explicit rollback; bounded version/audit/target APIs and review UI; exact policy/evaluation/rollout provenance on simulated reuse | Hosted rollout, consented replay datasets, cohort rollout, broader policy types and measured outcome attribution |
 | Phase 5 — administration/trust | Hosted Manager access review and exact-version Operator offboarding with immutable command/audit receipts and fresh binding authorization; release and SMS setup procedures documented | Hosted offboarding/restore trial, tenant provisioning/isolation throughout execution, full team administration, retention/export/deletion, backup/restore drills, alerts with owners and operational service plans |
@@ -183,8 +183,12 @@ an explicit gate. The seven-operation 15-second smoke recorded 8,543 requests,
 zero errors and search/detail p95/p99 bounds 200/300 ms. It does not establish
 a causal speedup or production capacity.
 
-The earlier pushed checkpoint `3817922` is undergoing full Linux CI
-[41837049175](https://github.com/ndalia/ambassadors/actions/runs/41837049175);
-its required SQL, build and short HTTP checks passed before the sustained run.
+The earlier pushed checkpoint `3817922` passed full Linux CI
+[41837049175](https://github.com/ndalia/ambassadors/actions/runs/41837049175),
+including 30 minutes, both sustained 100-client bursts, read-latency/error
+targets, 10,000 unique fake acceptances and worker/database restart. Its report
+remains `MEASURED_WITH_GAPS` / `NOT_PRODUCTION_CAPACITY`; the 313 failed HTTP
+requests (0.08764%) were counted, not waived. Full numbers and limitations are
+in [the capacity ledger](42_MIXED_HTTP_CAPACITY.md).
 The administration candidate above is newer and still needs its own exact-head
 CI, including restart/restore preservation of offboarding state.
