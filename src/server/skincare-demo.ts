@@ -1,6 +1,7 @@
 import { hostedPilotEnabled, operationalRuntimeEnabled } from './runtime';
 import type { SkincareContext, SkincareOverview } from '../contracts';
 import type { BoundedSkincareOverview, SkincareOverviewOptions } from '../contracts/skincare-overview';
+import type { SkincarePromotionOverview, SkincarePromotionOverviewOptions } from '../contracts/skincare-promotion-overview';
 import type { Principal } from './auth';
 import { isDbConfigured, ORG_ID, rpc } from './db';
 import { AppError } from './errors';
@@ -39,7 +40,9 @@ export async function getSkincareContext(principal: Principal, customerId?: stri
       earlyAccessAt: launch.earlyAccessAt, publicReleaseAt: launch.publicReleaseAt },
     access: customer ? skincareDropAccess(customer, product) : null };
 }
-export async function getSkincareOverview(principal: Principal, options: SkincareOverviewOptions = {}): Promise<BoundedSkincareOverview> {
+type SkincarePromotionSelection = { context: SkincareContext; options: SkincarePromotionOverviewOptions };
+
+async function selectSkincarePromotion(principal: Principal, options: SkincarePromotionOverviewOptions): Promise<SkincarePromotionSelection> {
   requireScenarioRuntime(); authorize(principal);
   if (!['operator', 'manager'].includes(principal.role)) throw new AppError('UNAUTHORIZED', 'Staff access is required.');
   if (!hostedPilotEnabled() && process.env.AMBASSADORS_DEMO_SCENARIO !== 'skincare') throw new AppError('NOT_CONFIGURED', 'Select the skincare demo scenario.');
@@ -47,14 +50,30 @@ export async function getSkincareOverview(principal: Principal, options: Skincar
   if (ids && (ids.length > 3 || new Set(ids).size !== ids.length || ids.some(id => !/^[a-zA-Z0-9_-]{1,128}$/.test(id)))) throw new AppError('INVALID_INPUT', 'Choose at most three distinct customer IDs.');
   const context = await getSkincareContext(principal);
   if (!context.campaign) throw new AppError('NOT_CONFIGURED', 'The skincare launch has not been seeded.');
-  const saved = await rpc<Pick<SkincareOverview, 'outcomes' | 'scenarioStartedAt'>>('ambassadors_skincare_state', { p_org: ORG_ID, p_actor: principal.actorId });
-  const product = (await getCatalog()).find(item => item.id === context.campaign!.productId)!;
+  return { context, options };
+}
+
+async function buildSkincarePromotionOverview(principal: Principal, selection: SkincarePromotionSelection): Promise<SkincarePromotionOverview> {
+  const { context, options } = selection;
+  if (!context.campaign) throw new AppError('NOT_CONFIGURED', 'The skincare launch has not been seeded.');
+  const campaign = context.campaign;
+  const product = (await getCatalog()).find(item => item.id === campaign.productId)!;
   const asOf = new Date().toISOString();
-  const [audience, customers] = await Promise.all([getSkincareAudience(product, asOf), options.includePreviews === false ? Promise.resolve([]) : getSkincareComparisonCustomers(ids)]);
+  const [audience, customers] = await Promise.all([getSkincareAudience(product, asOf), options.includePreviews === false ? Promise.resolve([]) : getSkincareComparisonCustomers(options.customerIds)]);
   const previews = await Promise.all(customers.map(async customer => ({
     customer, access: skincareDropAccess(customer, product, Date.parse(asOf)),
     recommendations: (await getCustomerContext(principal, customer.id)).recommendations.slice(0, 3).map(({ product, score, reason }) => ({ product, score, reason })),
   })));
-  return { brand: { name: 'Dew Edit', fictional: true }, asOf, campaign: context.campaign,
-    audience, customers: previews, comparison: { limit: 3, total: audience.total, hasMore: audience.total > previews.length }, ...saved };
+  return { brand: { name: 'Dew Edit', fictional: true }, asOf, campaign,
+    audience, customers: previews, comparison: { limit: 3, total: audience.total, hasMore: audience.total > previews.length } };
+}
+
+export async function getSkincarePromotionOverview(principal: Principal, options: SkincarePromotionOverviewOptions = {}): Promise<SkincarePromotionOverview> {
+  return buildSkincarePromotionOverview(principal, await selectSkincarePromotion(principal, options));
+}
+
+export async function getSkincareOverview(principal: Principal, options: SkincareOverviewOptions = {}): Promise<BoundedSkincareOverview> {
+  const selection = await selectSkincarePromotion(principal, options);
+  const saved = await rpc<Pick<SkincareOverview, 'outcomes' | 'scenarioStartedAt'>>('ambassadors_skincare_state', { p_org: ORG_ID, p_actor: principal.actorId });
+  return { ...await buildSkincarePromotionOverview(principal, selection), ...saved };
 }

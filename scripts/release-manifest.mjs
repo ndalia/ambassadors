@@ -69,6 +69,9 @@ export function createReleaseManifest(root) {
   assert.equal(operations.analytics.realMoney, false, 'The analytics rehearsal must keep commerce simulated.');
   assert.equal(operations.analytics.providerSend, false, 'The analytics rehearsal must not send to a provider.');
   assert.equal(operations.analytics.ownership?.customerStatus, 403, 'Analytics staff privacy was not verified.');
+  assert.equal(operations.promotionOverview?.status, 'PASS_BOUNDED_PROMOTION_OVERVIEW_HTTP', 'The bounded promotion overview proof is missing.');
+  for (const field of ['boundedPreviews', 'noOutcomeHistory', 'readsDoNotMutate']) assert.equal(operations.promotionOverview[field], true, 'The bounded promotion overview proof is incomplete.');
+  assert.equal(operations.promotionOverview.ownership?.customerStatus, 403, 'Promotion overview staff privacy was not verified.');
   assert.equal(operations.commerceUnchanged, true, 'Case work unexpectedly changed commercial state.');
   const workingTreeClean = git(['status', '--porcelain']).length === 0;
   return { schemaVersion: 1, createdAt: new Date().toISOString(), commit,

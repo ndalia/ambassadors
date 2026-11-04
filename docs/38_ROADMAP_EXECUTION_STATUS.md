@@ -85,3 +85,13 @@ then traversed six/newer and one/older receipt while retaining seven-order
 totals. Analytics and the corrected recovery detail both fit a 390-pixel
 viewport without document overflow; no browser errors were observed.
 Final combined commit CI remains the release authority.
+
+Promotions now uses a separate bounded preparation endpoint and the Analytics
+receipt pager, so neither active staff page requests the legacy full receipt
+array. The compatibility overview remains unchanged. The isolated combined
+candidate passed 2,870 unit/UI checks (128 optional skips), build, and the
+read-only promotion HTTP proof. Browser checks preserved Maya's comparison
+selection while traversing six/newer and one/older receipts with complete
+seven-order totals; the 390-pixel layout had no document overflow or browser
+errors. Existing catalog and customer-context work inside recommendation
+preparation remains an explicit performance gate.

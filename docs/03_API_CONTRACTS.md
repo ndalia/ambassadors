@@ -3289,3 +3289,12 @@ overview receipt history, recovery cases, dashboard totals, or the catalog.
 
 The existing customer-page public contract is also unchanged by its
 [single database request optimization](ADR_CUSTOMER_PAGE_READ_RPC.md).
+
+### Additive ADR — bounded promotion preparation (2026-11-04)
+
+The [promotion overview ADR](ADR_BOUNDED_PROMOTION_OVERVIEW.md) adds staff-only
+`GET /api/v1/demo/skincare/promotion-overview` with up to three `customerId`
+values and optional `includePreviews`. It returns campaign/audience metadata
+and at most three customer previews, each with at most three recommendations.
+It omits outcomes and receipt history; Promotions uses bounded Analytics for
+those totals and receipt pages. The frozen overview route stays compatible.

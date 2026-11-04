@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { verifyRecoveryWorkflowHttp } from './roadmap-recovery-http.mjs';
 import { verifyAnalyticsHttp } from './roadmap-analytics-http.mjs';
+import { verifyPromotionOverviewHttp } from './roadmap-promotion-overview-http.mjs';
 
 /** Runs only inside verify-roadmap-http's newly created fictional database. */
 export async function verifyOperationsHttp({ origin, jsonRequest, dataOf, staffHeaders, sql, quoteLiteral }) {
@@ -146,6 +147,7 @@ export async function verifyOperationsHttp({ origin, jsonRequest, dataOf, staffH
   const recoveryWorkflow = await verifyRecoveryWorkflowHttp({ origin, jsonRequest, dataOf, staffHeaders, managerHeaders, customerHeaders, sql, quoteLiteral });
   check(sql(commerceSql) === commerceBefore, 'Case work, history or synthetic campaigns changed commerce, consent or inventory.');
   const analytics = await verifyAnalyticsHttp({ origin, jsonRequest, dataOf, staffHeaders, managerHeaders, customerHeaders, sql, quoteLiteral });
+  const promotionOverview = await verifyPromotionOverviewHttp({ origin, jsonRequest, dataOf, staffHeaders, managerHeaders, customerHeaders, sql });
 
   return {
     simulatedPurchaseRace: { attempts: 10, distinctRuns: 1, distinctOrders: 1, distinctCases: 1, foreignCustomerStatus: foreignPurchase.response.status, realMoney: false },
@@ -156,6 +158,7 @@ export async function verifyOperationsHttp({ origin, jsonRequest, dataOf, staffH
     syntheticCampaign: { recipients: 3, acceptedFakeReceipts: 3, exactLaunchAndTickReplay: true, operatorLaunchStatus: deniedLaunch.response.status, unknownCustomerStatus: unknownMember.response.status, unstartedCancellation: true, liveDelivery: false },
     recoveryWorkflow,
     analytics,
+    promotionOverview,
     commerceUnchanged: true,
   };
 }
