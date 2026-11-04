@@ -20,7 +20,7 @@ beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); api.persona 
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 it('shows actual audience, distinct routine context and receipt-backed outcomes separately from seed history', async () => {
   await render();
-  expect(container.textContent).toContain('12'); expect(container.textContent).toContain('lip-care'); expect(container.textContent).toContain('hydration'); expect(container.textContent).toContain('simple-routine');
+  expect(container.textContent).toContain('Showing 3 of 12 customers'); expect(container.textContent).toContain('12'); expect(container.textContent).toContain('lip-care'); expect(container.textContent).toContain('hydration'); expect(container.textContent).toContain('simple-routine');
   expect(container.textContent).toContain('excludes 3 historical orders'); expect(container.textContent).toContain('receipt-1'); expect(container.textContent).toContain('$24.00');
   expect(container.textContent).not.toContain('Demo story'); expect(container.textContent).not.toContain('Maya’s drop');
   expect(container.querySelector('a[href="/campaigns"]')?.textContent).toContain('Review launch offers'); expect(container.querySelector('[data-customer="maya"]')).not.toBeNull();
@@ -42,8 +42,10 @@ it('rejects an old role response and hides the previous role snapshot immediatel
 it('selects any audience member for a preview and routes the engagement action to that customer', async () => {
   const data = overview(); const noor = structuredClone(data.customers[0]); noor.customer.id = 'noor'; noor.customer.name = 'Noor Ali'; noor.customer.beauty!.routineInterests = ['travel']; noor.recommendations[0].product.name = 'Travel Hydration'; data.customers.push(noor);
   api.getSkincareOverview.mockResolvedValueOnce({ data }); await render();
+  api.getSkincareOverview.mockResolvedValueOnce({ data: { ...data, customers: [noor, ...data.customers.slice(1, 3)] } });
   const select = container.querySelector<HTMLSelectElement>('select[aria-label="Customer preview 1"]')!;
   await act(async () => { select.value = 'noor'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(api.getSkincareOverview).toHaveBeenLastCalledWith({ customerIds: ['noor', 'jordan', 'priya'] });
   expect(api.selectCustomer).toHaveBeenCalledWith('noor'); expect(container.querySelector('select[aria-label="Customer preview 1"]')?.closest('article')?.textContent).toContain('Travel Hydration'); expect(container.querySelector('[data-customer="noor"]')).not.toBeNull();
   expect(Array.from(select.options).find(option => option.value === 'jordan')?.disabled).toBe(true);
 });

@@ -31,18 +31,22 @@ A2A transport IDs cannot grant authority. There is no HTTP dispatch route.
 
 The endpoint is **default-off**. It returns typed `NOT_CONFIGURED` / HTTP 503
 before auth/repository/provider I/O when server opt-in or its explicit trusted
-provider/delivery/origin binding is absent. The checked-in POST has no provider
-binding installed. Setting `AMBASSADORS_SMS_NOTIFICATIONS_ENABLED=true` alone is
+provider/delivery/origin binding is absent. The checked-in POST composes the
+pinned official Twilio binding only when the complete server-only configuration
+is present; setting `AMBASSADORS_SMS_NOTIFICATIONS_ENABLED=true` alone is
 insufficient. Tests inject a server fixture binding, including a production-mode
-case, and never install that fixture in the app.
+composition case, and never install credentials in the app.
 
-With a binding, missing candidate SMS RPCs fail through a read-only contact lookup
+With a binding, missing managed SMS RPCs fail through a read-only contact lookup
 before enqueue; absent/revoked consent and foreign ownership are refused. The
-complete existing SMS proposal must be applied atomically and verified before
+complete managed SMS migration must be applied atomically and verified before
 opt-in; this lookup is not an attestation of every function in a partial schema.
-No SQL was applied in this source phase. Repository/outbox/provider factories
-still require explicit constructor enablement; production additionally requires
-the server notification flag. Webhook factories remain test-only/unregistered.
+The managed migration was verified locally, but no hosted SQL was applied in this
+source phase. Repository/outbox/provider factories still require explicit
+constructor enablement; production additionally requires the server notification
+flag. Production status and inbound webhook routes are registered but fail closed
+until the managed migration and Twilio sender configuration are verified in the
+target environment.
 
 Existing task UI contracts remain:
 
@@ -51,8 +55,9 @@ Existing task UI contracts remain:
 - `POST /api/v1/customer-agent/tasks/:id/actions` with a validated surface action,
   exact expectedVersion and idempotency key.
 
-No UI files or renderer were changed. Viraj can display the existing versioned
-surface; browser renderer interoperability is separate verification.
+The customer storefront renders the linked A2UI v0.9.1 surface for a matching
+authenticated hosted customer task. Browser and real-provider delivery checks
+remain separate verification.
 
 ## Existing-session command, no login or refresh
 
@@ -73,9 +78,8 @@ That command does not dispatch or send SMS. A known link without the current
 customer session is insufficient. Cookie values and raw server errors are never
 printed; targets are restricted to an explicitly supplied loopback origin.
 
-Current names-only inspection found no local env file or relevant Supabase,
-Twilio, existing-user credential-path or session configuration names in this
-process. No app listens on port 3008. Thus actual authenticated HTTP, DB and
+The verification runner does not inspect local env files or read credential
+values. No app listens on port 3008, so actual authenticated HTTP, DB and
 provider behavior is **UNVERIFIED**. Running `--existing` without a session
 correctly returns `BLOCKED / EXISTING_CUSTOMER_SESSION_REQUIRED` before I/O.
 The missing prerequisite is an existing authenticated local app context: reachable
@@ -84,11 +88,12 @@ No new credential is requested in chat or created by this runner.
 
 ## Packaging, trial and build gates
 
-The 14 managed baseline migrations are unchanged. The grant-binding, renewal,
-queue pair and SMS SQL remain under `supabase/proposed_migrations`, outside
-automatic discovery. The SMS endpoint needs the existing SMS candidate only,
-after its baseline prerequisites; it does not require queue/grant candidates.
-No new schema is proposed by this composition.
+The existing managed migrations remain additive. The SMS persistence schema is
+now the reviewed managed migration
+`supabase/migrations/20261103233945_sms_notification_outbox.sql`; the retained
+candidate under `supabase/proposed_migrations` is source/reference only. The SMS
+endpoint does not require queue/grant candidates, and no additional provider or
+worker schema is installed by this composition.
 
 For real provider integration, the integrator must install a reviewed official
 Twilio SDK, supply its server-only provider/delivery/origin binding, verify all

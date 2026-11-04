@@ -117,8 +117,8 @@ export function createSmsRepository(options: { enabled?: boolean; request: Reque
 }
 
 /** Supply only to the signature-verified webhook processor, never a first-party request body. */
-export function createSmsWebhookRepository(options: { enabled?: boolean; rpc: SmsRpc; accountSid: string; messagingServiceSid: string }): SmsWebhookStore | null {
-  if (process.env.NODE_ENV !== 'test' || options.enabled !== true) return null;
+export function createSmsWebhookRepository(options: { enabled?: boolean; allowProduction?: boolean; rpc: SmsRpc; accountSid: string; messagingServiceSid: string }): SmsWebhookStore | null {
+  if (options.enabled !== true || (process.env.NODE_ENV !== 'test' && options.allowProduction !== true)) return null;
   if (!/^AC[0-9a-fA-F]{32}$/.test(options.accountSid) || !/^MG[0-9a-fA-F]{32}$/.test(options.messagingServiceSid)) invalid();
   const call = transport(options.rpc);
   return {

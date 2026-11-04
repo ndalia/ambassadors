@@ -16,3 +16,7 @@ output/relationship-knowledge/
 
 output/relationship-execution/
 .vercel
+output/release/
+output/hosted-compatibility/
+output/hosted-telegram/
+output/capacity/

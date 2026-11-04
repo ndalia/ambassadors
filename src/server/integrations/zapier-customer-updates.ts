@@ -15,9 +15,18 @@ export const zapierCustomerUpdateInput = z.object({ eventId: z.string().min(8).m
   expectedRevision: z.number().int().min(0).max(2_147_483_647), patch }).strict();
 const updateEndpoint = '/api/integrations/zapier/customer-updates';
 function local(): boolean { return process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true'; }
+const loopbackHosts = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 function validToken(): string | undefined {
   const token = process.env.AMBASSADORS_ZAPIER_TOKEN;
   return token && token.length >= 32 && token.trim() === token ? token : undefined;
+}
+export function assertMockZapierDatabase(): void {
+  const configured = process.env.SUPABASE_URL;
+  let url: URL;
+  try { url = new URL(configured ?? ''); } catch { throw new AppError('NOT_CONFIGURED', 'The mock integration requires a loopback Supabase URL.'); }
+  if (url.protocol !== 'http:' || !loopbackHosts.has(url.hostname) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+    throw new AppError('NOT_CONFIGURED', 'The mock integration requires a loopback Supabase URL.');
+  }
 }
 export function assertZapierRequest(request: Request, capability: 'customer_updates' | 'order_events' | 'catalog_updates' | 'stock_adjustments' | 'shipment_delays' = 'customer_updates'): void {
   const url = new URL(request.url);

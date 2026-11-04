@@ -3237,3 +3237,15 @@ contain at most 50 customer profiles, and use one lookahead row to report
 `hasMore`. Refine the prefix to find another customer; no total count is implied.
 The hosted workspace hydrates a saved selection separately when outside the
 first page. Existing `GET /customers` and commerce DTOs remain unchanged.
+
+### Additive ADR — bounded skincare comparison and count-only analytics (2026-11-03)
+
+Integrator-approved: `/api/v1/demo/skincare/overview` retains its existing required
+`SkincareOverview` fields and adds `comparison: { limit: 3, total: number,
+hasMore: boolean }`. `audience` represents exact tenant-bound beauty-customer
+counts independently of the comparison rows. At most three profiles receive
+recommendation evaluation per request. Optional repeated `customerId` parameters
+select up to three distinct IDs; `includePreviews=false` omits profile reads and
+recommendation computation. Staff authorization and no-store responses remain.
+See `34_BOUNDED_SKINCARE_OVERVIEW.md` for concurrent-read semantics and remaining
+receipt-history/capacity gates.

@@ -1,0 +1,148 @@
+# US pilot: mock Zapier order ingress and SMS-first A2UI
+
+Updated: 2026-11-03
+
+This is the smallest provider-free rehearsal for the first US business. The
+order adapter accepts a merchant-reported `order.completed` fact for an
+already-mapped Ambassadors customer. It does not create a checkout, charge a
+card, decrement inventory, grant purchase authority, or send a message.
+
+## What is usable now
+
+Run the local replay tool from the repository with Node 24:
+
+```sh
+node scripts/mock-zapier-order.mjs --dry-run
+```
+
+Dry-run is the default. It writes one owner-readable local artifact (by
+default under the OS temporary directory), prints the exact JSON body, and
+makes no network request. The artifact contains the derived stable `eventId`,
+canonical body, and body digest. Re-running with the same artifact reuses the
+same event ID, timestamp, and body; it never generates a new timestamp.
+
+To use a named artifact and different mock order fields:
+
+```sh
+node scripts/mock-zapier-order.mjs \
+  --artifact /private/tmp/ambassadors-maya-order.json \
+  --external-order-id merchant-order-001 \
+  --customer-id maya \
+  --product-id denim-wide-01 \
+  --quantity 2 \
+  --paid-total-cents 17800 \
+  --occurred-at 2026-10-28T12:00:00Z
+```
+
+The first artifact fixes the replay. Supplying a different value for an
+existing artifact fails with an artifact-conflict message; choose a new path
+for a separate mock order.
+
+`--execute` is deliberately narrower than dry-run:
+
+```sh
+node scripts/mock-zapier-order.mjs \
+  --execute \
+  --origin http://127.0.0.1:3000 \
+  --artifact /private/tmp/ambassadors-maya-order.json
+```
+
+Before making the request it requires local demo mode, the exact
+`AMBASSADORS_APP_ORIGIN`, `AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED=true`, a
+configured loopback Supabase service-role connection, and a private
+`AMBASSADORS_ZAPIER_TOKEN` of at least 32 characters. The token is read only
+from the server environment and is never accepted as a CLI argument, printed,
+or put in a browser variable. Execute mode permits only an HTTP loopback
+origin. It does not start Next, start a worker, create a retained server, seed
+a database, or retry an uncertain request. If the app or environment is
+missing, the command reports the missing prerequisite and exits.
+
+The request goes to the dedicated provider-free mock route:
+
+```text
+POST /api/integrations/mock/order-events
+```
+
+The runner sends `Authorization: Bearer <private token>` and JSON only. It
+intentionally sends no browser `Origin` or `Sec-Fetch-*` headers: the current
+local integration guard requires the request URL to match the canonical
+loopback origin and rejects browser-originated calls. The mock route performs
+an additional server-side loopback `SUPABASE_URL` check and calls the existing
+ingester with transport forced off. This remains safe even if Telegram,
+workflow, or bot settings are accidentally enabled in the app environment.
+The existing merchant route at `/api/integrations/zapier/order-events` is
+unchanged and retains its separately gated server-derived transport behavior;
+the mock runner never targets it.
+
+## Zapier Professional setup (when a reachable HTTPS adapter is approved)
+
+The current routes are local-only, so Zapier Cloud cannot reach
+`127.0.0.1`. Do not expose or tunnel this endpoint for the pilot. Use the
+mock runner above until a separately reviewed HTTPS deployment, migration,
+rate limit, secret rotation plan, and tenant/customer mapping exist.
+
+For that later staging step, Zapier Professional can use **Webhooks by
+Zapier → Custom Request**:
+
+1. Method: `POST`.
+2. URL: the approved HTTPS `/api/integrations/zapier/order-events` URL, never a
+   chat transcript or a local loopback URL. The `/api/integrations/mock/*`
+   route is local-only and must not be exposed to Zapier Cloud.
+3. Headers: `Authorization: Bearer <server-only token>` and
+   `Content-Type: application/json`. Store the value in Zapier's private
+   connection/configuration, not in a public field, task description, or
+   browser bundle.
+4. Body: map only the fields below from the merchant's completed-order event.
+   Do not add `orgId`, `agentId`, `priceCents`, `chatId`, `contactId`, a
+   discount, a policy, or a provider destination.
+
+```json
+{
+  "eventId": "merchant-owned-stable-event-id",
+  "kind": "order.completed",
+  "externalOrderId": "merchant-order-001",
+  "customerId": "maya",
+  "productId": "denim-wide-01",
+  "quantity": 2,
+  "paidTotalCents": 17800,
+  "currency": "USD",
+  "occurredAt": "2026-10-28T12:00:00Z"
+}
+```
+
+The merchant must provide the stable event ID and order ID for a real
+connection. Replaying an identical event returns the saved receipt; changing
+the event's facts is a conflict. The server owns organization scope,
+authorization, transport readiness, and all downstream policy checks.
+
+## What the response means
+
+An accepted response is a receipt-backed **merchant fact**. Its source is
+`merchant_reported`. It is intentionally separate from Ambassadors'
+simulated-commerce receipt:
+
+| Mock Zapier order | Simulated commerce |
+| --- | --- |
+| Merchant says an order already completed | Ambassadors simulates an authorized checkout |
+| Records history and an imported purchase fact | Creates the canonical demo purchase flow and commerce receipt |
+| Does not quote a price, grant consent, or decrement inventory | Uses server-owned catalog, consent, budget, and inventory policy |
+| Must not be counted as a simulated sale | Is eligible for the simulated-commerce demo metrics |
+
+Receipt-linked follow-up decisions are still bounded by current customer
+consent, contact binding, preference, and worker readiness. A mock ingress is
+not proof that a customer message was delivered.
+
+## SMS-first A2UI boundary
+
+The first customer surface is SMS-oriented A2UI/action cards, but live SMS is
+blocked in this pilot. It remains disabled until all of the following have
+been separately verified: a registered Twilio account/sender or Messaging
+Service, server-side Twilio configuration and callback origin, the private SMS
+outbox migration and worker, and current customer consent/contact binding.
+The mock Zapier runner never calls Twilio and never sends an SMS. A2UI can
+render a pending/blocked action state while the operator reviews configuration;
+it must not imply that a provider message was sent.
+
+The mock path therefore needs no Zapier, Twilio, SMS, or payment subscription.
+For eventual live operation, see `docs/36_SERVICE_PLAN_AND_COSTS.md` for the
+separate Zapier/Twilio/hosting cost and enablement checklist.

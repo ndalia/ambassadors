@@ -146,6 +146,13 @@ export async function selectDemoPersona(persona: DemoPersona) {
 }
 export const getCustomerDirectory = (query = '') => request<{ customers: Customer[]; hasMore: boolean }>('/customer-directory?q=' + encodeURIComponent(query));
 export const getCustomers = () => request<Customer[]>('/customers');
+export function getCustomersPage(input: { q?: string; cursor?: string; limit?: number } = {}, signal?: AbortSignal) {
+  const query = new URLSearchParams();
+  if (input.q) query.set('q', input.q);
+  if (input.cursor) query.set('cursor', input.cursor);
+  query.set('limit', String(input.limit ?? 20));
+  return request<{ items: Customer[]; total: number; nextCursor: string | null; limit: number }>('/customers/page?' + query, undefined, undefined, signal);
+}
 export const getCustomer = (id: string) => request<Customer>('/customers/' + encodeURIComponent(id));
 export const createQueuedCampaign = (input: { name: string; customerIds: string[]; idempotencyKey: string }, expectedActorId: 'operator_demo' | 'manager_demo') => request<import('../contracts').QueuedCampaignReceipt>('/queued-campaigns', { ...input, expectedActorId });
 export const getQueuedCampaigns = () => request<import('../contracts').QueuedCampaignList>('/queued-campaigns');
@@ -211,6 +218,12 @@ export const getCatalog = () => request<Product[]>('/catalog');
 export const getDashboard = () => request<DashboardMetrics>('/dashboard');
 export const getRelationshipOutcomes = () => request<import('../contracts').RelationshipOutcomes>('/outcomes');
 export const getCases = () => request<HumanCase[]>('/cases');
+export function getCasesPage(input: { q?: string; status?: 'pending' | 'in_progress' | 'resolved' | 'open'; customerId?: string; id?: string; cursor?: string; limit?: number } = {}, signal?: AbortSignal) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(input)) if (value !== undefined && value !== '') query.set(key, String(value));
+  query.set('limit', String(input.limit ?? 20));
+  return request<import('../contracts/pagination').Page<HumanCase>>('/cases/page?' + query, undefined, undefined, signal);
+}
 export async function getCasePurchaseApproval(caseId: string, signal?: AbortSignal) {
   const result = await request<import('../contracts').FulfillmentApproval>('/cases/' + encodeURIComponent(caseId) + '/purchase-approval', undefined, undefined, signal);
   if (result.data.caseId !== caseId) throw new ApiError('INVALID_RESPONSE', 'The approval status did not match this fulfillment case.');
@@ -218,6 +231,12 @@ export async function getCasePurchaseApproval(caseId: string, signal?: AbortSign
 }
 export const getRun = (id: string) => request<AgentRun>('/runs/' + encodeURIComponent(id));
 export const getPlaybooks = () => request<Playbook[]>('/playbooks');
+export function getPlaybooksPage(input: { status?: 'proposed' | 'approved' | 'rejected'; sourceCaseId?: string; cursor?: string; limit?: number } = {}, signal?: AbortSignal) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(input)) if (value !== undefined && value !== '') query.set(key, String(value));
+  query.set('limit', String(input.limit ?? 20));
+  return request<import('../contracts/pagination').Page<Playbook>>('/playbooks/page?' + query, undefined, undefined, signal);
+}
 
 export const previewCampaign = (input: { campaignId: string; customerId: string }) =>
   request<RecommendationSet>('/campaigns/preview', input);
@@ -412,7 +431,12 @@ export async function submitKnowledge(command: KnowledgeCommand) {
   if (!Number.isSafeInteger(result.data.workspace.head.version) || result.data.workspace.head.version < receipt.headVersion) throw new ApiError('INVALID_RESPONSE', 'The knowledge detail is older than its receipt.');
   return result;
 }
-export const getSkincareOverview = () => request<import('../contracts').SkincareOverview>('/demo/skincare/overview');
+export const getSkincareOverview = (options: import('../contracts/skincare-overview').SkincareOverviewOptions = {}) => {
+  const params = new URLSearchParams();
+  options.customerIds?.forEach(id => params.append('customerId', id));
+  if (options.includePreviews === false) params.set('includePreviews', 'false');
+  return request<import('../contracts/skincare-overview').BoundedSkincareOverview>('/demo/skincare/overview' + (params.size ? '?' + params.toString() : ''));
+};
 export const getSkincareContext = (customerId?: string) => request<import('../contracts').SkincareContext>('/demo/skincare/context' + (customerId ? '?customerId=' + encodeURIComponent(customerId) : ''));
 export const getCustomerRecommendationPreview = (id: string) => request<import('../contracts').CustomerRecommendationPreview>('/customers/' + encodeURIComponent(id) + '/recommendation-preview');
 export async function getCustomerRecommendationFeedback(customerId: string) {

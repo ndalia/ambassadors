@@ -1,9 +1,10 @@
 import { hostedPilotEnabled, operationalRuntimeEnabled } from './runtime';
 import type { SkincareContext, SkincareOverview } from '../contracts';
+import type { BoundedSkincareOverview, SkincareOverviewOptions } from '../contracts/skincare-overview';
 import type { Principal } from './auth';
 import { isDbConfigured, ORG_ID, rpc } from './db';
 import { AppError } from './errors';
-import { getCatalog, getCustomers, getCustomer } from './repositories/reads';
+import { getCatalog, getCustomer, getSkincareAudience, getSkincareComparisonCustomers } from './repositories/reads';
 import { skincareDropAccess } from './domain/skincare';
 import { getCustomerContext } from './agents/customer-context';
 
@@ -38,23 +39,22 @@ export async function getSkincareContext(principal: Principal, customerId?: stri
       earlyAccessAt: launch.earlyAccessAt, publicReleaseAt: launch.publicReleaseAt },
     access: customer ? skincareDropAccess(customer, product) : null };
 }
-export async function getSkincareOverview(principal: Principal): Promise<SkincareOverview> {
+export async function getSkincareOverview(principal: Principal, options: SkincareOverviewOptions = {}): Promise<BoundedSkincareOverview> {
   requireScenarioRuntime(); authorize(principal);
   if (!['operator', 'manager'].includes(principal.role)) throw new AppError('UNAUTHORIZED', 'Staff access is required.');
   if (!hostedPilotEnabled() && process.env.AMBASSADORS_DEMO_SCENARIO !== 'skincare') throw new AppError('NOT_CONFIGURED', 'Select the skincare demo scenario.');
+  const ids = options.customerIds;
+  if (ids && (ids.length > 3 || new Set(ids).size !== ids.length || ids.some(id => !/^[a-zA-Z0-9_-]{1,128}$/.test(id)))) throw new AppError('INVALID_INPUT', 'Choose at most three distinct customer IDs.');
   const context = await getSkincareContext(principal);
   if (!context.campaign) throw new AppError('NOT_CONFIGURED', 'The skincare launch has not been seeded.');
   const saved = await rpc<Pick<SkincareOverview, 'outcomes' | 'scenarioStartedAt'>>('ambassadors_skincare_state', { p_org: ORG_ID, p_actor: principal.actorId });
-  const customers = await getCustomers();
   const product = (await getCatalog()).find(item => item.id === context.campaign!.productId)!;
   const asOf = new Date().toISOString();
-  const previews = await Promise.all(customers.filter(customer => customer.beauty).map(async customer => ({
+  const [audience, customers] = await Promise.all([getSkincareAudience(product, asOf), options.includePreviews === false ? Promise.resolve([]) : getSkincareComparisonCustomers(ids)]);
+  const previews = await Promise.all(customers.map(async customer => ({
     customer, access: skincareDropAccess(customer, product, Date.parse(asOf)),
     recommendations: (await getCustomerContext(principal, customer.id)).recommendations.slice(0, 3).map(({ product, score, reason }) => ({ product, score, reason })),
   })));
-  const vip = previews.filter(item => item.customer.beauty?.vipEarlyAccess).length;
-  const fresh = previews.filter(item => !item.customer.beauty?.vipEarlyAccess && item.customer.segment === 'new').length;
   return { brand: { name: 'Dew Edit', fictional: true }, asOf, campaign: context.campaign,
-    audience: { total: previews.length, vip, new: fresh, returning: previews.length - vip - fresh,
-      eligible: previews.filter(item => item.access.eligible).length }, customers: previews, ...saved };
+    audience, customers: previews, comparison: { limit: 3, total: audience.total, hasMore: audience.total > previews.length }, ...saved };
 }

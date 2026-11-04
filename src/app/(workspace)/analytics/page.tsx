@@ -32,7 +32,7 @@ export default function Analytics() {
     if (!persona) return;
     let active = true;
     setLoading(true); setError(null);
-    void Promise.all([getSkincareOverview(), getDashboard(), getRecoveryCases(), getCatalog()]).then(([overview, metrics, recovery, catalog]) => {
+    void Promise.all([getSkincareOverview({ includePreviews: false }), getDashboard(), getRecoveryCases(), getCatalog()]).then(([overview, metrics, recovery, catalog]) => {
       if (active) setSnapshot({ persona, overview: overview.data, metrics: metrics.data, recoveryCases: recovery.data.cases, catalog: catalog.data,
         persisted: metrics.dataMode === 'live_demo' && overview.dataMode === 'live_demo' && recovery.dataMode === 'live_demo' });
     }).catch(reason => { if (active) setError(errorMessage(reason)); }).finally(() => { if (active) setLoading(false); });

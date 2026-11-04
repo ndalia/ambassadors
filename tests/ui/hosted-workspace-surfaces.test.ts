@@ -22,9 +22,11 @@ let root: Root; let host: HTMLDivElement; const fetchMock = vi.fn();
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.useFakeTimers(); controls.ingestion.mockClear(); controls.knowledge.mockClear(); controls.push.mockClear(); controls.select.mockResolvedValue(true);
   fetchMock.mockReset().mockImplementation(async (path: string) => {
+    if (path.startsWith('/api/v1/customers/page?')) return ok({ items: [customer], total: 1, nextCursor: null, limit: 20 });
     if (path === '/api/v1/customers/maya/context') return ok(view);
     if (path === '/api/v1/dashboard') return ok(metrics);
     if (path === '/api/v1/catalog' || path === '/api/v1/playbooks') return ok([]);
+    if (path.startsWith('/api/v1/playbooks/page?')) return ok({ items: [], total: 0, nextCursor: null, limit: 20 });
     throw new Error('Unexpected hosted page request: ' + path);
   });
   vi.stubGlobal('fetch', fetchMock); host = document.createElement('div'); document.body.append(host); root = createRoot(host);
@@ -33,16 +35,17 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 
 it('loads the hosted customer editor without importer widgets or staff storefront impersonation', async () => {
   await act(async () => root.render(createElement(Customers)));
-  expect(host.querySelector('input')?.value).toBe('Maya Chen'); expect(host.textContent).toContain('hydration'); expect(controls.ingestion).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(host.querySelector<HTMLInputElement>('input[autocomplete="name"]')?.value).toBe('Maya Chen'); expect(host.textContent).toContain('hydration'); expect(controls.ingestion).not.toHaveBeenCalled();
   expect(host.querySelector('a[href^="/shop/"]')).toBeNull(); expect(host.textContent).not.toContain('Open conversation');
   const open = Array.from(host.querySelectorAll('button')).find(button => button.textContent?.includes('Open relationship'))!;
   await act(async () => open.click()); expect(controls.push).toHaveBeenCalledWith('/customers/maya');
-  expect(fetchMock.mock.calls.every(([path]) => ['/api/v1/customers/maya/context', '/api/v1/catalog'].includes(path))).toBe(true);
+  expect(fetchMock.mock.calls.every(([path]) => ['/api/v1/customers/maya/context', '/api/v1/catalog'].includes(path) || path.startsWith('/api/v1/customers/page?'))).toBe(true);
 });
 
 it('loads learning and playbooks without links into unavailable workflow controls', async () => {
   await act(async () => root.render(createElement(Intelligence)));
   expect(host.textContent).toContain('Reviewed knowledge'); expect(host.textContent).toContain('awaiting review');
   expect(host.querySelector('a[href="/approvals"]')).not.toBeNull(); expect(host.querySelector('a[href="/workflows"]')).toBeNull();
-  expect(host.querySelector('[role="alert"]')).toBeNull(); expect(fetchMock.mock.calls.every(([path]) => ['/api/v1/dashboard', '/api/v1/playbooks'].includes(path))).toBe(true);
+  expect(host.querySelector('[role="alert"]')).toBeNull(); expect(fetchMock.mock.calls.every(([path]) => ['/api/v1/dashboard', '/api/v1/playbooks'].includes(path) || path.startsWith('/api/v1/playbooks/page?'))).toBe(true);
 });

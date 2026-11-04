@@ -1,0 +1,58 @@
+# Service plan and costs — US SMS-first pilot
+
+Updated 2026-11-03. Recommendation, not evidence that accounts are subscribed or connected. Prices USD before tax; confirm billing cadence, quota and checkout price before purchase. Assumptions: one business, 10,000 customer profiles, one developer, simulated orders, Zapier merchant ingress, and SMS linking to authenticated A2UI web cards. Customer count does not determine traffic or capacity.
+
+## Current account check
+
+On 2026-11-03, a read-only SDK lookup of the project-configured Twilio account returned `type: Trial`, `status: active`. The SMS provider adapter requires an active Full account for this custom-link flow. Upgrade the existing account when activating live SMS; no billing change or message send was performed. Sender registration, Messaging Service and recipient consent remain separate setup gates.
+
+## Recommended stack
+
+| Service | Decision | Published starting price / planning allowance | What it does |
+| --- | --- | --- | --- |
+| Vercel Pro | Keep the existing hosting platform | $20/month starting price, usage overages and additional paid developer seats extra | Next.js app/API and preview deployments. Staff using Ambassadors are not Vercel developer seats. |
+| Supabase Pro | Use for the production pilot, separate staging DB | $25/month organization plan, $10 monthly compute credit; Micro about $10/project/month | Database, Auth and persisted queues. Production + staging Micro projects total about $35/month before overages. This is a cost example, not a compute sizing result. |
+| Twilio Programmable Messaging | Required for live SMS | $0.0083 per US outbound/inbound SMS segment plus carrier fees; local number $1.15/month | Send a short notification and HTTPS link to customer task cards; signed delivery callbacks and opt-out handling. Use a paid account and approved registered sender. |
+| Zapier Professional | Use for merchant integration as requested | Advertised from $19.99/month; task tier and billing cadence change price | Webhook-based customer/catalog/order/stock events. Keep commercial authorization, deduplication and durable execution inside Ambassadors. |
+| Background execution | Reuse the existing Supabase/Vercel scheduler initially; separate worker host only when measured needs require it | Reserve an extra $25–60/month if a continuous worker host is needed; estimate | Existing scheduled dispatch already handles bounded hosted work. SMS bulk execution still needs implementation and throughput verification. Render is a candidate for continuous Node workers; its Pro workspace is $25/month plus compute. |
+| Monitoring | Required capability; paid vendor optional initially | Reserve $0–30/month initially; estimate | Error alerts, uptime, queue age and worker freshness with an accountable owner. Configure redaction before external error reporting. |
+| Resend transactional email + domain | Reuse existing SMTP if available; otherwise choose Resend Pro for larger onboarding batches | Pro $20/month for 50,000 emails; domain renewal roughly $2–5/month equivalent (allowance) | Custom Supabase Auth SMTP for invitations/password resets. Free Resend is 3,000/month and 100/day, so it cannot onboard 10,000 people in one batch. Marketing email is outside this pilot. |
+| OpenAI API | Optional bounded planning | Reserve $10–30/month initially, with application budgets; estimate | Optional explanations/planning. Existing deterministic ranking and policy checks remain primary. A ChatGPT subscription is not the API usage budget. |
+
+Sources checked: [Vercel pricing](https://vercel.com/pricing), [Supabase pricing](https://supabase.com/pricing), [Supabase compute billing](https://supabase.com/docs/guides/platform/manage-your-usage/compute), [Twilio US SMS pricing](https://www.twilio.com/en-us/sms/pricing/us), [Twilio registration fees](https://help.twilio.com/articles/1260803965530-What-pricing-and-fees-are-associated-with-the-A2P-10DLC-service), [Zapier pricing](https://zapier.com/pricing), [Render pricing](https://render.com/pricing), [Resend pricing](https://resend.com/pricing.md), [Supabase Cron](https://supabase.com/docs/guides/cron).
+
+## Monthly budget examples
+
+The four core paid plans (Vercel, two Micro Supabase projects, entry-tier Zapier and Resend Pro) total about **$95/month**, before messaging, domain, overages and optional monitoring/worker hosting. A sensible fixed operating allowance is **$120–230/month**, plus SMS, optional model API usage and merchant-integration task overages. This combines the core service allowances above (excluding the optional OpenAI allocation) and is not a guaranteed invoice or proof of capacity. Add tax, backup/PITR requirements, extra developer seats and higher database/worker compute when measured needs justify them.
+
+Twilio publishes example outbound carrier surcharges of $0.0035 (AT&T) and $0.0045 (T-Mobile). Using those examples gives $0.0118–0.0128 per outbound segment. Actual carrier mix and fee schedule may differ.
+
+| Example traffic | Twilio base only | Base + example carrier surcharge | Fixed allowance + example SMS usage |
+| --- | --- | --- | --- |
+| 1 message to each of 10,000 customers, one segment each | $83 | $118–128 | $238–358/month |
+| 4 messages/customer/month, 10,000 customers, one segment each | $332 | $472–512 | $592–742/month |
+| Same four messages, two segments each | $664 | $944–1,024 | $1,064–1,254/month |
+
+These examples exclude inbound replies, number rental, campaign fees, failed-message fees, tax and any Zapier task overage. A long URL, Unicode character or long copy can increase segments. Calculate the actual encoded body before approving a campaign; provider acceptance does not prove delivery.
+
+For a low-volume standard brand, Twilio's current help article lists $4.50 one-time brand registration and $15 campaign vetting. Its overview advertises campaign recurring fees of $1.50–10/month; other brand types and review options differ. Budget **$20–70 one-time setup** as an allowance and verify the selected brand/use-case quote. A 10,000-recipient campaign may need throttling over multiple days depending on approved carrier throughput; customer count does not grant throughput. [Registration overview](https://www.twilio.com/en-us/phone-numbers/a2p-10dlc), [registration guide](https://www.twilio.com/docs/messaging/compliance/a2p-10dlc/direct-standard-onboarding).
+
+Zapier bills successful action tasks rather than customer records: 10,000 order events with two billable actions means about 20,000 tasks, excluding other flows. Do not assume the entry price covers that. Recommended flow: merchant trigger → one authenticated Ambassadors webhook; Ambassadors then owns queueing, approvals, outcomes and messaging. Mock orders can use local fixtures without purchasing Zapier immediately. Purchase the appropriate paid tier when connecting the first real merchant.
+
+## SMS → A2UI behavior
+
+SMS is text plus an HTTPS link. The cards render in the mobile browser using the existing A2UI task surface. The link identifies a task; it grants no purchase or customer identity authority. Require the current customer's session, exact task version, current consent and idempotent actions. Keep order creation simulated for this release. A2UI itself requires no vendor subscription.
+
+Before live activation: configure the paid Twilio account, Messaging Service, approved US sender/brand/campaign, consent capture and STOP behavior; verify signatures, delivery evidence and unknown-outcome handling; prove the SMS database migration and worker lifecycle on staging; then run a separately scoped real-recipient smoke check. Do not paste credentials into chat. This document makes no live-message-delivery claim.
+
+## What to avoid buying now
+
+No separate Zapier Agents, Twilio Flex/Segment, vector database, Redis queue, external workflow platform, payment processor or new storefront subscription is required for the agreed mock-order pilot. Reassess extra services only when a demonstrated requirement needs them. The application already has governed workflows and database-backed job state; duplicating that in Zaps would introduce another authority/retry system.
+
+## Account setup order
+
+1. Confirm the existing Vercel/Supabase plans and add staging isolation.
+2. Create/upgrade Twilio, register the business and sender, configure Messaging Service and Advanced Opt-Out. Registration approval is an external gate.
+3. Connect Zapier Professional to the chosen merchant; use mock order fixtures until that source exists. Confirm expected monthly events and action count before selecting a task tier.
+4. Verify existing scheduled dispatch, configure monitoring and Auth SMTP, and verify backups/restore. Add a separate worker host only if measured throughput/queue-age needs require it.
+5. Run the isolated 10,000-customer acceptance workload before increasing the capacity claim.

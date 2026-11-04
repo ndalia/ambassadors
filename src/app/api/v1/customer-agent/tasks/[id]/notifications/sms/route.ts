@@ -1,6 +1,7 @@
-import { createTaskNotificationHandler } from '../../../../../../../../server/notifications/customer-task';
+import { createConfiguredTaskNotificationHandler, smsRouteError } from '../../../../../../../../server/notifications/runtime';
 
 export const runtime = 'nodejs';
-// No provider binding is installed implicitly. This route fails closed until the
-// integrator supplies the reviewed official server adapter and explicit opt-in.
-export const POST = createTaskNotificationHandler();
+export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  try { return await createConfiguredTaskNotificationHandler()(request, context); }
+  catch (error) { return smsRouteError(error); }
+}

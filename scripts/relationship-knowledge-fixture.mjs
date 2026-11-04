@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { composeLocalCheckoutInstall } from './local-checkout-install.mjs';
+import { managedMigrations } from './hosted-compatibility-fixture.mjs';
 
 // Callers own creation/cleanup; installation refuses every other connection.
 export function installRelationshipKnowledgeFixture(sql, root, database) {
   assert.equal(database, 'ambassadors_relationship_knowledge_test');
   assert.equal(sql("select current_database()='ambassadors_relationship_knowledge_test' and inet_server_addr() in ('127.0.0.1'::inet,'::1'::inet) and inet_server_port()=54329;"), 't');
   const target = `'${database}'`;
-  sql('create schema auth;create table auth.users(id uuid primary key);create table auth.sessions(id uuid primary key,user_id uuid references auth.users(id));'
-    + readdirSync(`${root}/supabase/migrations`).filter(name => name.endsWith('.sql')).sort().map(name => readFileSync(`${root}/supabase/migrations/${name}`, 'utf8')).join('\n'));
+  sql('create schema auth;create table auth.users(id uuid primary key,email text);create table auth.sessions(id uuid primary key,user_id uuid references auth.users(id),not_after timestamptz);');
+  for (const migration of managedMigrations(root)) sql(`begin;\n${migration.body}\ncommit;`);
   sql(readFileSync(`${root}/scripts/seed.sql`, 'utf8'));
   const boot = readFileSync(`${root}/scripts/start-local-demo.mjs`, 'utf8');
   const installers = [...boot.matchAll(/install\(readFileSync\(`\$\{root\}\/scripts\/(local-[^`]+\.sql)`, 'utf8'\)\);|install\(composeLocalCheckoutInstall\(root\)\);/g)].map(match => match[1] || 'checkout-bundle');

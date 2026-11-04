@@ -24,15 +24,16 @@ export const merchantOrderNotificationSchema = z.object({ id: z.uuid(), customer
   .refine(value => value.workflowId === 'shipment_delay_update' ? Boolean(value.sourceDelayId) : value.sourceDelayId == null);
 function local() { return process.env.AMBASSADORS_AUTH_MODE === 'local' && process.env.AMBASSADORS_LOCAL_DEMO === 'true'; }
 function verify<T>(schema: z.ZodType<T>, value: unknown): T { const result = schema.safeParse(value); if (!result.success) throw new AppError('INTERNAL_ERROR', 'The merchant order result could not be verified.'); return result.data; }
-export async function ingestZapierOrderEvent(input: z.infer<typeof zapierOrderEventInput>): Promise<ZapierOrderEventReceipt> {
+export type ZapierOrderEventIngestOptions = { notifications?: boolean };
+export async function ingestZapierOrderEvent(input: z.infer<typeof zapierOrderEventInput>, options: ZapierOrderEventIngestOptions = {}): Promise<ZapierOrderEventReceipt> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const validToken = typeof token === 'string' && /^\d{5,20}:[A-Za-z0-9_-]{20,120}$/.test(token);
-  const transportEnabled = local() && process.env.AMBASSADORS_LOCAL_TELEGRAM_ENABLED === 'true'
+  const transportEnabled = options.notifications !== false && local() && process.env.AMBASSADORS_LOCAL_TELEGRAM_ENABLED === 'true'
     && process.env.AMBASSADORS_DURABLE_WORKFLOWS_ENABLED === 'true' && Boolean(validToken)
     && Boolean(process.env.AMBASSADORS_SESSION_SECRET && process.env.AMBASSADORS_SESSION_SECRET.length >= 32);
   const result = verify(receipt, await rpc('ambassadors_local_zapier_order_event', { p_org: ORG_ID, p_event_id: input.eventId, p_external_order_id: input.externalOrderId,
     p_customer: input.customerId, p_product: input.productId, p_quantity: input.quantity, p_paid_total_cents: input.paidTotalCents, p_currency: input.currency, p_occurred_at: input.occurredAt,
-    p_transport_enabled: transportEnabled, p_bot_digest: validToken ? createHash('sha256').update(token).digest('hex') : null }));
+    p_transport_enabled: transportEnabled, p_bot_digest: options.notifications === false ? null : validToken ? createHash('sha256').update(token).digest('hex') : null }));
   if (result.eventId !== input.eventId || result.customerId !== input.customerId || result.externalOrderId !== input.externalOrderId) throw new AppError('INTERNAL_ERROR', 'The merchant order receipt could not be verified.');
   return result;
 }

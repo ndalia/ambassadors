@@ -93,7 +93,7 @@ describe('bounded first-party task notification demo: fixture auth/RPC and mocke
     await expect(service.dispatch(request, { notificationId: receipt.id, idempotencyKey: 'bounded-demo-dispatch' })).rejects.toMatchObject({ code: 'CONFLICT' });
     expect(d.f.provider.send).toHaveBeenCalledTimes(1);
     expect(d.f.provider.send.mock.calls[0][0]).toMatchObject({ notificationId: receipt.id });
-    expect(d.f.provider.send.mock.calls[0][0]).toHaveProperty('body', expect.stringContaining(`taskId=${task.id}`));
+    expect(d.f.provider.send.mock.calls[0][0]).toHaveProperty('body', expect.stringMatching(new RegExp(`https://demo\\.example/shop/maya\\?taskId=${task.id}`)));
     expect(d.f.state.task.state).toBe('input_required'); expect(accepted.state).toBe('accepted');
     expect(mocks.rpc.mock.calls.some(([name]) => /order|purchase|issue.*delegation/.test(name))).toBe(false);
     return { proof: 'FIXTURE_AUTH_AND_RPC_TRANSPORT_MOCK_PROVIDER_NOT_APP_AUTH_OR_SQL_PROOF',

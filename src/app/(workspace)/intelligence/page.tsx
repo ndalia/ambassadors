@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { PageTitle } from '@/components/PageTitle';
 import { ReviewedKnowledge } from '@/components/ReviewedKnowledge';
@@ -11,6 +11,7 @@ import {
   errorMessage,
   getDashboard,
   getPlaybooks,
+  getPlaybooksPage,
   isStaffPersona,
   type DataMode,
 } from '@/lib/api-client';
@@ -24,6 +25,16 @@ export default function Intelligence() {
   const [dataMode, setDataMode] = useState<DataMode>('unknown');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [playbookCursor, setPlaybookCursor] = useState<string | undefined>();
+  const [playbookCursorStack, setPlaybookCursorStack] = useState<(string | undefined)[]>([]);
+  const [playbookNextCursor, setPlaybookNextCursor] = useState<string | null>(null);
+  const [playbookTotal, setPlaybookTotal] = useState(0);
+  const [proposedTotal, setProposedTotal] = useState(0);
+  const [approvedTotal, setApprovedTotal] = useState(0);
+  const [rejectedTotal, setRejectedTotal] = useState(0);
+  const refreshSequence = useRef(0);
+  const refreshInFlight = useRef<object | null>(null);
+  const active = useRef(false);
 
   const refresh = useCallback(async () => {
     if (!isStaffPersona(persona)) {
@@ -32,28 +43,70 @@ export default function Intelligence() {
       setLoading(false);
       return;
     }
+    if (refreshInFlight.current) return;
+    const token = {};
+    refreshInFlight.current = token;
+    const request = ++refreshSequence.current;
     setLoading(true);
     setError(null);
     try {
-      const [metricResult, playbookResult] = await Promise.all([
-        getDashboard(),
-        getPlaybooks(),
-      ]);
+      const metricResult = await getDashboard();
+      if (!active.current || refreshInFlight.current !== token || request !== refreshSequence.current) return;
       setMetrics(metricResult.data);
       setDataMode(metricResult.dataMode === 'unknown' ? metricResult.data.dataMode : metricResult.dataMode);
-      setPlaybooks(playbookResult.data);
+      if (authMode === 'supabase') {
+        const [pageResult, proposed, approved, rejected] = await Promise.all([
+          getPlaybooksPage({ cursor: playbookCursor, limit: 20 }),
+          getPlaybooksPage({ status: 'proposed', limit: 1 }),
+          getPlaybooksPage({ status: 'approved', limit: 1 }),
+          getPlaybooksPage({ status: 'rejected', limit: 1 }),
+        ]);
+        if (!active.current || refreshInFlight.current !== token || request !== refreshSequence.current) return;
+        setPlaybooks(pageResult.data.items);
+        setPlaybookTotal(pageResult.data.total);
+        setPlaybookNextCursor(pageResult.data.nextCursor);
+        setProposedTotal(proposed.data.total);
+        setApprovedTotal(approved.data.total);
+        setRejectedTotal(rejected.data.total);
+      } else {
+        const playbookResult = await getPlaybooks();
+        if (!active.current || refreshInFlight.current !== token || request !== refreshSequence.current) return;
+        setPlaybooks(playbookResult.data);
+        setPlaybookTotal(playbookResult.data.length);
+        setProposedTotal(playbookResult.data.filter(item => item.status === 'proposed').length);
+        setApprovedTotal(playbookResult.data.filter(item => item.status === 'approved').length);
+        setRejectedTotal(playbookResult.data.filter(item => item.status === 'rejected').length);
+      }
     } catch (reason) {
-      setError(errorMessage(reason));
+      if (active.current && refreshInFlight.current === token && request === refreshSequence.current) setError(errorMessage(reason));
     } finally {
-      setLoading(false);
+      if (refreshInFlight.current === token) {
+        refreshInFlight.current = null;
+        if (active.current && request === refreshSequence.current) setLoading(false);
+      }
     }
-  }, [persona]);
+  }, [authMode, persona, playbookCursor]);
 
   useEffect(() => {
+    setPlaybookCursor(undefined);
+    setPlaybookCursorStack([]);
+    setPlaybookNextCursor(null);
+    setMetrics(null);
+    setPlaybooks([]);
+  }, [authMode, persona]);
+
+  useEffect(() => {
+    active.current = true;
     void refresh();
     window.addEventListener('ambassadors:workflow-updated', refresh);
     const interval = window.setInterval(() => { if (!document.hidden) void refresh(); }, 3000);
-    return () => { window.removeEventListener('ambassadors:workflow-updated', refresh); window.clearInterval(interval); };
+    return () => {
+      active.current = false;
+      refreshSequence.current++;
+      refreshInFlight.current = null;
+      window.removeEventListener('ambassadors:workflow-updated', refresh);
+      window.clearInterval(interval);
+    };
   }, [refresh]);
 
   const canRead = isStaffPersona(persona);
@@ -89,15 +142,15 @@ export default function Intelligence() {
               </section>
 
               <section className="panel" aria-labelledby="playbooks-title">
-                <div className="panel-heading"><div><div className="eyebrow">Manager review queue</div><h2 id="playbooks-title">{playbooks.filter((item) => item.status === 'proposed').length} awaiting review</h2></div><Link href="/approvals" className="button button-primary">Open Approvals <ArrowRight size={14} /></Link></div>
-                <p className="muted-small">{playbooks.filter((item) => item.status === 'approved').length} approved · {playbooks.filter((item) => item.status === 'rejected').length} rejected. Review source evidence, constraints, and the full trace in the dedicated queue.</p>
+                <div className="panel-heading"><div><div className="eyebrow">Manager review queue</div><h2 id="playbooks-title">{proposedTotal} awaiting review</h2></div><Link href="/approvals" className="button button-primary">Open Approvals <ArrowRight size={14} /></Link></div>
+                <p className="muted-small">{approvedTotal} approved · {rejectedTotal} rejected · {playbookTotal} total. Review source evidence, constraints, and the full trace in the dedicated queue.</p>
               </section>
 
               <section className="playbook-ledger" aria-labelledby="playbook-ledger-title">
                 <div className="section-heading"><div><div className="eyebrow">EVIDENCE → REVIEW → REUSE</div><h2 id="playbook-ledger-title">What changed after an exception</h2></div><Link href="/approvals">Review proposals <ArrowRight size={14} /></Link></div>
                 <p className="muted-small">A resolution proposes a procedure. Only an approved, enabled playbook can handle matching cases within its saved constraints.</p>
-                {playbooks.length ? <div className="playbook-ledger-rows">{playbooks.slice(0, 20).map(item => <article key={item.id}><div><strong>{item.code.replaceAll('_', ' ').toLowerCase()}</strong><p>{item.description}</p><Link href={persona === 'manager_demo' ? '/approvals' : '/operator?caseId=' + encodeURIComponent(item.sourceCaseId)}>Source case <ArrowRight size={12} /></Link></div><dl><div><dt>Order limit</dt><dd>{'$' + (item.constraints.maxOrderValueCents / 100).toFixed(2)}</dd></div><div><dt>Stock required</dt><dd>{item.constraints.storeStockGte}+</dd></div><div><dt>Consent</dt><dd>{item.constraints.customerConsentRequired ? 'Required' : 'See policy'}</dd></div></dl><span className={'status-tag status-' + item.status}>{item.status === 'approved' ? item.enabled ? 'Approved · enabled' : 'Approved · paused' : item.status === 'proposed' ? 'Awaiting approval' : 'Rejected'}</span></article>)}</div> : <p className="empty-state">No playbooks recorded. Resolve a fulfillment exception with evidence to propose a reusable procedure.</p>}
-                {playbooks.length > 20 && <p className="muted-small">Showing the first 20 procedures. Open Approvals to review the queue.</p>}
+                {playbooks.length ? <div className="playbook-ledger-rows">{playbooks.map(item => <article key={item.id}><div><strong>{item.code.replaceAll('_', ' ').toLowerCase()}</strong><p>{item.description}</p><Link href={persona === 'manager_demo' ? '/approvals' : '/operator?caseId=' + encodeURIComponent(item.sourceCaseId)}>Source case <ArrowRight size={12} /></Link></div><dl><div><dt>Order limit</dt><dd>{'$' + (item.constraints.maxOrderValueCents / 100).toFixed(2)}</dd></div><div><dt>Stock required</dt><dd>{item.constraints.storeStockGte}+</dd></div><div><dt>Consent</dt><dd>{item.constraints.customerConsentRequired ? 'Required' : 'See policy'}</dd></div></dl><span className={'status-tag status-' + item.status}>{item.status === 'approved' ? item.enabled ? 'Approved · enabled' : 'Approved · paused' : item.status === 'proposed' ? 'Awaiting approval' : 'Rejected'}</span></article>)}</div> : <p className="empty-state">No playbooks recorded. Resolve a fulfillment exception with evidence to propose a reusable procedure.</p>}
+                <div className="queue-pagination" aria-label="Playbook pages"><button type="button" disabled={!playbookCursorStack.length || loading} onClick={() => { const previous = playbookCursorStack.at(-1); setPlaybookCursorStack(playbookCursorStack.slice(0, -1)); setPlaybookCursor(previous); }}>Previous</button><span>Page {playbookCursorStack.length + 1}</span><button type="button" disabled={!playbookNextCursor || loading} onClick={() => { if (playbookNextCursor) { setPlaybookCursorStack([...playbookCursorStack, playbookCursor]); setPlaybookCursor(playbookNextCursor); } }}>Next</button></div>
               </section>
               <div className="two-up">
                 <section className="panel" aria-labelledby="compare-title">

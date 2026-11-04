@@ -18,7 +18,7 @@ function queryFailure(message: string): never {
   throw new AppError('INTERNAL_ERROR', message);
 }
 
-function mapCustomer(row: Record<string, unknown>): Customer {
+export function mapCustomer(row: Record<string, unknown>): Customer {
   return {
     id: String(row.id),
     name: String(row.name),
@@ -47,7 +47,7 @@ function mapProduct(row: Record<string, unknown>): Product {
   };
 }
 
-function mapCase(row: Record<string, unknown>): HumanCase {
+export function mapCase(row: Record<string, unknown>): HumanCase {
   return {
     id: String(row.id),
     runId: String(row.run_id),
@@ -63,7 +63,7 @@ function mapCase(row: Record<string, unknown>): HumanCase {
   };
 }
 
-function mapPlaybook(row: Record<string, unknown>): Playbook {
+export function mapPlaybook(row: Record<string, unknown>): Playbook {
   const conditions = (row.conditions as Record<string, unknown> | null) ?? {};
   return {
     id: String(row.id),
@@ -138,6 +138,39 @@ export async function getCustomerDirectory(query: string): Promise<{ customers: 
   const { data, error } = await request.order('name').order('id').limit(limit + 1);
   if (error) queryFailure('Could not search customers.');
   return { customers: (data ?? []).slice(0, limit).map(row => mapCustomer(row as Record<string, unknown>)), hasMore: (data?.length ?? 0) > limit };
+}
+
+/** Organization counts never depend on the bounded comparison list. */
+export async function getSkincareAudience(product: Product, asOf: string) {
+  const now = Date.parse(asOf);
+  const count = async (kind: 'total' | 'vip' | 'new' | 'returning' | 'eligible') => {
+    let query = getDb().from('customers').select('id', { count: 'exact', head: true }).eq('org_id', ORG_ID).not('beauty', 'is', null);
+    if (kind === 'vip') query = query.contains('beauty', { vipEarlyAccess: true });
+    if (kind === 'new') query = query.eq('segment', 'new').or('beauty->>vipEarlyAccess.is.null,beauty->>vipEarlyAccess.neq.true');
+    if (kind === 'returning') query = query.neq('segment', 'new').or('beauty->>vipEarlyAccess.is.null,beauty->>vipEarlyAccess.neq.true');
+    if (kind === 'eligible') {
+      const launch = product.beauty?.launch;
+      const opens = Date.parse(launch?.earlyAccessAt ?? '');
+      const publicAt = Date.parse(launch?.publicReleaseAt ?? '');
+      if (!Number.isFinite(opens) || !Number.isFinite(publicAt) || publicAt <= opens || now < opens) return 0;
+      query = query.eq('consented', true);
+      if (now < publicAt) query = query.contains('beauty', { vipEarlyAccess: true });
+    }
+    const { count: value, error } = await query;
+    if (error || value == null) queryFailure('Could not count the skincare audience.');
+    return value;
+  };
+  const [total, vip, fresh, returning, eligible] = await Promise.all([count('total'), count('vip'), count('new'), count('returning'), count('eligible')]);
+  return { total, vip, new: fresh, returning, eligible };
+}
+
+export async function getSkincareComparisonCustomers(customerIds?: string[]): Promise<Customer[]> {
+  let query = getDb().from('customers').select('*').eq('org_id', ORG_ID).not('beauty', 'is', null);
+  if (customerIds) query = query.in('id', customerIds);
+  const { data, error } = await query.order('name').order('id').limit(3);
+  if (error) queryFailure('Could not load skincare comparison customers.');
+  const rows = (data ?? []).map(row => mapCustomer(row as Record<string, unknown>));
+  return customerIds ? customerIds.flatMap(id => rows.filter(row => row.id === id)) : rows;
 }
 
 export async function getCustomer(id: string): Promise<Customer | null> {

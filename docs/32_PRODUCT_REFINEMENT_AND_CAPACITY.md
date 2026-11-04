@@ -61,3 +61,29 @@ after measured workload results; customer count alone is not a throughput model.
 
 No claim of 10,000-customer or million-customer end-to-end readiness is supported
 by this change. Database load and provider throughput verification remain open.
+
+## Reproducible synthetic benchmark harness
+
+The repository now includes `scripts/benchmark-capacity.mjs`. It creates a new
+database named `ambassadors_capacity_test` on loopback PostgreSQL:54329, installs
+the checked-in migrations in one transaction, inserts 10,000 deterministic
+customers with representative runs, orders, cases, playbooks and events, adds
+benchmark-only tenant indexes, captures `EXPLAIN (ANALYZE, BUFFERS)` plans, and
+runs concurrent server-side read loops. Per-query latency measures database statements only; it excludes the exact-count HTTP calls, request authentication, serialization and operator refresh fan-out. It writes raw JSON under
+`output/capacity/<timestamp>/` and always drops only that disposable database.
+
+Run a short smoke check with Node 24:
+
+```sh
+PATH=/opt/homebrew/opt/node@24/bin:$PATH node scripts/benchmark-capacity.mjs \
+  --confirm-disposable-db=ambassadors_capacity_test \
+  --duration-seconds=30 --concurrency=50
+```
+
+The harness is provider-free and does not exercise the Next.js HTTP path, real
+Zapier/Twilio delivery, worker restart recovery, duplicate-purchase races,
+cross-tenant isolation, backup/restore, or a 30-minute production-like run.
+Its report is therefore measured synthetic database evidence only; passing its
+latency numbers cannot be used as a 10,000-customer production-readiness claim.
+
+CI runs the 30-second / 50-worker synthetic database smoke check and retains its raw worker statistics and before/after query plans with the commit-named release-evidence artifact. This automated smoke is separate from the 30-minute acceptance workload.

@@ -1,7 +1,7 @@
 # Ambassadors business product roadmap
 
 Updated: 2026-11-03
-Status: proposed execution plan; only the delivered baseline below is implemented.
+Status: implementation in progress; the phase exit gates remain mandatory. See [execution status](38_ROADMAP_EXECUTION_STATUS.md) and [service choices and costs](36_SERVICE_PLAN_AND_COSTS.md).
 
 ## Product outcome
 

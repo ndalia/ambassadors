@@ -13,24 +13,24 @@ const money = (cents: number) => new Intl.NumberFormat('en-US', { style: 'curren
 const time = (value: string) => new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 export default function GrowthWorkspace() {
-  const { authMode, persona, selectedCustomerId, selectCustomer, busy } = useDemoSession();
+  const { authMode, persona, selectedCustomerId, customers: directoryCustomers = [], selectCustomer, busy } = useDemoSession();
   const [snapshot, setSnapshot] = useState<{ persona: string; value: SkincareOverview } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
-  const [comparisonIds, setComparisonIds] = useState(['maya', 'jordan', 'priya']);
+  const [comparisonIds, setComparisonIds] = useState<string[]>([]);
   const inFlight = useRef(false);
   const overview = snapshot?.persona === persona ? snapshot.value : null;
   useEffect(() => {
     if (!persona) return;
     let active = true;
     setLoading(true); setError(null);
-    void getSkincareOverview().then(result => {
+    void getSkincareOverview(comparisonIds.length ? { customerIds: comparisonIds } : {}).then(result => {
       if (!active) return;
       setSnapshot({ persona, value: result.data });
     }).catch(reason => { if (active) setError(errorMessage(reason)); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [persona, refresh]);
+  }, [persona, refresh, comparisonIds]);
   useEffect(() => {
     const update = () => { if (!inFlight.current) setRefresh(value => value + 1); };
     window.addEventListener('ambassadors:workflow-updated', update);
@@ -39,13 +39,15 @@ export default function GrowthWorkspace() {
   useEffect(() => { inFlight.current = loading; }, [loading]);
 
   const selected = overview?.customers.find(entry => entry.customer.id === selectedCustomerId);
-  const examples = comparisonIds.flatMap(id => overview?.customers.filter(entry => entry.customer.id === id) ?? []);
+  const visibleIds = comparisonIds.length ? comparisonIds : overview?.customers.slice(0, 3).map(entry => entry.customer.id) ?? [];
+  const previewChoices = [...new Map([...(overview?.customers.map(entry => entry.customer) ?? []), ...directoryCustomers.filter(customer => customer.beauty)].map(customer => [customer.id, customer])).values()];
+  const examples = visibleIds.flatMap(id => overview?.customers.filter(entry => entry.customer.id === id) ?? []);
   const drop = overview?.customers.flatMap(entry => entry.recommendations).find(entry => entry.product.id === overview.campaign.productId)?.product;
   const releaseStatus = overview?.customers.some(entry => entry.access.reason === 'PUBLIC_RELEASE') ? 'Open to all customers'
     : overview?.customers.some(entry => entry.access.reason === 'VIP_EARLY_ACCESS') ? 'VIP early access' : 'Scheduled';
 
   async function choosePreview(index: number, customerId: string) {
-    setComparisonIds(current => current.map((id, position) => position === index ? customerId : id));
+    setComparisonIds(visibleIds.map((id, position) => position === index ? customerId : id));
     await selectCustomer(customerId);
   }
 
@@ -70,9 +72,9 @@ export default function GrowthWorkspace() {
         <div className={styles.opportunityImage}><img src="/ui/dew-edit/hero.png" alt="Dew Edit skincare collection in warm natural light" /></div>
       </section>
       <section className={styles.section} aria-labelledby="personalization-title">
-        <header className={styles.sectionHeading}><div><h2 id="personalization-title">Customer previews</h2><p>Compare individual recommendations and choose who to engage.</p></div><span className={styles.note}>Checked {time(overview.asOf)}</span></header>
+        <header className={styles.sectionHeading}><div><h2 id="personalization-title">Customer previews</h2><p>Compare up to three customers. Use sidebar search to find another customer, then choose them here.</p></div><span className={styles.note}>Showing {examples.length} of {overview.audience.total} customers · Checked {time(overview.asOf)}</span></header>
         <div className={styles.comparison}>{examples.map(({ customer, access, recommendations }, index) => <article key={customer.id} className={selectedCustomerId === customer.id ? styles.selected : undefined}>
-          <div className={styles.person}><label className={styles.customerChoice}>Customer preview {index + 1}<select aria-label={'Customer preview ' + (index + 1)} value={customer.id} disabled={busy} onChange={event => void choosePreview(index, event.target.value)}>{overview.customers.map(entry => <option key={entry.customer.id} value={entry.customer.id} disabled={comparisonIds.includes(entry.customer.id) && entry.customer.id !== customer.id}>{entry.customer.name}</option>)}</select></label><small>{customer.beauty?.vipEarlyAccess ? 'VIP' : customer.segment === 'new' ? 'New customer' : 'Returning'}</small></div>
+          <div className={styles.person}><label className={styles.customerChoice}>Customer preview {index + 1}<select aria-label={'Customer preview ' + (index + 1)} value={customer.id} disabled={busy} onChange={event => void choosePreview(index, event.target.value)}>{previewChoices.map(choice => <option key={choice.id} value={choice.id} disabled={visibleIds.includes(choice.id) && choice.id !== customer.id}>{choice.name}</option>)}</select></label><small>{customer.beauty?.vipEarlyAccess ? 'VIP' : customer.segment === 'new' ? 'New customer' : 'Returning'}</small></div>
           <p className={styles.preferences}>{customer.beauty?.routineInterests.join(' · ') || 'No routine interests saved'}<br />{customer.beauty?.productPreferences.join(' · ') || 'No product preferences saved'} · {money(customer.budgetCents)} budget</p>
           <p className={styles.access}>{access.reason === 'VIP_EARLY_ACCESS' ? 'VIP early access active' : access.reason === 'PUBLIC_RELEASE' ? 'Public access active' : `Access begins ${time(access.publicReleaseAt)}`}</p>
           <ol className={styles.recommendations}>{recommendations.slice(0, 3).map(({ product, reason }, rank) => <li key={product.id}><span className={styles.rank}>{rank + 1}</span><div><strong>{product.name}</strong><span>{money(product.priceCents)}</span><p>{reason}</p></div></li>)}</ol>

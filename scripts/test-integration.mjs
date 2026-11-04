@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { userInfo } from 'node:os';
+import './check-runtime.mjs';
+
+// These suites create and remove their own allowlisted databases. They never use
+// a hosted URL or the retained demo databases, and all providers are mocked.
+const suites = [
+  ['hosted-compatibility-migrations', 'AMBASSADORS_HOSTED_COMPATIBILITY_MIGRATIONS_EVALUATION'],
+  ['hosted-compatibility-scheduler', 'AMBASSADORS_HOSTED_COMPATIBILITY_SCHEDULER_EVALUATION'],
+  ['hosted-http-scheduler', 'AMBASSADORS_HOSTED_HTTP_SCHEDULER_EVALUATION'],
+  ['hosted-telegram-sql', 'AMBASSADORS_HOSTED_TELEGRAM_SQL_EVALUATION'],
+  ['relationship-agent-evaluation', 'AMBASSADORS_RELATIONSHIP_EVALUATION'],
+  ['relationship-planner-evaluation', 'AMBASSADORS_RELATIONSHIP_PLANNER_EVALUATION'],
+  ['relationship-knowledge-evaluation', 'AMBASSADORS_RELATIONSHIP_KNOWLEDGE_EVALUATION'],
+  ['relationship-execution-evaluation', 'AMBASSADORS_RELATIONSHIP_EXECUTION_EVALUATION'],
+  ['sms-managed-migration', 'AMBASSADORS_SMS_MANAGED_MIGRATION_EVALUATION'],
+];
+const env = { PATH: process.env.PATH, NODE_ENV: 'test',
+  PGHOST: '127.0.0.1', PGPORT: '54329', PGUSER: userInfo().username,
+  PGDATABASE: 'postgres', PGCONNECT_TIMEOUT: '3', PGGSSENCMODE: 'disable',
+  ...Object.fromEntries(suites.map(([, flag]) => [flag, 'true'])) };
+const ready = execFileSync('psql', ['-X', '-qAt', '-w', '-v', 'ON_ERROR_STOP=1', '-c',
+  "select current_database()='postgres' and inet_server_addr()='127.0.0.1'::inet and inet_server_port()=54329 and (select count(*)=3 from pg_roles where rolname in ('anon','authenticated','service_role'));"],
+{ env, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+assert.equal(ready, 't', 'Integration gate requires isolated loopback PostgreSQL:54329 and anon/authenticated/service_role fixture roles.');
+mkdirSync('output/release', { recursive: true });
+execFileSync(process.execPath, ['node_modules/vitest/vitest.mjs', 'run',
+  ...suites.map(([name]) => `tests/server/${name}.test.ts`), '--no-file-parallelism',
+  '--reporter=default', '--reporter=json', '--outputFile=output/release/integration-tests.json'],
+{ env, stdio: 'inherit', timeout: 1200000 });
