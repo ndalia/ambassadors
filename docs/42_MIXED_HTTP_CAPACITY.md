@@ -198,10 +198,25 @@ two `psql` processes/connections per accepted recipient; 5,000 acceptances
 therefore require roughly 10,000 serial client startups under concurrent load.
 The first successful adjoin run used the same worker, so this is a
 load-sensitive bottleneck candidate rather than proof of a deterministic
-failure. The next repair retains bounded failure progress and reuses one
+failure. The repair now retains bounded failure progress and reuses one
 owned SQL session with separately committed claim/settle statements. Keep
 all workload sizes, deadlines and acceptance thresholds unchanged and rerun.
 
 Raw report: `output/capacity-http/full-ci-41820691395-capacity-http.json`.
 This remains `NOT_PRODUCTION_CAPACITY`; hosted cost and browser/network
 usability remain separate requirements.
+
+The repaired transport passed a separate real PostgreSQL 17 loopback trial:
+5,000 unique accepted receipts and 5,000 queued recipients at the durable
+checkpoint; a new worker process then reached 10,000 unique accepted receipts
+with zero queued/running/attention rows. Elapsed time was 20.7 seconds. This
+was a transport trial without the sustained 100-session HTTP workload or a
+database restart, so it does not replace the failed full component run.
+Evidence is retained at `output/release/campaign-worker-transport.json`.
+
+A later 15-second mixed HTTP smoke on the combined source made 23,344 requests
+with zero errors and search/detail p95/p99 bounds of 125/200 ms. Browser
+inspection then exposed unbounded local-demo customer directory/sidebar
+consumers: 10,012 selector options and more than 10,000 buttons. Hosted mode
+already selects the paged branch; local-demo mode must use it too. This is an
+open UI-bounds gate, not a production-capacity pass.

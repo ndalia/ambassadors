@@ -127,3 +127,15 @@ customer rejection, read-only refresh and no provider-verification claims.
 Browser checks verified Operator/Manager scope, refreshed timestamps and a
 390-pixel layout without overflow or errors. The complete required SQL gate
 and final combined revision checks remain release gates.
+
+The combined worker/catalog/setup candidate passed 2,930 unit/UI checks (131
+optional skips), all 47 required SQL checks (zero skips), build and built HTTP
+proofs plus the 15-second mixed-load smoke. The separate real 10k worker trial
+passed its durable midpoint and restarted-worker drain. Full sustained Linux
+capacity/restart acceptance is still open after the third run timed out.
+
+The 10k browser fixture exposed a local-demo-only gap: the customer directory
+and sidebar selector bypassed the existing hosted pagination branch and
+rendered all 10,012 profiles. A bounded local consumer fix is in progress;
+server pagination alone does not establish browser capacity. No live provider
+activation, production migration or real commerce is claimed.
