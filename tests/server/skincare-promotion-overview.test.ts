@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Customer, Product } from '../../src/contracts';
 import type { Principal } from '../../src/server/auth';
 
-const m = vi.hoisted(() => ({ configured: true, operational: true, hosted: false, catalog: vi.fn(), customer: vi.fn(), customers: vi.fn(), audience: vi.fn(), context: vi.fn(), rpc: vi.fn() }));
+const m = vi.hoisted(() => ({ configured: true, operational: true, hosted: false, catalog: vi.fn(), inventory: vi.fn(), customer: vi.fn(), customers: vi.fn(), audience: vi.fn(), context: vi.fn(), rpc: vi.fn() }));
 vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', isDbConfigured: () => m.configured, rpc: m.rpc }));
 vi.mock('../../src/server/runtime', () => ({ operationalRuntimeEnabled: () => m.operational, hostedPilotEnabled: () => m.hosted }));
 vi.mock('../../src/server/repositories/reads', () => ({
   getCatalog: () => m.catalog(),
+  getCatalogWithStock: () => m.inventory(),
   getCustomer: (...args: unknown[]) => m.customer(...args),
   getSkincareAudience: (...args: unknown[]) => m.audience(...args),
   getSkincareComparisonCustomers: (...args: unknown[]) => m.customers(...args),
@@ -29,6 +30,7 @@ beforeEach(() => {
   m.configured = true; m.operational = true; m.hosted = false;
   vi.stubEnv('AMBASSADORS_DEMO_SCENARIO', 'skincare');
   m.catalog.mockResolvedValue([product]);
+  m.inventory.mockResolvedValue([{ product, onlineQty: 1, storeQty: 1 }]);
   m.audience.mockResolvedValue({ total: 12, vip: 4, returning: 4, new: 4, eligible: 4 });
   m.customers.mockResolvedValue([customer('maya'), customer('jordan')]);
   m.context.mockResolvedValue({ recommendations });
@@ -45,7 +47,34 @@ describe('bounded skincare promotion overview', () => {
     expect(result).not.toHaveProperty('outcomes');
     expect(result).not.toHaveProperty('scenarioStartedAt');
     expect(m.rpc).not.toHaveBeenCalled();
+    expect(m.catalog).toHaveBeenCalledExactlyOnceWith();
+    expect(m.inventory).toHaveBeenCalledExactlyOnceWith();
     expect(m.customers).toHaveBeenCalledWith(['jordan', 'maya']);
+  });
+
+  it('shares one request-local inventory snapshot across three previews and refreshes it next request', async () => {
+    const firstInventory = [{ product, onlineQty: 1, storeQty: 1 }];
+    const secondInventory = [{ product: { ...product }, onlineQty: 0, storeQty: 4 }];
+    m.customers.mockResolvedValue([customer('maya'), customer('jordan'), customer('priya')]);
+    m.inventory.mockReset().mockResolvedValueOnce(firstInventory).mockResolvedValueOnce(secondInventory);
+    m.context.mockImplementation(async (_principal: unknown, id: string) => ({
+      recommendations: [{ product: { ...product, id: `pick-${id}` }, score: 10, reason: `${id} recommendation` }],
+    }));
+
+    const first = await getSkincarePromotionOverview(staff, { customerIds: ['maya', 'jordan', 'priya'] });
+    expect(first.customers.map(row => row.customer.id)).toEqual(['maya', 'jordan', 'priya']);
+    expect(first.customers.map(row => row.recommendations[0]?.product.id)).toEqual(['pick-maya', 'pick-jordan', 'pick-priya']);
+    expect(m.inventory).toHaveBeenCalledExactlyOnceWith();
+    expect(m.context.mock.calls.slice(0, 3).every(call => call[2] === firstInventory)).toBe(true);
+    expect(m.context.mock.calls.slice(0, 3).map(call => call[2][0].onlineQty)).toEqual([1, 1, 1]);
+
+    firstInventory[0]!.onlineQty = 99;
+    const second = await getSkincarePromotionOverview(staff, { customerIds: ['priya', 'maya', 'jordan'] });
+    expect(second.customers.map(row => row.customer.id)).toEqual(['maya', 'jordan', 'priya']);
+    expect(m.inventory).toHaveBeenCalledTimes(2);
+    expect(m.context.mock.calls.slice(3, 6).every(call => call[2] === secondInventory)).toBe(true);
+    expect(m.context.mock.calls.slice(3, 6).every(call => call[2] !== firstInventory)).toBe(true);
+    expect(m.context.mock.calls.slice(3, 6).map(call => call[2][0].onlineQty)).toEqual([0, 0, 0]);
   });
 
   it('supports count-only preparation without preview fanout and preserves hosted runtime behavior', async () => {
@@ -54,6 +83,7 @@ describe('bounded skincare promotion overview', () => {
     expect(result.comparison).toEqual({ limit: 3, total: 12, hasMore: true });
     expect(m.customers).not.toHaveBeenCalled();
     expect(m.context).not.toHaveBeenCalled();
+    expect(m.inventory).not.toHaveBeenCalled();
 
     m.hosted = true;
     vi.stubEnv('AMBASSADORS_DEMO_SCENARIO', 'apparel');

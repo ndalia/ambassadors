@@ -8,6 +8,7 @@ import { rpc } from '../db';
 import { AppError } from '../errors';
 import { idempotencyKey } from '../validation';
 import { getCatalogWithStock } from '../repositories/reads';
+import type { ProductStock } from '../repositories/reads';
 import { rankPurchaseRecommendations } from './recommendation-personalization';
 import { getRecommendationFeedback, recommendationFeedbackSignals } from './recommendation-feedback';
 import { getMerchantOrderHistory, merchantHistoryRows } from '../integrations/zapier-order-events';
@@ -37,12 +38,14 @@ function access(principal: Principal, customerId?: string, mutation = false) {
   }
 }
 
-export async function getCustomerRecommendationSnapshot(principal: Principal, customerId: string) {
+type PreparedRecommendationInventory = ProductStock[];
+
+export async function getCustomerRecommendationSnapshot(principal: Principal, customerId: string, preparedInventory?: PreparedRecommendationInventory) {
   access(principal, customerId);
   const saved = await rpc<Omit<CustomerContextView, 'recommendations' | 'feedbackRevision'>>('ambassadors_local_context_get', {
     p_org: principal.orgId, p_actor: principal.actorId, p_customer: customerId,
   });
-  const allInventory = await getCatalogWithStock();
+  const allInventory = preparedInventory ?? await getCatalogWithStock();
   const feedback = await getRecommendationFeedback(principal, customerId);
   const feedbackSignals = recommendationFeedbackSignals(feedback, allInventory);
   const merchant = operationalRuntimeEnabled()
@@ -75,8 +78,8 @@ export async function getFreshRecommendationInputs(principal: Principal, custome
     feedbackRevision: feedback?.revision ?? 0 };
 }
 
-export async function getCustomerContext(principal: Principal, customerId: string): Promise<CustomerContextView> {
-  return (await getCustomerRecommendationSnapshot(principal, customerId)).context;
+export async function getCustomerContext(principal: Principal, customerId: string, preparedInventory?: PreparedRecommendationInventory): Promise<CustomerContextView> {
+  return (await getCustomerRecommendationSnapshot(principal, customerId, preparedInventory)).context;
 }
 
 export const customerMessagingInput = z.object({ messagePreference: z.enum(['proactive', 'transactional', 'none']), idempotencyKey }).strict();

@@ -8,6 +8,11 @@ All first-party JSON responses use:
 type Result<T> = { ok: true; data: T } | { ok: false; error: { code: string; message: string; details?: unknown } };
 ```
 
+The additive [team access review ADR](ADR_TEAM_ACCESS_REVIEW.md) defines the
+hosted Manager-only staff roster and exact-version Operator offboarding command.
+It preserves the fixed single-workspace authentication model and exposes no
+authentication user IDs or credentials.
+
 ### Additive authentication ADR — hosted Supabase mode
 
 This integrator-approved contract adds hosted authentication without changing any

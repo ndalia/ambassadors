@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Customer, Product } from '../../src/contracts';
 import type { Principal } from '../../src/server/auth';
 import { getSkincareContext, getSkincareOverview } from '../../src/server/skincare-demo';
-const mocks = vi.hoisted(() => ({ customer: vi.fn(), catalog: vi.fn(), customers: vi.fn(), audience: vi.fn(), rpc: vi.fn(), context: vi.fn() }));
+const mocks = vi.hoisted(() => ({ customer: vi.fn(), catalog: vi.fn(), inventory: vi.fn(), customers: vi.fn(), audience: vi.fn(), rpc: vi.fn(), context: vi.fn() }));
 vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', isDbConfigured: () => true, rpc: (...args: unknown[]) => mocks.rpc(...args) }));
-vi.mock('../../src/server/repositories/reads', () => ({ getCustomer: (...args: unknown[]) => mocks.customer(...args), getCatalog: () => mocks.catalog(), getSkincareComparisonCustomers: (...args: unknown[]) => mocks.customers(...args), getSkincareAudience: (...args: unknown[]) => mocks.audience(...args) }));
+vi.mock('../../src/server/repositories/reads', () => ({ getCustomer: (...args: unknown[]) => mocks.customer(...args), getCatalog: () => mocks.catalog(), getCatalogWithStock: () => mocks.inventory(), getSkincareComparisonCustomers: (...args: unknown[]) => mocks.customers(...args), getSkincareAudience: (...args: unknown[]) => mocks.audience(...args) }));
 vi.mock('../../src/server/agents/customer-context', () => ({ getCustomerContext: (...args: unknown[]) => mocks.context(...args) }));
 const principal: Principal = { orgId: 'northline', role: 'customer', actorId: 'maya', customerId: 'maya', expiresAt: Date.now()+60000 };
 const beauty = { routineInterests: ['lip-care'], productPreferences: ['glossy'], vipEarlyAccess: true, source: 'seed', updatedAt: new Date().toISOString() };
@@ -13,7 +13,7 @@ const product: Product = { id: 'dew-lip-drop', name: 'Drop', category: 'Lip care
  beauty: { routineStep: 'lip', benefits: ['lip-care'], features: ['glossy'], launch: { campaignId: 'dew-drop', earlyAccessAt: new Date(Date.now()-60000).toISOString(), publicReleaseAt: new Date(Date.now()+60000).toISOString() } } };
 beforeEach(() => {
  vi.clearAllMocks(); vi.stubEnv('AMBASSADORS_AUTH_MODE','local'); vi.stubEnv('AMBASSADORS_LOCAL_DEMO','true'); vi.stubEnv('AMBASSADORS_DEMO_SCENARIO','skincare'); vi.stubEnv('AMBASSADORS_HOSTED_PILOT_ENABLED','false');
- mocks.audience.mockResolvedValue({ total: 12, vip: 4, new: 4, returning: 4, eligible: 4 }); mocks.customer.mockResolvedValue(customer); mocks.catalog.mockResolvedValue([product]);
+ mocks.audience.mockResolvedValue({ total: 12, vip: 4, new: 4, returning: 4, eligible: 4 }); mocks.customer.mockResolvedValue(customer); mocks.catalog.mockResolvedValue([product]); mocks.inventory.mockResolvedValue([{ product, onlineQty: 1, storeQty: 1 }]);
 });
 afterEach(() => vi.unstubAllEnvs());
 describe('skincare context access', () => {

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { cpus, totalmem, tmpdir, userInfo } from 'node:os';
 import { verifyOperationsHttp } from './roadmap-operations-http.mjs';
+import { verifyTeamAccessHttp } from './roadmap-team-access-http.mjs';
 import { runRoadmapCapacityHttp } from './roadmap-capacity-http.mjs';
 import { verifyCapacityOperations } from './roadmap-capacity-operations.mjs';
 import { awaitOwnedChild, terminateOwnedChild } from './owned-process.mjs';
@@ -59,6 +60,10 @@ const playbookStateSql = `jsonb_build_object(
   'evaluations',(select count(*) from public.playbook_evaluations),
   'audit',(select count(*) from public.playbook_rollout_audit),
   'rollouts',md5(coalesce((select string_agg(id::text||':'||playbook_id::text||':'||version::text||':'||state||':'||policy_digest||':'||evaluation_id::text,'|' order by id) from public.playbook_rollouts),'')))`;
+const teamAccessStateSql = `jsonb_build_object(
+  'bindings',md5(coalesce((select string_agg(to_jsonb(b)::text,'|' order by b.actor_id) from public.auth_bindings b where b.org_id='northline'),'')),
+  'commands',md5(coalesce((select string_agg(to_jsonb(c)::text,'|' order by c.id) from ambassadors_hosted.team_access_commands c),'')),
+  'audit',md5(coalesce((select string_agg(to_jsonb(a)::text,'|' order by a.id) from ambassadors_hosted.team_access_audit a),'')))`;
 
 function assert(condition, message) { if (!condition) throw new Error(message); }
 function quoteIdentifier(value) { assert(/^[a-z][a-z0-9_]{0,62}$/.test(value), 'Refusing an invalid disposable database identifier.'); return `"${value}"`; }
@@ -391,6 +396,7 @@ async function main() {
   assert(casesData.total === 0, 'The seeded cases page was not empty.');
   assert(playbooksData.total === 0, 'The seeded playbooks page was not empty.');
   const operations = await verifyOperationsHttp({ origin, jsonRequest, dataOf, staffHeaders, sql, quoteLiteral, agentToken });
+  operations.teamAccess = await verifyTeamAccessHttp({ sql, quoteLiteral, sharedEnv, launch, freePort, waitFor, jsonRequest, dataOf, jwtSecret, proxyOrigin, ownedDatabase: database, postgresPort: Number(pgPort) });
   let capacity = null;
   let capacitySessionIssues = 0;
   if (capacitySeconds !== null) {
@@ -461,7 +467,7 @@ async function main() {
     };
     const restartDatabase = async signal => {
       assert(restartDrill && createdCluster && createdDatabase, 'Capacity may only restart its own isolated cluster.');
-      const fingerprintSql = `select jsonb_build_object('customers',(select count(*) from public.customers),'orders',(select count(*) from public.orders),'events',(select count(*) from public.agent_events),'recipients',(select count(*) from ambassadors_local_campaign_batches.recipients),'accepted',(select count(*) from ambassadors_local_campaign_batches.recipients where state='accepted'),'playbookState',${playbookStateSql});`;
+      const fingerprintSql = `select jsonb_build_object('customers',(select count(*) from public.customers),'orders',(select count(*) from public.orders),'events',(select count(*) from public.agent_events),'recipients',(select count(*) from ambassadors_local_campaign_batches.recipients),'accepted',(select count(*) from ambassadors_local_campaign_batches.recipients where state='accepted'),'playbookState',${playbookStateSql},'teamAccessState',${teamAccessStateSql});`;
       const before = sql(fingerprintSql);
       const started = Date.now();
       const stop = launch(pgBin('pg_ctl'), ['-w', '-D', clusterPath, '-m', 'immediate', 'stop'], pgEnvironment('postgres'), 'capacity database stop');
@@ -508,7 +514,7 @@ async function main() {
   let recoveryDrill = null;
   if (restartDrill) {
     const recoveredAt = Date.now();
-    const fingerprintSql = `select jsonb_build_object('customers',(select count(*) from public.customers),'orders',(select count(*) from public.orders),'events',(select count(*) from public.agent_events),'merchantFacts',(select count(*) from ambassadors_local_merchant.facts),'merchantEvents',(select count(*) from ambassadors_local_merchant.events),'merchantNotifications',(select count(*) from ambassadors_local_merchant.notifications),'smsOutbox',(select count(*) from ambassadors_sms_private.outbox),'playbookState',${playbookStateSql});`;
+    const fingerprintSql = `select jsonb_build_object('customers',(select count(*) from public.customers),'orders',(select count(*) from public.orders),'events',(select count(*) from public.agent_events),'merchantFacts',(select count(*) from ambassadors_local_merchant.facts),'merchantEvents',(select count(*) from ambassadors_local_merchant.events),'merchantNotifications',(select count(*) from ambassadors_local_merchant.notifications),'smsOutbox',(select count(*) from ambassadors_sms_private.outbox),'playbookState',${playbookStateSql},'teamAccessState',${teamAccessStateSql});`;
     const beforeRestart = sql(fingerprintSql);
     clusterCommand('pg_ctl', ['-w', '-D', clusterPath, '-m', 'immediate', 'stop']);
     startCluster();
@@ -538,7 +544,7 @@ async function main() {
     status: 'PASS_PROVIDER_FREE_HTTP_REHEARSAL', scenario: 'dew-edit-skincare', database, postgresVersion, postgrest: String(postgrestVersion.stdout).trim(), ports, builtNext: true,
     sourceCommit: buildEvidence.sourceCommit, sourceEvidence: buildEvidence,
     buildId: buildEvidence.buildId,
-    authFixture: { databaseUsers: fixtureUsers.length, databaseSessionRows: fixtureUsers.length, localPersonaSessionsCreated: 4 + capacitySessionIssues + (capacitySeconds === 1800 ? 1 : 0), distinctCapacityStaffSessions: capacity ? 100 : 0, sessionNotAfter: 'future fixture timestamps' },
+    authFixture: { databaseUsers: Number(sql('select count(*) from auth.users;')), databaseSessionRows: Number(sql('select count(*) from auth.sessions;')), localPersonaSessionsCreated: 4 + capacitySessionIssues + (capacitySeconds === 1800 ? 1 : 0), distinctCapacityStaffSessions: capacity ? 100 : 0, sessionNotAfter: 'future fixture timestamps' },
     mockOrderReplay: { first: firstReceipt.status, second: secondReceipt.status, onePurchaseFact: true, samePurchaseFactId: true, exactReplayIsIdempotent: true },
     databaseInvariants: { baseline, afterEvent, eventState },
     pagedStaffApis: { unauthorizedStatus: unauthorizedCustomers.response.status, customers: { firstCount: firstPageData.items.length, secondCount: secondPageData.items.length, total: firstPageData.total, cursorAdvanced: true }, casesTotal: casesData.total, playbooksTotal: playbooksData.total },

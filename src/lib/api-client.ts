@@ -459,6 +459,56 @@ export const createCustomerContext = (input: import('../contracts').CustomerCont
 export const updateCustomerContext = (id: string, input: import('../contracts').CustomerContextInput & { expectedRevision: number }) => request<import('../contracts').CustomerContextView>('/customers/' + encodeURIComponent(id) + '/context', input, 'PUT');
 
 export const getWorkflowWorkspace = () => request<import('../contracts').WorkflowWorkspace>('/workflows');
+function isTeamAccessMember(value: unknown): value is import('../contracts/team-access').TeamAccessMember {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const member = value as Record<string, unknown>;
+  const fields = Object.keys(member);
+  if (fields.length !== 6 || fields.some(field => !['actorId', 'role', 'enabled', 'version', 'createdAt', 'disabledAt'].includes(field))) return false;
+  return (member.actorId === 'operator_demo' && member.role === 'operator'
+    || member.actorId === 'manager_demo' && member.role === 'manager')
+    && typeof member.enabled === 'boolean'
+    && Number.isSafeInteger(member.version) && (member.version as number) >= 1
+    && typeof member.createdAt === 'string' && Number.isFinite(Date.parse(member.createdAt))
+    && (member.disabledAt === null || typeof member.disabledAt === 'string' && Number.isFinite(Date.parse(member.disabledAt)));
+}
+
+function isTeamAccessRoster(value: unknown): value is import('../contracts/team-access').TeamAccessRoster {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const roster = value as Record<string, unknown>;
+  const fields = Object.keys(roster);
+  if (fields.length !== 4 || fields.some(field => !['asOf', 'items', 'scope', 'mode'].includes(field))) return false;
+  if (roster.scope !== 'single_workspace' || roster.mode !== 'hosted'
+    || typeof roster.asOf !== 'string' || !Number.isFinite(Date.parse(roster.asOf))
+    || !Array.isArray(roster.items) || roster.items.length > 2 || !roster.items.every(isTeamAccessMember)) return false;
+  return new Set(roster.items.map(item => item.actorId)).size === roster.items.length;
+}
+
+export async function getTeamAccess(signal?: AbortSignal) {
+  const result = await request<import('../contracts/team-access').TeamAccessRoster>('/team/access', undefined, undefined, signal);
+  if (!isTeamAccessRoster(result.data)) throw new ApiError('INVALID_RESPONSE', 'The team access roster could not be verified.');
+  return result;
+}
+
+export async function disableTeamAccess(input: import('../contracts/team-access').DisableTeamAccessInput, signal?: AbortSignal) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)
+    || Object.keys(input).length !== 3 || Object.keys(input).some(field => !['actorId', 'expectedVersion', 'idempotencyKey'].includes(field))
+    || input.actorId !== 'operator_demo' || !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1
+    || typeof input.idempotencyKey !== 'string' || input.idempotencyKey.length < 8 || input.idempotencyKey.length > 160 || input.idempotencyKey !== input.idempotencyKey.trim()) {
+    throw new ApiError('INVALID_INPUT', 'The team access request is invalid.');
+  }
+  const result = await request<import('../contracts/team-access').DisableTeamAccessReceipt>('/team/access/disable', input, undefined, signal);
+  const receipt = result.data;
+  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) throw new ApiError('INVALID_RESPONSE', 'The team access receipt could not be verified.');
+  const fields = Object.keys(receipt as Record<string, unknown>);
+  if (fields.length !== 7 || fields.some(field => !['id', 'actorId', 'enabled', 'version', 'disabledAt', 'disabledBy', 'replayed'].includes(field))) throw new ApiError('INVALID_RESPONSE', 'The team access receipt could not be verified.');
+  if (typeof receipt.id !== 'string' || !receipt.id.trim() || receipt.actorId !== input.actorId
+    || receipt.enabled !== false || !Number.isSafeInteger(receipt.version) || receipt.version !== input.expectedVersion + 1
+    || typeof receipt.disabledAt !== 'string' || !Number.isFinite(Date.parse(receipt.disabledAt))
+    || receipt.disabledBy !== 'manager_demo' || typeof receipt.replayed !== 'boolean') {
+    throw new ApiError('INVALID_RESPONSE', 'The team access receipt could not be verified.');
+  }
+  return result;
+}
 export const keepWorkflowProposalPaused = (id: import('../contracts').WorkflowId, input: { expectedRevision: number; idempotencyKey: string }) => request<import('../contracts').WorkflowProposalDecision>('/workflows/' + encodeURIComponent(id) + '/proposal-decisions', input);
 export const activateWorkflowProposal = (id: import('../contracts').WorkflowId, input: { expectedRevision: number; idempotencyKey: string }) => request<import('../contracts').WorkflowProposalActivationCommand>('/workflows/' + encodeURIComponent(id) + '/proposal-activations', input);
 export const getWorkflowProposalActivationOutcome = (id: import('../contracts').WorkflowId, input: { expectedRevision: number; idempotencyKey: string }) => request<{ command: import('../contracts').WorkflowProposalActivationCommand | null }>('/workflows/' + encodeURIComponent(id) + '/proposal-activations/outcome?expectedRevision=' + input.expectedRevision + '&idempotencyKey=' + encodeURIComponent(input.idempotencyKey));

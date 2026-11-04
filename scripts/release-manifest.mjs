@@ -83,6 +83,10 @@ export function createReleaseManifest(root) {
   assert.equal(operations.integrationSetup?.status, 'PASS_INTEGRATION_SETUP_HTTP', 'The integration configuration proof is missing.');
   for (const field of ['staffRead', 'managerOnlyEndpointTemplates', 'exactCapabilities', 'configurationOnly', 'providerCapabilityNotChecked', 'smsDisabled', 'refreshReadOnly', 'credentialsRedacted', 'persistedStateUnchanged']) assert.equal(operations.integrationSetup[field], true, 'The integration configuration proof is incomplete.');
   assert.equal(operations.integrationSetup.customerStatus, 403, 'Integration setup staff privacy was not verified.');
+  assert.equal(operations.teamAccess?.status, 'PASS_TEAM_ACCESS_HTTP', 'The team access HTTP proof is missing.');
+  for (const field of ['hostedMode', 'managerOnly', 'sameOrigin', 'exactVersion', 'exactReplay', 'conflictingReplayDenied', 'selfDisableDenied', 'authUserIdsRedacted', 'nextAuthorizationDenied']) assert.equal(operations.teamAccess[field], true, 'The team access proof is incomplete.');
+  assert.equal(operations.teamAccess.realSupabaseAuth, false, 'The team rehearsal must identify its fake Auth provider.');
+  assert.equal(operations.teamAccess.providerSessionsDeleted, false, 'Workspace offboarding must not claim global provider logout.');
   assert.equal(operations.commerceUnchanged, true, 'Case work unexpectedly changed commercial state.');
   const workingTreeClean = git(['status', '--porcelain']).length === 0;
   return { schemaVersion: 1, createdAt: new Date().toISOString(), commit,
