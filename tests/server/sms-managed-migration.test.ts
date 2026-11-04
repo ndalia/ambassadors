@@ -52,7 +52,17 @@ function fixture() {
       throw new Error(`SMS managed migration SQL failed: ${detail}`);
     }
   };
-  return { temporary, sql, pgUser: localUsername };
+  const waitForNoOtherSessions = () => {
+    const deadline = Date.now() + 2_000;
+    const sleeper = new Int32Array(new SharedArrayBuffer(4));
+    while (true) {
+      const sessions = sql(`select exists(select 1 from pg_stat_activity where datname=${q(database)});`, 'postgres');
+      if (sessions === 'f') return;
+      if (Date.now() >= deadline) throw new Error('SMS_MANAGED_FIXTURE_TARGET_DID_NOT_QUIESCE');
+      Atomics.wait(sleeper, 0, 0, 10);
+    }
+  };
+  return { temporary, sql, waitForNoOtherSessions, pgUser: localUsername };
 }
 
 const json = <T>(sql: (input: string, target?: string) => string, input: string, target = database) => JSON.parse(sql(input, target)) as T;
@@ -87,6 +97,10 @@ describe.skipIf(!enabled)('managed SMS notification migration', () => {
 
       const seed = adaptOwnedFixture(readFileSync(join(root, 'tests', 'server', 'fixtures', 'sms-candidate-seed.sql'), 'utf8'), database, f.pgUser);
       f.sql(seed);
+      // psql has exited, but its server backend can remain observable briefly;
+      // let this exact owned target quiesce before the fixture's strict
+      // OTHER_SMS_TARGET_SESSIONS guard runs. The guard itself is unchanged.
+      f.waitForNoOtherSessions();
       const regression = adaptOwnedFixture(readFileSync(join(root, 'tests', 'server', 'fixtures', 'sms-outbox-regression.sql'), 'utf8'), database, f.pgUser);
       const receipt = JSON.parse(f.sql(regression).split(/\r?\n/).at(-1) ?? '{}') as { status: string; assertions: number; rolledBack: boolean; otherSessions: number };
       expect(receipt).toMatchObject({ status: 'PASSED', assertions: 54, rolledBack: true, otherSessions: 0 });
