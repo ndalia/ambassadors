@@ -505,6 +505,10 @@ async function runRoadmapCapacityHttp(input) {
       preflightVerified = true;
       options.sql(`begin;${fixtureSql}commit;`);
       seeded = true;
+      // The fixture callback is synchronous. Give keep-alive close callbacks a
+      // turn before the first fetch reuses a connection that expired while SQL
+      // blocked this event loop.
+      await new Promise(resolve => setTimeout(resolve, 0));
       startObserver();
       // The observer and optional owned callbacks run in parallel with the HTTP load.
       steadyStartedPerf = performance.now();

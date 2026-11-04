@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { runRoadmapCapacityHttp } from '../../scripts/roadmap-capacity-http.mjs';
 
 const providerSecrets = [
@@ -37,6 +39,44 @@ function successForUrl(url: string) {
 function capacityUuid(seed: string) {
   const value = createHash('md5').update(seed).digest('hex');
   return `${value.slice(0, 8)}-${value.slice(8, 12)}-4${value.slice(13, 16)}-8${value.slice(17, 20)}-${value.slice(20, 32)}`;
+}
+
+async function startKeepAliveServer() {
+  const source = `import { createServer } from 'node:http';
+const server = createServer((request, response) => {
+  const body = '{}';
+  response.writeHead(200, { 'content-type': 'application/json' });
+  response.end(body);
+});
+server.keepAliveTimeout = 2000;
+server.keepAliveTimeoutBuffer = 0;
+server.listen(0, '127.0.0.1', () => process.stdout.write(String(server.address().port)));
+`;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', source], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  const port = await new Promise<number>((resolve, reject) => {
+    const onData = (chunk: Buffer) => {
+      output += chunk.toString();
+      const parsed = Number(output.trim());
+      if (Number.isInteger(parsed) && parsed > 0) {
+        child.stdout.off('data', onData);
+        resolve(parsed);
+      }
+    };
+    child.stdout.on('data', onData);
+    child.once('error', reject);
+    child.once('exit', code => reject(new Error(`Keep-alive fixture exited before listening (${code ?? 'signal'}).`)));
+  });
+  return {
+    child,
+    origin: `http://127.0.0.1:${port}`,
+    close: async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const exited = once(child, 'exit');
+      child.kill('SIGTERM');
+      await exited;
+    },
+  };
 }
 
 const runCustomerById = new Map(Array.from({ length: 10_000 }, (_, index) => {
@@ -281,5 +321,38 @@ describe('roadmap mixed HTTP capacity harness', () => {
     expect(report.cleanup.seeded).toBe(true);
     expect(options.sql).toHaveBeenCalledTimes(3);
     expect(report.requests.cancelled).toBeGreaterThan(0);
+  });
+
+  it('handles mixed reads after a blocked fixture and expired keep-alive connections', async () => {
+    const server = await startKeepAliveServer();
+    try {
+      const realFetch = globalThis.fetch;
+      const warm = await Promise.all(Array.from({ length: 10 }, () => realFetch(server.origin).then(response => response.text())));
+      expect(warm).toHaveLength(10);
+      const options = baseOptions();
+      options.durationMs = 30;
+      const baseSql = options.sql;
+      options.sql = vi.fn((statement: string) => {
+        const result = baseSql(statement);
+        if (statement.startsWith('begin;')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2_500);
+        return result;
+      });
+      let firstDispatch = true;
+      options.fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+        const request = new URL(url);
+        const count = firstDispatch ? 10 : 1;
+        firstDispatch = false;
+        const responses = await Promise.all(Array.from({ length: count }, () => realFetch(server.origin + request.pathname + request.search, init)));
+        await Promise.all(responses.map(response => response.arrayBuffer()));
+        return new Response(JSON.stringify({ ok: true, data: successForUrl(url) }), { status: responses[0].status, headers: { 'content-type': 'application/json' } });
+      });
+
+      const report = await runRoadmapCapacityHttp(options);
+      expect(report.requests.total).toBeGreaterThan(0);
+      expect(report.requests.errors).toBe(0);
+      expect(report.errorCodes).toEqual({});
+    } finally {
+      await server.close();
+    }
   });
 });

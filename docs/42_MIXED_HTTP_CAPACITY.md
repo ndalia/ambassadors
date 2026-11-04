@@ -168,3 +168,13 @@ retaining the full-window/clipping check and the observed-duration acceptance
 assertion. A virtual-clock regression reproduces this numerical boundary.
 The original report is not rewritten; a clean repeat is required. Browser,
 hosted environment and cost gates remain open even after that repeat.
+
+The first repeat, CI `41815353262`, stopped at the strict 15-second smoke before
+the long run: 3,811 requests and six `UND_ERR_SOCKET` failures in the first read
+wave. All six occurred within about 40 ms of dispatch. Synchronous fixture SQL
+can block the load generator while its previously warmed HTTP sockets expire.
+An owned child-server control reproduced an immediate post-block connection
+reset; yielding one timer turn allowed pending socket-close callbacks to drain.
+The harness now yields after seeding and before measurement/dispatch. It adds no
+retries, excludes no errors, and changes no acceptance threshold. The real-socket
+test exercises this lifecycle; the precise race remains timing-dependent.
