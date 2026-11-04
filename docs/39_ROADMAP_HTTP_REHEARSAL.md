@@ -19,3 +19,26 @@ The proof covers:
 - no high-level provider flags or credentials and no provider calls in this rehearsal.
 
 The runner writes a secret-free summary to `output/release/roadmap-http-rehearsal.json` (ignored by git). It does not claim a 30-minute soak, hosted delivery, Twilio delivery, or browser-width proof. Use the existing local demo/CUA flow separately for visual checks.
+
+## Isolated restart and restore mode
+
+Pass `--restart-drill` to create a new temporary PostgreSQL 17 cluster on a free
+loopback port instead of using port 54329. The runner checks for `initdb`,
+`pg_ctl`, `psql`, `pg_dump` and `pg_restore` before creating the cluster; set
+`AMBASSADORS_POSTGRES_BIN_DIR` when those tools are outside PATH. It creates only
+the fixture roles inside its own cluster. No existing database server is stopped.
+
+After the HTTP story it immediately stops and restarts the owned cluster,
+verifies staff API recovery and exact mock-order replay, creates a custom-format
+backup, and restores it into a separate owned database. It compares core fixture
+counts and the persisted merchant idempotency receipt. The summary records
+restart/restore durations and the limited assertions actually checked. This is
+a fictional local recovery drill, not a hosted staging rollback, a production
+backup guarantee or a measured recovery objective.
+
+Cleanup stops only the cluster under the newly created temporary path. If that
+stop fails, files are retained and the runner fails rather than deleting a
+possibly running cluster. Missing tools and host shared-memory limits fail the
+drill. The current Mac's SysV segment limit prevented a second cluster from
+initializing; Linux CI verification is required before treating this mode as
+passing evidence.

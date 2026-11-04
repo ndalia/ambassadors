@@ -1,0 +1,34 @@
+# Core read inventory
+
+Updated 2026-11-03. This records the principal data paths inspected for the first
+10,000-customer milestone. It is not proof that every legacy/protocol RPC is
+bounded. Unbounded or internally capped paths remain explicit release gates.
+
+| Read path | Tenant/filter/order | Response bound | Index / plan evidence | Remaining work |
+| --- | --- | --- | --- | --- |
+| `customers/page` | `org_id`, literal case-insensitive name prefix; ID ascending cursor | 20 default, 50 maximum plus one lookahead; independent exact count | `(org_id,id)` and name trigram GIN; actual `ILIKE` page/count plans retained by benchmark | Hosted skew/Unicode, late cursors and HTTP latency |
+| `cases/page` | `org_id`, state/open, customer, exact ID or summary/failure substring; ID ascending | 20/50 plus lookahead; independent exact count | `(org_id,state,id)`; pending-page plan retained | Keyword/customer-filter plan coverage and realistic history |
+| `playbooks/page` | `org_id`, status/source case; ID ascending | 20/50 plus lookahead; independent exact count | `(org_id,status,id)`; proposed-page plan retained | Source-case query plan and retained-version growth |
+| Skincare audience | `org_id`, beauty/segment/consent/launch eligibility | Five scalar exact counts | Count-only requests skip recommendation/catalog fan-out | Aggregate projection and count-query cost |
+| Skincare comparisons | `org_id`, optional selected IDs, beauty; name then ID | At most three profiles and recommendation evaluations | Customer primary key/tenant filter | Catalog/history/receipt costs below |
+| Customer detail | `org_id`, exact customer ID | One customer | Primary key, `(org_id,id)` | Include the actual Auth/HTTP path in acceptance |
+| Legacy customers/cases/playbooks routes | `org_id`, name or creation time | No explicit SQL limit; Data API cap may truncate | Existing primary/state indexes | Frozen shapes retained; consumers must migrate to additive pages |
+| Catalog and inventory | `org_id`, catalog; all stock locations joined in memory | No explicit result bound | Product primary key; unique `(org_id,product_id,location_id)` | Retrieval/ranking strategy and paged catalog; do not silently cap recommendation input |
+| Legacy run detail | `org_id`, exact run; all events ordered by creation time/ID | One run, unbounded event list | Managed `(org_id,run_id,created_at,id)`; bounded event SQL plan retained | Additive paged history and consuming UI |
+| Portal order history | `org_id`, session customer; newest request time/ID | Latest 20 plus total, no historical cursor | Managed `(org_id,customer_id,created_at,id)`; bounded customer-order join plan retained | Additive historical traversal; distinguish facts from simulated receipts |
+| Merchant source | `org_id`, exact customer | 20 facts, 20 receipts, 40 notifications; optional 20 delay facts/receipts | Existing private source indexes | Full historical cursor and ordering/retention coverage |
+| Relationship outcomes | `org_id`, 24-hour window; five attention items | Scalar counts and at most five attention rows | Existing RPC aggregation | Measure scans and incremental projections |
+| Skincare recorded outcomes | `org_id`, scenario start; receipt/order/recommendation joins | Receipt array currently unbounded | Existing receipt/order indexes | Bound history or move to aggregate projection without losing attribution |
+
+`scripts/benchmark-capacity.mjs` writes raw before/after query plans, fixture and
+migration hashes, database size and per-query latency distributions. The first
+fixture measurement showed customer count, customer-order detail and run-event
+history benefited from the proposed indexes. These were single synthetic runs;
+no timing assertion or production capacity conclusion follows from them. The
+same six indexes are now an official-CLI-generated managed migration, and the
+benchmark applies that file rather than creating duplicate experimental indexes.
+
+Paged reads use current independent count/item queries. Concurrent inserts and
+deletes can change totals between pages. Immutable ID cursors avoid offset drift;
+they do not provide a historical snapshot. Staff reads are no-store, and customer
+history still requires session ownership and review-evidence redaction.

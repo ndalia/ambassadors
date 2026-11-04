@@ -12,7 +12,7 @@ const root = dirname(fileURLToPath(import.meta.url));
 const projectRoot = dirname(root);
 const args = new Set(process.argv.slice(2));
 const nodeMajor = Number(process.versions.node.split('.')[0]);
-const pgPort = '54329';
+let pgPort = '54329';
 const pgUser = userInfo().username;
 const database = `ambassadors_roadmap_http_${Date.now()}_${process.pid}_${randomBytes(3).toString('hex')}`;
 const postgrestBin = process.env.AMBASSADORS_POSTGREST_BIN || '/private/tmp/ambassadors-postgrest/postgrest';
@@ -24,6 +24,13 @@ const fixtureUsers = [
   { userId: '00000000-0000-4000-8000-000000000002', sessionId: '10000000-0000-4000-8000-000000000002', actor: 'maya', email: 'maya.http@ambassadors-pilot.example' },
 ];
 let createdDatabase = false;
+let createdCluster = false;
+let createdRestoreDatabase = false;
+const restartDrill = args.has('--restart-drill');
+const clusterPath = join(tempHome, 'postgres');
+const restoreDatabase = `${database}_restore`;
+const postgresBinDir = process.env.AMBASSADORS_POSTGRES_BIN_DIR;
+const pgBin = name => postgresBinDir ? join(postgresBinDir, name) : name;
 const children = [];
 const ports = {};
 
@@ -37,12 +44,37 @@ function pgEnvironment(target) {
   return baseEnv({ PGHOST: '127.0.0.1', PGPORT: pgPort, PGUSER: pgUser, PGDATABASE: target, PGPASSFILE: '/dev/null', PGCONNECT_TIMEOUT: '5' });
 }
 function sql(input, target = database) {
-  const result = spawnSync('psql', ['-X', '-qAt', '-v', 'ON_ERROR_STOP=1'], { cwd: projectRoot, env: pgEnvironment(target), input, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+  const result = spawnSync(pgBin('psql'), ['-X', '-qAt', '-v', 'ON_ERROR_STOP=1'], { cwd: projectRoot, env: pgEnvironment(target), input, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
   if (result.error || result.status !== 0) {
     const detail = String(result.stderr || result.error?.message || 'PostgreSQL command failed').trim().split('\n').slice(-1)[0];
     throw new Error(`PostgreSQL rehearsal command failed: ${detail}`);
   }
   return String(result.stdout || '').trim();
+}
+function clusterCommand(name, commandArgs, target = 'postgres') {
+  const result = spawnSync(pgBin(name), commandArgs, { cwd: projectRoot, env: pgEnvironment(target), encoding: 'utf8', timeout: 120_000, maxBuffer: 2 * 1024 * 1024 });
+  const diagnostic = String(result.stderr || result.error?.message || '').trim();
+  const detail = diagnostic.split('\n').filter(line => /error:|fatal:|detail:|failed/i.test(line)).slice(0, 3).join(' ') || diagnostic.split('\n').at(-1);
+  assert(!result.error && result.status === 0, `Owned PostgreSQL rehearsal command ${name} failed: ${detail}`);
+}
+function startCluster() {
+  clusterCommand('pg_ctl', ['-w', '-D', clusterPath, '-l', join(tempHome, 'postgres.log'), '-o', `-h 127.0.0.1 -p ${pgPort} -k ${tempHome}`, 'start']);
+}
+function verifyRestartTools() {
+  for (const name of ['initdb', 'pg_ctl', 'psql', 'pg_dump', 'pg_restore']) {
+    const result = spawnSync(pgBin(name), ['--version'], { env: baseEnv(), encoding: 'utf8' });
+    assert(!result.error && result.status === 0, `BLOCKED: PostgreSQL tool ${name} is unavailable; no cluster was created.`);
+    assert(/\b17\./.test(result.stdout), 'The isolated restart drill requires PostgreSQL 17 tools.');
+  }
+}
+async function createOwnedCluster() {
+  pgPort = String(await freePort());
+  clusterCommand('initdb', ['-D', clusterPath, '--auth=trust', '--no-locale', '--encoding=UTF8', '--username', pgUser, '--set=shared_buffers=16MB', '--set=dynamic_shared_memory_type=mmap']);
+  // This path is newly created inside our owned temporary directory. A restart
+  // drill never stops the shared local PostgreSQL instance on port 54329.
+  createdCluster = true;
+  startCluster();
+  sql('create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;', 'postgres');
 }
 async function freePort() {
   return new Promise((resolve, reject) => {
@@ -74,10 +106,22 @@ async function stopChildren() {
 }
 async function cleanup() {
   await stopChildren();
+  if (createdRestoreDatabase) {
+    try { sql(`drop database ${quoteIdentifier(restoreDatabase)} with (force);`, 'postgres'); }
+    catch { process.exitCode = 1; console.error('Cleanup failed for the owned restore database.'); }
+    createdRestoreDatabase = false;
+  }
   if (createdDatabase) {
     try { sql(`drop database ${quoteIdentifier(database)} with (force);`, 'postgres'); }
     catch (error) { process.exitCode = 1; console.error(`Cleanup failed: ${error instanceof Error ? error.message : 'could not drop owned disposable database'}`); }
     createdDatabase = false;
+  }
+  if (createdCluster) {
+    try {
+      const status = spawnSync(pgBin('pg_ctl'), ['-D', clusterPath, 'status'], { env: pgEnvironment('postgres'), encoding: 'utf8' });
+      if (status.status !== 3) clusterCommand('pg_ctl', ['-w', '-D', clusterPath, '-m', 'immediate', 'stop']);
+      createdCluster = false;
+    } catch { process.exitCode = 1; console.error(`Cleanup failed for the owned PostgreSQL cluster; temporary files retained at ${clusterPath}.`); }
   }
 }
 async function waitFor(url, headers = {}, timeoutMs = 30_000) {
@@ -116,13 +160,15 @@ function createFixtureSql() {
 
 async function main() {
   assert(nodeMajor === 24, 'Use Node.js 24 for the HTTP rehearsal.');
-  assert([...args].every(value => value === '--hold'), 'Usage: node scripts/verify-roadmap-http.mjs [--hold]');
+  assert([...args].every(value => value === '--hold' || value === '--restart-drill'), 'Usage: node scripts/verify-roadmap-http.mjs [--hold] [--restart-drill]');
   assert(/^\d{1,5}$/.test(pgPort) && Number(pgPort) >= 1 && Number(pgPort) <= 65535, 'AMBASSADORS_HTTP_PGPORT must be a numeric loopback PostgreSQL port.');
   assert(existsSync(postgrestBin), `BLOCKED: PostgREST is unavailable at ${postgrestBin}; no binary was installed by this rehearsal.`);
-  assert(existsSync(join(projectRoot, '.next', 'BUILD_ID')), 'BLOCKED: current .next production build is missing. Run npm run build first.');
   mkdirSync(tempHome, { recursive: true, mode: 0o700 });
   const postgrestVersion = spawnSync(postgrestBin, ['--version'], { cwd: projectRoot, env: baseEnv(), encoding: 'utf8' });
   assert(postgrestVersion.status === 0, 'BLOCKED: PostgREST executable could not run; no binary was installed by this rehearsal.');
+  if (restartDrill) verifyRestartTools();
+  assert(existsSync(join(projectRoot, '.next', 'BUILD_ID')), 'BLOCKED: current .next production build is missing. Run npm run build first.');
+  if (restartDrill) await createOwnedCluster();
   const [postgrestPort, proxyPort, appPort] = await Promise.all([freePort(), freePort(), freePort()]);
   ports.postgrest = postgrestPort; ports.proxy = proxyPort; ports.app = appPort;
   const origin = `http://127.0.0.1:${appPort}`;
@@ -206,6 +252,34 @@ async function main() {
   assert(casesData.total === 0, 'The seeded cases page was not empty.');
   assert(playbooksData.total === 0, 'The seeded playbooks page was not empty.');
 
+  let recoveryDrill = null;
+  if (restartDrill) {
+    const recoveredAt = Date.now();
+    const fingerprintSql = `select jsonb_build_object('customers',(select count(*) from public.customers),'orders',(select count(*) from public.orders),'events',(select count(*) from public.agent_events),'merchantFacts',(select count(*) from ambassadors_local_merchant.facts),'merchantEvents',(select count(*) from ambassadors_local_merchant.events),'merchantNotifications',(select count(*) from ambassadors_local_merchant.notifications),'smsOutbox',(select count(*) from ambassadors_sms_private.outbox));`;
+    const beforeRestart = sql(fingerprintSql);
+    clusterCommand('pg_ctl', ['-w', '-D', clusterPath, '-m', 'immediate', 'stop']);
+    startCluster();
+    await waitFor(`${postgrestOrigin}/organizations?select=id`, { authorization: `Bearer ${serviceToken}` });
+    assert(sql(fingerprintSql) === beforeRestart, 'The owned database restart changed persisted fixture facts.');
+    const recoveredPage = await jsonRequest(`${origin}/api/v1/customers/page?limit=2`, { headers: staffHeaders });
+    assert(recoveredPage.response.status === 200 && dataOf(recoveredPage, 'recovered customer page').total === 3, 'The staff API did not recover after the owned database restart.');
+    const recoveredOrder = await jsonRequest(`${origin}/api/integrations/mock/order-events`, { method: 'POST', headers: integrationHeaders, json: event });
+    assert(JSON.stringify(dataOf(recoveredOrder, 'recovered mock replay')) === JSON.stringify(firstReceipt), 'A restart changed the idempotent mock-order receipt.');
+    const restartRecoveryMs = Date.now() - recoveredAt;
+
+    const backupFile = join(tempHome, 'fictional-backup.dump');
+    clusterCommand('pg_dump', ['--format=custom', '--no-owner', '--file', backupFile], database);
+    assert(sql(`select exists(select 1 from pg_database where datname=${quoteLiteral(restoreDatabase)});`, 'postgres') === 'f', 'Refusing to overwrite an existing restore database.');
+    sql(`create database ${quoteIdentifier(restoreDatabase)};`, 'postgres');
+    createdRestoreDatabase = true;
+    const restoreAt = Date.now();
+    clusterCommand('pg_restore', ['--exit-on-error', '--no-owner', '--dbname', restoreDatabase, backupFile], restoreDatabase);
+    assert(sql(fingerprintSql, restoreDatabase) === sql(fingerprintSql), 'The fictional backup restore changed persisted fixture counts.');
+    const originalReceipt = sql(`select result_json::text from ambassadors_local_merchant.events where event_id=${quoteLiteral(event.eventId)};`);
+    assert(sql(`select result_json::text from ambassadors_local_merchant.events where event_id=${quoteLiteral(event.eventId)};`, restoreDatabase) === originalReceipt, 'The fictional restore changed the idempotency receipt.');
+    recoveryDrill = { isolatedCluster: true, postgresPort: Number(pgPort), restartMode: 'immediate', restartRecoveryMs, apiRecovered: true, exactMockReplayPreserved: true, backupFormat: 'custom', restoredIntoSeparateOwnedDatabase: true, restoreMs: Date.now() - restoreAt, fixtureCountsAndReceiptPreserved: true, hostedRecoveryClaim: false };
+  }
+
   const report = {
     status: 'PASS_PROVIDER_FREE_HTTP_REHEARSAL', database, postgrest: String(postgrestVersion.stdout).trim(), ports, builtNext: true,
     authFixture: { users: fixtureUsers.length, activeSessions: fixtureUsers.length, sessionNotAfter: 'future fixture timestamps' },
@@ -213,6 +287,7 @@ async function main() {
     databaseInvariants: { baseline, afterEvent, eventState },
     pagedStaffApis: { unauthorizedStatus: unauthorizedCustomers.response.status, customers: { firstCount: firstPageData.items.length, secondCount: secondPageData.items.length, total: firstPageData.total, cursorAdvanced: true }, casesTotal: casesData.total, playbooksTotal: playbooksData.total },
     providerProof: { highLevelProviderFlagsEnabled: [], smsOutboxRows: eventState.smsOutbox, outboundProviderCalls: 0, note: 'Next/PostgREST received a sanitized child environment; all provider flags and credentials were disabled.' },
+    recoveryDrill,
   };
   mkdirSync(join(projectRoot, 'output', 'release'), { recursive: true });
   writeFileSync(artifactPath, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
@@ -227,5 +302,5 @@ try { await main(); }
 catch (error) { console.error(error instanceof Error ? error.message : 'Roadmap HTTP rehearsal failed.'); process.exitCode = 1; }
 finally {
   await cleanup();
-  try { rmSync(tempHome, { recursive: true, force: true }); } catch { /* the path is an owned, disposable temp home */ }
+  if (!createdCluster) try { rmSync(tempHome, { recursive: true, force: true }); } catch { /* the path is an owned, disposable temp home */ }
 }

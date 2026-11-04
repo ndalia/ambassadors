@@ -28,7 +28,10 @@ const psqlArgs = ['-X', '-w', '-qAt', '-v', 'ON_ERROR_STOP=1'];
 const sql = (input, target = database) => execFileSync('psql', psqlArgs, { input, env: { ...env, PGDATABASE: target }, encoding: 'utf8', timeout: 120000 }).trim();
 const migrationNames = readdirSync(`${root}/supabase/migrations`).filter(name => name.endsWith('.sql')).sort();
 const migrationSql = migrationNames.map(name => readFileSync(`${root}/supabase/migrations/${name}`, 'utf8')).join('\n');
-const fixtureSql = `create extension if not exists pgcrypto; create schema if not exists auth; create table if not exists auth.users(id uuid primary key,email text); create table if not exists auth.sessions(id uuid primary key,user_id uuid not null references auth.users(id),not_after timestamptz); ${migrationSql}`;
+const readIndexMigration = migrationNames.find(name => name.endsWith('_bounded_staff_read_indexes.sql'));
+assert.ok(readIndexMigration, 'The managed bounded-read index migration is required.');
+const baselineMigrationSql = migrationNames.filter(name => name !== readIndexMigration).map(name => readFileSync(`${root}/supabase/migrations/${name}`, 'utf8')).join('\n');
+const fixtureSql = `create extension if not exists pgcrypto; create schema if not exists auth; create table if not exists auth.users(id uuid primary key,email text); create table if not exists auth.sessions(id uuid primary key,user_id uuid not null references auth.users(id),not_after timestamptz); ${baselineMigrationSql}`;
 const hash = value => createHash('sha256').update(value).digest('hex');
 
 function exists() { return sql(`select exists(select 1 from pg_database where datname='${database}');`, 'postgres') === 't'; }
@@ -49,16 +52,10 @@ const seedSql = `
     analyze customers; analyze agent_runs; analyze orders; analyze human_cases; analyze playbooks; analyze agent_events;
 `;
 function seed() { sql(seedSql); }
-function addBenchmarkIndexes() { sql(`
-    create extension if not exists pg_trgm;
-    create index if not exists ambassadors_capacity_customers_prefix on customers using gin(name gin_trgm_ops);
-    create index if not exists ambassadors_capacity_customers_org_id on customers(org_id,id);
-    create index if not exists ambassadors_capacity_cases_state_id on human_cases(org_id,state,id);
-    create index if not exists ambassadors_capacity_playbooks_status_id on playbooks(org_id,status,id);
-    create index if not exists ambassadors_capacity_orders_customer_created on orders(org_id,customer_id,created_at,id);
-    create index if not exists ambassadors_capacity_events_run_created on agent_events(org_id,run_id,created_at,id);
+function addBenchmarkIndexes() { sql(`begin;
+    ${readFileSync(`${root}/supabase/migrations/${readIndexMigration}`, 'utf8')}
     analyze customers; analyze agent_runs; analyze orders; analyze human_cases; analyze playbooks; analyze agent_events;
-  `);
+  commit;`);
 }
 
 function plans() {
@@ -90,13 +87,13 @@ function workerSql(id) {
 function runWorker(id) {
   return new Promise((resolve,reject) => {
     const child=spawn('psql',psqlArgs,{env:{...env,PGAPPNAME:`ambassadors-capacity-worker-${id}`},stdio:['pipe','pipe','pipe']}); let out=''; let err='';
-    child.stdout.on('data',v=>{out+=v}); child.stderr.on('data',v=>{err+=v}); child.on('error',reject); child.on('exit',code=>{if(code!==0)return reject(new Error(`Worker ${id} failed: ${err.slice(0,1000)}`)); try{resolve(JSON.parse(out.trim().split('\n').at(-1)))}catch{reject(new Error(`Worker ${id} returned invalid JSON: ${out.slice(-500)}`))}}); child.stdin.end(workerSql(id));
+    child.stdout.on('data',v=>{out+=v}); child.stderr.on('data',v=>{err+=v}); child.on('error',reject); child.on('close',code=>{if(code!==0)return reject(new Error(`Worker ${id} failed: ${err.slice(0,1000)}`)); try{resolve(JSON.parse(out.trim().split('\n').at(-1)))}catch{reject(new Error(`Worker ${id} returned invalid JSON: ${out.slice(-500)}`))}}); child.stdin.end(workerSql(id));
   });
 }
 
 function runObserver() {
   return new Promise((resolve,reject) => {
-    const child=spawn('psql',psqlArgs,{env:{...env,PGAPPNAME:'ambassadors-capacity-observer'},stdio:['pipe','pipe','pipe']}); let err=''; child.stderr.on('data',v=>{err+=v}); child.on('error',reject); child.on('exit',code=>{if(code!==0)return reject(new Error(err)); const match=err.match(/peakWorkerConnections[^0-9]*(\d+)/); resolve({peakWorkerConnections:Number(match?.[1]??0)})});
+    const child=spawn('psql',psqlArgs,{env:{...env,PGAPPNAME:'ambassadors-capacity-observer'},stdio:['pipe','pipe','pipe']}); let err=''; child.stderr.on('data',v=>{err+=v}); child.on('error',reject); child.on('close',code=>{if(code!==0)return reject(new Error(err)); const match=err.match(/peakWorkerConnections[^0-9]*(\d+)/); resolve({peakWorkerConnections:Number(match?.[1]??0)})});
     child.stdin.end(`do $$ declare started timestamptz:=clock_timestamp(); peak integer:=0; current integer; begin while clock_timestamp()<started+interval '${duration+2} seconds' loop perform pg_stat_clear_snapshot(); select count(*) into current from pg_stat_activity where datname=current_database() and application_name like 'ambassadors-capacity-worker-%'; peak:=greatest(peak,current); perform pg_sleep(.1); end loop; raise notice '%',json_build_object('peakWorkerConnections',peak); end $$;`);
   });
 }

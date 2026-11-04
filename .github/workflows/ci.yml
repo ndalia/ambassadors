@@ -51,6 +51,24 @@ jobs:
         run: node scripts/benchmark-capacity.mjs --confirm-disposable-db=ambassadors_capacity_test --duration-seconds=30 --concurrency=50 > output/release/capacity-summary.json 2> output/release/capacity.log
       - name: Build
         run: npm run build
+      - name: Provider-free HTTP and recovery rehearsal
+        env:
+          POSTGREST_URL: https://github.com/PostgREST/postgrest/releases/download/v16.5/postgrest-v16.5-linux-static-x86-64.tar.xz
+          POSTGREST_SHA256: 5099e7ada38f9f6846cd87c14c5f158b7c165f1e9959665ad412e61f4dceba95
+        run: |
+          sudo install -d -m 0755 /etc/apt/keyrings
+          curl --fail --silent --show-error --location https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor | sudo tee /etc/apt/keyrings/postgresql.gpg >/dev/null
+          printf 'deb [signed-by=/etc/apt/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt %s-pgdg main\n' "$(. /etc/os-release && printf '%s' "$VERSION_CODENAME")" | sudo tee /etc/apt/sources.list.d/postgresql.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y postgresql-17 postgresql-client-17
+          archive="$RUNNER_TEMP/postgrest-v16.5-linux-static-x86-64.tar.xz"
+          curl --fail --silent --show-error --location --retry 3 --output "$archive" "$POSTGREST_URL"
+          printf '%s  %s\n' "$POSTGREST_SHA256" "$archive" | sha256sum --check --status
+          install_dir="$RUNNER_TEMP/postgrest-v16.5"
+          mkdir -p "$install_dir"
+          tar -xJf "$archive" -C "$install_dir"
+          chmod 0755 "$install_dir/postgrest"
+          AMBASSADORS_POSTGREST_BIN="$install_dir/postgrest" AMBASSADORS_POSTGRES_BIN_DIR=/usr/lib/postgresql/17/bin node scripts/verify-roadmap-http.mjs --restart-drill
       - name: Associate source, migrations, checks and build
         run: npm run release:manifest
       - name: Retain release evidence

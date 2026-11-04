@@ -28,15 +28,15 @@ evidence, not a database, concurrency, throughput or hosted capacity benchmark.
 
 ## Gates before claiming 10,000-customer production readiness
 
-1. Replace remaining whole-table staff reads with server pagination and explicit
-   counts. Current legacy customer, exception and playbook reads may encounter the
-   Data API row cap. Client-side case paging is only a rendering bound.
-2. Replace skincare overview's all-customer computation with aggregate analytics
-   plus a bounded customer comparison query. Keep individual recommendations on
-   demand. Do not fan out recommendation/model work during a staff page load.
-3. Add an index appropriate for the directory's tenant and case-insensitive name
-   prefix query, measured with EXPLAIN ANALYZE on realistic names. No schema or
-   hosted index has been changed by this refinement.
+1. Continue replacing legacy reads with server pagination and explicit counts.
+   The hosted customer, exception and playbook screens now use additive bounded
+   APIs; legacy routes still exist and may encounter the Data API row cap.
+2. Keep recommendation work bounded. Skincare now uses exact audience counts
+   and at most three customer comparisons; individual catalog/history retrieval
+   and receipt aggregates still need the inventory and measurements below.
+3. Apply the reviewed bounded-read index migration in staging and measure actual
+   hosted plans. The managed migration contains the six indexes measured in the
+   synthetic fixture; no hosted index installation is claimed.
 4. Use an isolated database populated with 10,000 customers, realistic orders,
    cases and contact policies. Exercise 50 concurrent staff sessions, prefix
    search, selected-customer reads, delay intake and worker dispatch. Target
@@ -67,8 +67,9 @@ by this change. Database load and provider throughput verification remain open.
 The repository now includes `scripts/benchmark-capacity.mjs`. It creates a new
 database named `ambassadors_capacity_test` on loopback PostgreSQL:54329, installs
 the checked-in migrations in one transaction, inserts 10,000 deterministic
-customers with representative runs, orders, cases, playbooks and events, adds
-benchmark-only tenant indexes, captures `EXPLAIN (ANALYZE, BUFFERS)` plans, and
+customers with representative runs, orders, cases, playbooks and events, captures
+baseline plans before the bounded-read index migration, applies that managed
+migration, captures `EXPLAIN (ANALYZE, BUFFERS)` plans again, and
 runs concurrent server-side read loops. Per-query latency measures database statements only; it excludes the exact-count HTTP calls, request authentication, serialization and operator refresh fan-out. It writes raw JSON under
 `output/capacity/<timestamp>/` and always drops only that disposable database.
 
