@@ -18,6 +18,14 @@ const dispatchInput = z.object({ notificationId: z.uuid(), idempotencyKey }).str
 const names = { maya: 'Maya', jordan: 'Jordan', priya: 'Priya' };
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
+/** The fixed demo copy/link shared by the customer dispatcher and the internal worker. */
+export function formatDemoSmsMessage(appOrigin: string, customerId: keyof typeof names, taskId: string): string {
+  const origin = httpsOrigin(appOrigin);
+  const link = new URL(`/shop/${customerId}`, origin);
+  link.searchParams.set('taskId', taskId);
+  return `Dew Edit demo: ${names[customerId]}, review your task: ${link.href} Reply STOP to opt out.`;
+}
+
 /** Explicit server composition or test opt-in. No store fallback, SDK, credential, timer or registration default. */
 export function createSmsOutbox(options: { enabled?: boolean; now: () => number; appOrigin: string;
   ports: SmsServerPorts; store: SmsOutboxStore;
@@ -90,8 +98,7 @@ export function createSmsOutbox(options: { enabled?: boolean; now: () => number;
       if (!await store.beginSend(claim, now())) throw new AppError('CONFLICT', 'Current send authorization or claim changed.');
       const sendOwner = await owner(request);
       if (sendOwner.customerId !== principal.customerId) throw new AppError('UNAUTHORIZED', 'The customer session changed.');
-      const link = new URL(`/shop/${principal.customerId}`, origin); link.searchParams.set('taskId', claim.taskId);
-      const body = `Dew Edit demo: ${names[principal.customerId]}, review your task: ${link.href} Reply STOP to opt out.`;
+      const body = formatDemoSmsMessage(origin, principal.customerId, claim.taskId);
       // No phone, body, auth, private memory or link parameters are logged. SDK ambiguity must not trigger a second send.
       let result: ProviderResult;
       try { result = await options.provider.send({ to: current.contact.phone, body, notificationId: claim.id, attemptId: claim.attemptId,

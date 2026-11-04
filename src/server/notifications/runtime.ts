@@ -59,6 +59,11 @@ function configured(): { config: TwilioConfig; inboundNumbers: string[] } | null
   return { config: parsed.data, inboundNumbers: inbound };
 }
 
+/** Server-only settings accessor for the internal worker composition; callers must never serialize its provider credentials. */
+export function getConfiguredSmsSettings(): { config: TwilioConfig; inboundNumbers: string[] } | null {
+  return configured();
+}
+
 /** Returns an explicit server binding for the bounded pilot task-notification flow. Disabled or incomplete configuration never selects a provider. */
 export function createConfiguredTaskNotificationHandler() {
   const settings = configured();

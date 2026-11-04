@@ -10,14 +10,14 @@ const known = new Set(['--project-ref', '--enable', '--disable', '--execution-en
 const httpQueue = args.includes('--queue') ? value('--queue') : null;
 const prepareNetwork = args.includes('--prepare-network');
 if (httpQueue !== null || prepareNetwork) {
-  const queueValid = ['relationship', 'telegram'].includes(httpQueue);
+  const queueValid = ['relationship', 'telegram', 'sms'].includes(httpQueue);
   if (value('--project-ref') !== project || args.filter(arg => arg === '--project-ref').length !== 1 || args.filter(arg => arg === '--output').length !== 1 || !value('--output')
     || args.includes('--execution-enabled') || args.some((arg, index) => arg.startsWith('--') && !known.has(arg) || !arg.startsWith('--') && !['--project-ref', '--output', '--queue'].includes(args[index - 1]))
     || args.filter(arg => arg === '--prepare-network').length > 1
     || (prepareNetwork ? httpQueue !== null || args.includes('--enable') || args.includes('--disable')
       : !queueValid || args.filter(arg => arg === '--queue').length !== 1 || Number(args.includes('--enable')) + Number(args.includes('--disable')) !== 1
         || args.filter(arg => arg === '--enable').length > 1 || args.filter(arg => arg === '--disable').length > 1)) {
-    throw new Error('Usage: --project-ref swvvnbnatmxuzfptufkc (--prepare-network | --queue relationship|telegram (--enable | --disable)) --output <new-owner-only-sql-file>');
+    throw new Error('Usage: --project-ref swvvnbnatmxuzfptufkc (--prepare-network | --queue relationship|telegram|sms (--enable | --disable)) --output <new-owner-only-sql-file>');
   }
   const target = resolve(value('--output'));
   if (target.startsWith(`${root}/`) || target === root) throw new Error('Configuration artifacts must be outside the repository.');

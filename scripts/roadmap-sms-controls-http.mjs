@@ -53,13 +53,17 @@ export async function verifySmsControlsHttp({
   let consentId;
   let notificationId;
   let app;
+  let disabledApp;
   let smsOrigin;
   const forbidden = [FIXTURE_PHONE, FIXTURE_ACCOUNT, FIXTURE_SERVICE, FIXTURE_AUTH];
   const smsEndpoint = path => `${smsOrigin}/api/v1/customer-agent/sms${path}`;
   const readsFingerprint = () => sql(`select jsonb_build_object(
     'contacts',(select count(*) from ambassadors_sms_private.contacts where id=${quoteLiteral(contactId)}::uuid),
     'consents',(select count(*) from ambassadors_sms_private.consents where id=${quoteLiteral(consentId ?? '00000000-0000-4000-8000-000000000000')}::uuid),
-    'outbox',(select count(*) from ambassadors_sms_private.outbox where id=${quoteLiteral(notificationId ?? '00000000-0000-4000-8000-000000000000')}::uuid)
+    'outbox',(select count(*) from ambassadors_sms_private.outbox where id=${quoteLiteral(notificationId ?? '00000000-0000-4000-8000-000000000000')}::uuid),
+    'outboxState',md5(coalesce((select string_agg(id::text||':'||state||':'||revision::text||':'||attempt::text,'|' order by id) from ambassadors_sms_private.outbox),'')),
+    'wakeState',md5(coalesce((select string_agg(id::text||':'||coalesce(consumed_at::text,''),'|' order by id) from ambassadors_hosted.http_wakes),'')),
+    'dispatchState',md5(coalesce((select string_agg(id::text||':'||queue||':'||coalesce(outcome,'')||':'||config_version::text,'|' order by id) from ambassadors_hosted.http_dispatches),''))
   );`);
 
   try {
@@ -82,8 +86,25 @@ export async function verifySmsControlsHttp({
       AMBASSADORS_SMS_CALLBACK_ORIGIN: FIXTURE_CALLBACK,
       AMBASSADORS_SMS_INBOUND_NUMBERS: FIXTURE_PHONE,
     };
+    check(!fixtureEnv.AMBASSADORS_SMS_WORKER_TOKEN, 'The provider-configured SMS fixture must not expose a worker credential to this proof.');
     app = launch(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(port)], fixtureEnv, 'sms controls fixture');
     await waitFor(`${smsOrigin}/api/health`);
+
+    // Keep all valid worker-credential requests on a separate, disabled child.
+    // The configured child above has synthetic Twilio settings but no worker
+    // credential, so this proof cannot accidentally invoke provider composition.
+    const disabledPort = await freePort();
+    const disabledOrigin = `http://127.0.0.1:${disabledPort}`;
+    const disabledWorkerToken = `sms-http-disabled-${checkId}`;
+    disabledApp = launch(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(disabledPort)], {
+      ...sharedEnv,
+      AMBASSADORS_APP_ORIGIN: disabledOrigin,
+      AMBASSADORS_SMS_WORKER_TOKEN: disabledWorkerToken,
+      AMBASSADORS_SMS_NOTIFICATIONS_ENABLED: 'false',
+      AMBASSADORS_HOSTED_PILOT_ENABLED: 'false',
+      AMBASSADORS_HOSTED_SMS_ENABLED: 'false',
+    }, 'sms disabled worker guard');
+    await waitFor(`${disabledOrigin}/api/health`);
 
     const jordanSession = await jsonRequest(`${smsOrigin}/api/v1/demo/session`, { method: 'POST', headers: { origin: smsOrigin }, json: { persona: 'jordan' } });
     check(jordanSession.response.status === 200, 'The foreign SMS fixture session could not be created.');
@@ -91,6 +112,39 @@ export async function verifySmsControlsHttp({
     const primarySameOrigin = headers => ({ ...headers, origin });
     const fixtureSameOrigin = headers => ({ ...headers, origin: smsOrigin });
     const preferencesBeforeRead = readsFingerprint();
+
+    const workerPath = `${disabledOrigin}/api/internal/sms/run`;
+    const workerTokenHeaders = { authorization: `Bearer ${disabledWorkerToken}` };
+    const workerGuardBefore = readsFingerprint();
+    const missingWorkerCredential = await jsonRequest(workerPath, { method: 'POST', json: { key: `sms-http-missing-${checkId}` } });
+    check(missingWorkerCredential.response.status === 403 && missingWorkerCredential.body?.error?.code === 'UNAUTHORIZED', 'The SMS worker accepted a request without its dedicated credential.');
+    const wrongWorkerCredential = await jsonRequest(workerPath, { method: 'POST', headers: { authorization: 'Bearer wrong-sms-worker-credential' }, json: { key: `sms-http-wrong-${checkId}` } });
+    check(wrongWorkerCredential.response.status === 403 && wrongWorkerCredential.body?.error?.code === 'UNAUTHORIZED', 'The SMS worker accepted a request with the wrong credential.');
+    const browserWorkerRequest = await jsonRequest(workerPath, { method: 'POST', headers: { ...workerTokenHeaders, cookie: 'ambassadors_demo_session=browser' }, json: { key: `sms-http-cookie-${checkId}` } });
+    check(browserWorkerRequest.response.status === 403 && browserWorkerRequest.body?.error?.code === 'UNAUTHORIZED', 'The SMS worker accepted a browser-cookie request.');
+    const foreignWorkerRequest = await jsonRequest(workerPath, { method: 'POST', headers: { ...workerTokenHeaders, origin: 'http://foreign.example' }, json: { key: `sms-http-origin-${checkId}` } });
+    check(foreignWorkerRequest.response.status === 403 && foreignWorkerRequest.body?.error?.code === 'UNAUTHORIZED', 'The SMS worker accepted a foreign-origin request.');
+    const selectorQuery = await jsonRequest(`${workerPath}?customerId=maya`, { method: 'POST', headers: workerTokenHeaders, json: { key: `sms-http-query-${checkId}` } });
+    check(selectorQuery.response.status === 400 && selectorQuery.body?.error?.code === 'INVALID_INPUT', 'The SMS worker accepted a customer selector in its URL.');
+    const selectorBody = await jsonRequest(workerPath, { method: 'POST', headers: workerTokenHeaders, json: { key: `sms-http-body-${checkId}`, customerId: 'maya' } });
+    check(selectorBody.response.status === 400 && selectorBody.body?.error?.code === 'INVALID_INPUT', 'The SMS worker accepted a customer selector in its body.');
+    check(workerGuardBefore === readsFingerprint(), 'Rejected SMS worker requests changed the outbox or wake ledger.');
+
+    const disabledWorkerBefore = readsFingerprint();
+    const disabledWorkerRequest = await jsonRequest(workerPath, { method: 'POST', headers: workerTokenHeaders, json: { key: `sms-http-disabled-${checkId}` } });
+    check(disabledWorkerRequest.response.status === 503 && disabledWorkerRequest.body?.error?.code === 'NOT_CONFIGURED', 'A valid worker credential bypassed the disabled SMS composition guard.');
+    check(disabledWorkerBefore === readsFingerprint(), 'The disabled SMS worker changed persisted work before configuration was accepted.');
+
+    const localWakeBefore = readsFingerprint();
+    const localWakeRequest = await jsonRequest(workerPath, { method: 'GET', headers: {
+      'x-ambassadors-wake-id': '10000000-0000-4000-8000-000000000001',
+      'x-ambassadors-wake-token': 'n'.repeat(43),
+    } });
+    check(localWakeRequest.response.status === 403 && localWakeRequest.body?.error?.code === 'UNAUTHORIZED', 'A local app accepted a hosted SMS wake without the hosted boundary.');
+    check(localWakeBefore === readsFingerprint(), 'A rejected local hosted-wake request consumed or changed the wake ledger.');
+    for (const result of [missingWorkerCredential, wrongWorkerCredential, browserWorkerRequest, foreignWorkerRequest, selectorQuery, selectorBody, disabledWorkerRequest, localWakeRequest]) {
+      assertRedacted(result.body, [disabledWorkerToken, 'wrong-sms-worker-credential', 'n'.repeat(43)]);
+    }
 
     const primaryPreferencesResponse = await jsonRequest(`${origin}/api/v1/customer-agent/sms/preferences`, { headers: customerHeaders });
     check(primaryPreferencesResponse.response.status === 200, 'The SMS preferences read did not succeed on the disabled primary app.');
@@ -172,6 +226,19 @@ export async function verifySmsControlsHttp({
       readsDoNotMutate: true,
       providerSend: false,
       realTwilio: false,
+      workerGuard: {
+        missingCredentialStatus: missingWorkerCredential.response.status,
+        wrongCredentialStatus: wrongWorkerCredential.response.status,
+        browserCookieStatus: browserWorkerRequest.response.status,
+        foreignOriginStatus: foreignWorkerRequest.response.status,
+        querySelectorStatus: selectorQuery.response.status,
+        bodySelectorStatus: selectorBody.response.status,
+        disabledCredentialStatus: disabledWorkerRequest.response.status,
+        localWakeStatus: localWakeRequest.response.status,
+        disabledBeforeClaim: true,
+        wakeLedgerUnchanged: true,
+        configuredChildProviderUntouched: true,
+      },
       ownership: { foreignCustomerGrantStatus: foreignGrant.response.status, foreignCustomerReceiptStatus: foreignReceipt.response.status, staffPreferencesStatus: staffPreferences.response.status, staffReceiptStatus: managerReceipt.response.status },
     };
   } finally {
@@ -182,12 +249,12 @@ export async function verifySmsControlsHttp({
         delete from public.agent_tasks where id=${quoteLiteral(taskId)}::uuid;
         delete from public.customer_agents where id=${quoteLiteral(agentId)}::uuid;`);
     } finally {
-      if (app && app.exitCode === null && app.signalCode === null) {
-        const closed = new Promise(resolve => app.once('close', resolve));
-        terminateOwnedChild(app);
-        const force = setTimeout(() => terminateOwnedChild(app, 'SIGKILL'), 1_000);
-        await closed;
-        clearTimeout(force);
+      const running = [disabledApp, app].filter(child => child && child.exitCode === null && child.signalCode === null);
+      if (running.length) {
+        const closed = running.map(child => new Promise(resolve => child.once('close', resolve)));
+        for (const child of running) terminateOwnedChild(child);
+        const force = setTimeout(() => { for (const child of running) terminateOwnedChild(child, 'SIGKILL'); }, 1_000);
+        try { await Promise.all(closed); } finally { clearTimeout(force); }
       }
     }
   }
