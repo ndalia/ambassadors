@@ -1,6 +1,6 @@
 # ADR — paged merchant catalog and stock sources
 
-Status: integrator-approved additive contract; implementation in progress.
+Status: implemented and verified locally; exact-head CI and hosted verification pending.
 
 The Catalog workspace currently consumes capped compatibility snapshots. Stock
 filters only inspect their first 400 mappings, and both source RPCs project more
@@ -45,3 +45,23 @@ Polling refreshes the current query/page; stale session/query/page responses
 cannot replace current state. Verification covers large fixtures, ties, exact
 filtered counts, literal search, tenant isolation, source metadata, location and
 zero-stock filters, missing mappings, ACLs, cursor scope and the consuming UI.
+
+Local candidate `763c2a8` (tree `945b7f3f765106ddad60f2a2ca4e27792472b873`)
+passed 2,976 unit/UI checks (134 optional skips), all 50 required disposable
+SQL checks (21 suites, zero skips), typecheck, build and built HTTP proofs.
+The HTTP proof used 1,003 products and 1,005 mapped stock rows, checked scoped
+cursors, exact filtered counts, literal punctuation, revisions, newest receipts,
+customer denial and read-only fingerprints.
+
+Browser review used a separately labelled 1,003-product/2,006-mapping fixture
+in an owned preview: 20 rows per table, exact far-product search, page traversal,
+201 store-only zero-stock matches and 21 selector options including the prompt.
+Expanded Manager templates initially widened a 390px document to 578px. The
+CSS containment fix was rebuilt and confirmed at 390/390 with both templates
+expanded and no browser errors. Earlier failed evidence is retained.
+
+The same candidate replaces five skincare-audience HEAD requests with one
+service-only aggregate, preserving the five count predicates. The final local
+15-second seven-operation smoke made 9,539 requests with zero errors and
+search/detail p95/p99 bounds 200/300ms. Promotion p95/p99 bounds were 750/1,000ms.
+These observations are not a controlled speedup or hosted-capacity claim.

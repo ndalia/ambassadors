@@ -7,7 +7,7 @@ Agreed pilot: the existing Dew Edit skincare workspace, US customers, Zapier int
 | Roadmap area | Implemented in this change | Exit gates still open |
 | --- | --- | --- |
 | Phase 0 — release integrity | Node 24 selection/enforcement and verified Vercel runtime; explicit provider-free database CI gate; source-fingerprinted build/test/HTTP evidence; isolated database restart/restore and interruption cleanup rehearsal; rollback runbook | Exact merged-commit CI, separate hosted staging/production, deployment association, hosted staging rollback and restore rehearsal |
-| Phase 1 — bounded data path | Paged customer/case/playbook APIs and consuming screens; bounded run summaries/event history in operator/approvals with customer evidence redaction; customer-owned historical order cursors; filtered counts/cursors; bounded skincare comparisons; recorded Analytics aggregates and six/twenty-row receipt pages; managed measured read indexes; bounded MCP catalog search | Remaining recommendation/catalog/legacy outcome reads; asynchronous projections; hosted index application/plans; realistic browser/network and retained-history workload; hosted cost and compute sizing |
+| Phase 1 — bounded data path | Paged customer/case/playbook APIs and consuming screens; bounded run summaries/event history in operator/approvals with customer evidence redaction; customer-owned historical order cursors; filtered counts/cursors; bounded skincare comparisons; recorded Analytics aggregates and six/twenty-row receipt pages; managed measured read indexes; bounded MCP catalog search; paged merchant catalog/stock source screens with server search and stock filters; single-scan audience counts | Remaining recommendation/catalog/legacy outcome reads; asynchronous projections; hosted index application/plans; realistic browser/network and retained-history workload; hosted cost and compute sizing |
 | Phase 2 — reliable integration execution | Default-off official Twilio binding, signed status/STOP routes, authenticated A2UI task links, safe mock Zapier ingress; staff configuration-status screen; synthetic campaign admission in 100-member chunks up to 10,000, exact Manager launch, fake quota/concurrency, ordering, leases/fences, failure replay and cancellation | Real SMS bulk-consent model, hosted workers/provider quotas and delivery reconciliation; hosted mixed-workload/throughput verification; production integration onboarding |
 | Phase 3 — daily operations | Search/paging and guarded source navigation; persisted fictional-staff ownership/handoff, internal notes, due/severity fields, optimistic revisions and immutable audit; organization-wide triage with owner/severity/due filters and browser-scoped saved views; source-bound recovery workflow detail with paged jobs/events | Remaining workflow details, shared team views, real team provisioning and usability sessions |
 | Phase 4 — change management | Persisted six-vector policy evaluation; approval stages a revision; separate Manager activation, pause and explicit rollback; bounded version/audit/target APIs and review UI; exact policy/evaluation/rollout provenance on simulated reuse | Hosted rollout, consented replay datasets, cohort rollout, broader policy types and measured outcome attribution |
@@ -192,3 +192,27 @@ requests (0.08764%) were counted, not waived. Full numbers and limitations are
 in [the capacity ledger](42_MIXED_HTTP_CAPACITY.md).
 The administration candidate above is newer and still needs its own exact-head
 CI, including restart/restore preservation of offboarding state.
+
+## Paged merchant sources and audience aggregate checkpoint
+
+Candidate `763c2a8`, tree `945b7f3f765106ddad60f2a2ca4e27792472b873`, passes
+2,976 unit/UI checks (134 optional skips), all 50 required SQL checks across
+21 suites with zero skips, typecheck, build and built HTTP proofs.
+[Merchant source pages](ADR_PAGED_MERCHANT_SOURCES.md) preserve source revisions,
+Manager mapping/event templates and the newest 20 receipts while returning
+20/50 rows with exact filtered counts. Stock search, location and zero-stock
+filters now apply at the server across the complete mapped catalog. Large-fixture
+SQL/HTTP checks cover ties, cursors, tenant/role privacy and missing metadata.
+
+Browser checks exercised 20-row pages, a product beyond the old 200-row cap,
+201 filtered zero-stock mappings and current-page Manager selectors. The found
+expanded-select mobile overflow is fixed and verified at 390px, with no browser
+errors. The audience aggregate preserves the original count semantics while
+reducing five count requests to one; the local 15-second smoke recorded 9,539
+requests, zero errors and search/detail p95/p99 bounds 200/300ms.
+
+This checkpoint repairs the later CI short-smoke timeouts described in the
+capacity ledger; a fresh full exact-head CI is being requested. The prior
+30-minute successful component result remains associated with its earlier
+commit. Realistic hosted Auth/network load, retained-data query plans, cloud
+cost, deployment isolation and live-provider activation remain separate gates.
