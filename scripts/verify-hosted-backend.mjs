@@ -507,8 +507,25 @@ async function run() {
       },
       expectedStatus: 200,
     });
-  verify(managerApproval.data.status === 'approved' && managerApproval.data.enabled === true
-    && managerApproval.data.approvedBy === 'manager_demo', 'playbook.manager_approved');
+  verify(managerApproval.data.status === 'approved' && managerApproval.data.enabled === false
+    && managerApproval.data.approvedBy === 'manager_demo', 'playbook.manager_approval_staged');
+  const rolloutDetail = await request('manager.playbook_rollout_detail', appOrigin, 'GET',
+    `/api/v1/playbooks/${encodeURIComponent(playbook.id)}/version/page?limit=20`, { jar: manager });
+  verify(rolloutDetail.data.playbook?.id === playbook.id && rolloutDetail.data.rollout?.state === 'staged'
+    && rolloutDetail.data.rollout?.policyDigest === rolloutDetail.data.policyDigest,
+  'playbook.staged_rollout_detail');
+  const activation = await request('manager.activate_playbook', appOrigin, 'POST',
+    `/api/v1/playbooks/${encodeURIComponent(playbook.id)}/rollout`, {
+      jar: manager,
+      body: {
+        action: 'activate', expectedActorId: 'manager_demo', expectedVersion: rolloutDetail.data.rollout.version,
+        policyDigest: rolloutDetail.data.policyDigest, idempotencyKey: idempotencyKey('manager-rollout-activate'),
+      },
+      expectedStatus: 200,
+    });
+  verify(activation.data.action === 'activate' && activation.data.rollout?.state === 'active', 'playbook.manager_activated');
+  const activePlaybook = (await request('manager.active_playbook', appOrigin, 'GET', '/api/v1/playbooks', { jar: manager })).data.find(item => item.id === playbook.id);
+  verify(activePlaybook?.enabled === true, 'playbook.legacy_enabled_after_activation');
 
   const approvalEvent = (await request('manager.approved_run', appOrigin, 'GET',
     `/api/v1/runs/${encodeURIComponent(firstOrder.data.run.id)}`, { jar: manager }))

@@ -6,9 +6,9 @@ import type { SmsWebhookStore } from './contracts';
 import { httpsOrigin, messageSid, phone, twilioStatus, validateTwilioConfig, type TwilioConfig, type TwilioSdk } from './twilio';
 
 /** Unregistered test-only handlers. SDK signature verification is mandatory; there is no permissive fallback. */
-export function createTwilioWebhooks(options: { enabled?: boolean; config: TwilioConfig; sdk: TwilioSdk;
+export function createTwilioWebhooks(options: { enabled?: boolean; runtime?: 'test' | 'production'; config: TwilioConfig; sdk: TwilioSdk;
   inboundNumbers: string[]; store: SmsWebhookStore }) {
-  if (process.env.NODE_ENV !== 'test' || options.enabled !== true) return null;
+  if (options.enabled !== true || (options.runtime === 'production' ? process.env.AMBASSADORS_SMS_NOTIFICATIONS_ENABLED !== 'true' : process.env.NODE_ENV !== 'test')) return null;
   const config = validateTwilioConfig(options.config); const origin = httpsOrigin(config.callbackOrigin);
   const inboundNumbers = z.array(phone).min(1).max(5).parse(options.inboundNumbers);
   async function verified(request: Request, kind: 'status' | 'inbound') {

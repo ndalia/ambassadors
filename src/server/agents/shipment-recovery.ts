@@ -2,7 +2,7 @@ import type { CustomerContextView, Product, ShipmentRecoveryPreview } from '../.
 import type { Principal } from '../auth';
 import { AppError } from '../errors';
 import { getCustomerContext } from './customer-context';
-import { getCatalogWithStock } from '../repositories/reads';
+import { getCatalogWithStockByIds } from '../repositories/reads';
 
 export function rankRecoveryMatches(orderProduct: Product, recommendations: CustomerContextView['recommendations']): ShipmentRecoveryPreview['matches'] {
   return recommendations.filter(item => item.product.id !== orderProduct.id).map(item => {
@@ -25,7 +25,7 @@ export async function getShipmentRecoveryPreview(principal: Principal, customerI
   const latest = context.purchaseHistory.find(item => item.source !== 'merchant_reported');
   const base = { customerId, customerName: context.customer.name, scenario: 'shipment_delay' as const, requiresManagerApproval: true as const };
   if (!latest) return { ...base, state: 'needs_purchase', message: 'A completed purchase is needed to preview a personalized shipment recovery.', matches: [] };
-  const original = (await getCatalogWithStock()).find(item => item.product.id === latest.productId)?.product;
+  const original = (await getCatalogWithStockByIds([latest.productId])).find(item => item.product.id === latest.productId)?.product;
   if (!original) throw new AppError('NOT_FOUND', 'The purchased item is no longer in the catalog.');
   return { ...base, state: 'proposed', order: { ...latest, color: original.color },
     message: `Hi ${context.customer.name.split(' ')[0]}, we’re sorry your ${latest.productName} is running late. We’ve selected ${context.customer.beauty ? 'products around your saved routine' : 'pieces that complement its color and style'}, with a proposed goodwill offer for our team to review.`,

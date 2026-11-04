@@ -7,14 +7,15 @@ import { resolve } from 'node:path';
 const root=fileURLToPath(new URL('../',import.meta.url));
 export const TARGET='postgresql://neha@127.0.0.1:54329/ambassadors_sms_outbox_test';
 const REGRESSION='tests/server/fixtures/sms-outbox-regression.sql';
-const files=['supabase/proposed_migrations/sms_notification_outbox.sql','tests/server/fixtures/sms-candidate-auth.sql','tests/server/fixtures/sms-candidate-seed.sql',REGRESSION];
+const MANAGED='supabase/migrations/20261103233945_sms_notification_outbox.sql';
+const files=[MANAGED,'supabase/proposed_migrations/sms_notification_outbox.sql','tests/server/fixtures/sms-candidate-auth.sql','tests/server/fixtures/sms-candidate-seed.sql',REGRESSION];
 export function plan(){return {status:'PREPARED_NOT_APPLIED_OR_EXECUTED',target:TARGET,privateSchema:'ambassadors_sms_private',
  files:files.map(path=>({path,sha256:createHash('sha256').update(readFileSync(resolve(root,path))).digest('hex')})),
  baselines:readdirSync(resolve(root,'supabase/migrations')).filter(path=>path.endsWith('.sql')).sort().map(path=>({path:'supabase/migrations/'+path,sha256:createHash('sha256').update(readFileSync(resolve(root,'supabase/migrations',path))).digest('hex')})),
- order:['Separate approval: create fresh isolated target; verify loopback identity, empty state and existing backend roles',
- 'Separate approval: apply SMS auth scaffold, 14 existing baseline migrations and insert-only fictional seed',
- 'Review exact candidate hash and permission matrix, then separately approve/apply candidate atomically',
- 'Only after that gate, execute rollback-only regression; independently audit baseline and sessions afterward'],
+ order:['Separate approval: create a fresh uniquely named isolated target; verify loopback identity, empty state and existing backend roles',
+ 'Apply the auth scaffold, every managed migration (including the generated SMS migration) and the insert-only fictional seed inside migration-runner transaction wrappers',
+ 'Compare the managed migration with the reviewed candidate, then execute the rollback-only SMS regression against that installed schema',
+ 'Independently audit private ACL/RLS, baseline rows and sessions, then drop only the owned disposable target'],
  claims:['No DB/protocol/Auth/SMS proof from this plan','Runner never applies candidate or scaffold','No registry/SDK/credential/provider/runtime action']};}
 export function executionTarget(args,env){
  if(!args.includes('--execute')||!args.includes('--approved-local-fixtures')||env.AMBASSADORS_SMS_FIXTURES_APPROVED!=='true'||env.AMBASSADORS_SMS_TEST_DATABASE_URL!==TARGET)throw new Error('EXACT_TARGET_AND_SEPARATE_APPROVAL_REQUIRED');

@@ -66,6 +66,20 @@ samples.operatorRun = resolvedRun;
 
 await persona('manager_demo');
 samples.playbook = await request(`/playbooks/${playbook.id}/approve`, { approverId: 'manager_demo', decision: 'approve', notes: 'Approved only after positive and negative policy checks.', idempotencyKey: 'http-approve-001' });
+assert.equal(samples.playbook.status, 'approved');
+assert.equal(samples.playbook.enabled, false);
+const rolloutDetail = await request(`/playbooks/${playbook.id}/version/page?limit=20`);
+assert.equal(rolloutDetail.playbook.id, playbook.id);
+assert.equal(rolloutDetail.rollout.state, 'staged');
+assert.equal(rolloutDetail.rollout.policyDigest, rolloutDetail.policyDigest);
+samples.rollout = await request(`/playbooks/${playbook.id}/rollout`, {
+  action: 'activate', expectedActorId: 'manager_demo', expectedVersion: rolloutDetail.rollout.version,
+  policyDigest: rolloutDetail.policyDigest, idempotencyKey: 'http-rollout-activate-001',
+});
+assert.equal(samples.rollout.action, 'activate');
+assert.equal(samples.rollout.rollout.state, 'active');
+const activePlaybook = (await request('/playbooks')).find(item => item.id === playbook.id);
+assert.equal(activePlaybook?.enabled, true);
 await persona('maya');
 const repeatConsent = await consent('http-consent-002');
 const repeatInput = { customerId: 'maya', productId: 'denim-wide-01', qty: 1, authorizationToken: repeatConsent.authorizationToken, idempotencyKey: 'http-order-002' };

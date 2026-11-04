@@ -1,7 +1,7 @@
 import type { OrderAttempt } from '../../contracts';
 import { getDb, ORG_ID, rpc } from '../db';
 import { AppError } from '../errors';
-import { getCatalog } from '../repositories/reads';
+import { searchCatalogPage } from '../repositories/reads';
 import { isSupabaseAuthMode } from '../auth';
 
 export type ToolPrincipal = { customerId: string; orgId: 'northline'; actor: 'customer' | 'personal_agent'; allowPurchases: boolean; delegationId?: string };
@@ -29,10 +29,9 @@ async function recordRead(tool: string, productId?: string): Promise<void> {
 
 export async function catalogSearch(query: string, limit: number, offset: number) {
   getDb();
-  const needle = query.trim().toLowerCase();
-  const matches = (await getCatalog()).filter(product => !needle || [product.name, product.category, product.color, ...product.tags].some(value => value.toLowerCase().includes(needle)));
+  const page = await searchCatalogPage(query, limit, offset);
   await recordRead('catalog_search');
-  return { products: matches.slice(offset, offset + limit), total: matches.length, offset, hasMore: offset + limit < matches.length, simulated: true as const };
+  return page;
 }
 
 export async function inventoryCheck(productId: string) {

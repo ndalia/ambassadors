@@ -20,13 +20,14 @@ function setup(workflowId:'purchase_confirmation'|'personalized_followup'|'shipm
   m.status.mockReturnValue({enabled:true,configured:true}); m.customer.mockResolvedValue({id:'maya',name:'Maya',consented:true});
   m.contact.mockResolvedValue({ id:ids[4], revision:1, purpose:'transactional_and_proactive', botDigest:digest, chatId:'12345' });
   m.rpc.mockImplementation(async (name:string,args:any) => {
+    const claimAt = Date.now();
     if(name.endsWith('_claim')||name.endsWith('_claim_lane')) return claim={ notification:{ id:ids[0],customerId:'maya',purchaseFactId:ids[1],workflowId,
       ...(workflowId==='shipment_delay_update'?{sourceDelayId:'66666666-6666-4666-8666-666666666666'}:{}),
       state:'running',step:'preparing',version:1,attempt:1,reasonCode:null,taskId:null,taskVersion:null,reasoningReceiptId:null,deliveryReceiptId:null,createdAt:date,updatedAt:date },
-      purchase:workflowId==='shipment_delay_update'?{...fact,occurredAt:new Date(Date.now()-2*86400000).toISOString()}:fact,
+      purchase:workflowId==='shipment_delay_update'?{...fact,occurredAt:new Date(claimAt-2*86400000).toISOString()}:fact,
       ...(workflowId==='shipment_delay_update'?{delay:{id:'66666666-6666-4666-8666-666666666666',customerId:'maya',purchaseFactId:fact.id,
-        externalOrderId:fact.externalOrderId,productName:fact.productName,occurredAt:new Date(Date.now()-1000).toISOString(),
-        receivedAt:new Date(Date.now()).toISOString(),expiresAt:new Date(Date.now()+86400000-1000).toISOString(),notificationId:ids[0]}}:{}),
+        externalOrderId:fact.externalOrderId,productName:fact.productName,occurredAt:new Date(claimAt-1000).toISOString(),
+        receivedAt:new Date(claimAt).toISOString(),expiresAt:new Date(claimAt+86400000-1000).toISOString(),notificationId:ids[0]}}:{}),
       owner:args.p_owner,fence:1,leaseExpiresAt:date,contactId:ids[4],contactRevision:1,contactPurpose:'transactional_and_proactive',botDigest:digest,taskKey:'task-key',reasoningKey:'model-key',deliveryKey:'send-key',checkpoint:{...checkpoint} };
     if(name.endsWith('_guard')) return claim;
     if(name.endsWith('_checkpoint')) {claim={...claim,checkpoint:{...claim.checkpoint,...args.p_checkpoint}};return claim;}

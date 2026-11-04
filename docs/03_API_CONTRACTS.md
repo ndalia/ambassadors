@@ -8,6 +8,15 @@ All first-party JSON responses use:
 type Result<T> = { ok: true; data: T } | { ok: false; error: { code: string; message: string; details?: unknown } };
 ```
 
+The additive [team access review ADR](ADR_TEAM_ACCESS_REVIEW.md) defines the
+hosted Manager-only staff roster and exact-version Operator offboarding command.
+It preserves the fixed single-workspace authentication model and exposes no
+authentication user IDs or credentials.
+
+The additive [merchant source paging ADR](ADR_PAGED_MERCHANT_SOURCES.md) defines
+bounded staff catalog/stock source pages while preserving the frozen source
+snapshots, mapping metadata and integration receipts.
+
 ### Additive authentication ADR — hosted Supabase mode
 
 This integrator-approved contract adds hosted authentication without changing any
@@ -3225,3 +3234,117 @@ Hosted scheduling uses the additive single-use wake ledger specified there;
 the original bearer dispatcher remains disabled because managed pg_net queues
 cannot provide the required credential confidentiality. Existing manual worker
 bearers remain server-only.
+
+### Additive staff customer directory — 2026-11-03
+
+Product refinement introduces `GET /api/v1/customer-directory?q=<name-prefix>`.
+It uses existing staff session authorization and returns
+`Result<{ customers: Customer[]; hasMore: boolean }>`. The query is trimmed,
+limited to 80 characters, case-insensitive, and treats SQL wildcard characters
+literally. Duplicate/unknown parameters are invalid. Results sort by name then ID,
+contain at most 50 customer profiles, and use one lookahead row to report
+`hasMore`. Refine the prefix to find another customer; no total count is implied.
+The hosted workspace hydrates a saved selection separately when outside the
+first page. Existing `GET /customers` and commerce DTOs remain unchanged.
+
+### Additive ADR — bounded skincare comparison and count-only analytics (2026-11-03)
+
+Integrator-approved: `/api/v1/demo/skincare/overview` retains its existing required
+`SkincareOverview` fields and adds `comparison: { limit: 3, total: number,
+hasMore: boolean }`. `audience` represents exact tenant-bound beauty-customer
+counts independently of the comparison rows. At most three profiles receive
+recommendation evaluation per request. Optional repeated `customerId` parameters
+select up to three distinct IDs; `includePreviews=false` omits profile reads and
+recommendation computation. Staff authorization and no-store responses remain.
+See `34_BOUNDED_SKINCARE_OVERVIEW.md` for concurrent-read semantics and remaining
+receipt-history/capacity gates.
+
+### Additive ADRs — synthetic campaigns and case work (2026-11-03)
+
+Integrator-approved new route families and types are specified in
+[synthetic campaign batches](ADR_CAMPAIGN_BATCHES.md) and
+[case ownership and handoff](ADR_CASE_WORK.md). Existing campaign, HumanCase,
+resolution and commerce DTOs remain unchanged. Both additions require persisted
+idempotency receipts and explicit optimistic revisions; neither grants live
+messaging or new commercial authority.
+
+The additive [bounded run history ADR](ADR_RUN_HISTORY.md) introduces summary
+and cursor-paged event reads while preserving the existing `AgentRun` route.
+
+### Additive ADR — triage and historical order pages (2026-11-03)
+
+The integrator-approved [triage and order-history ADR](ADR_TRIAGE_AND_ORDER_HISTORY_PAGES.md)
+adds a staff-only filtered work queue and customer-owned historical traversal.
+The existing case pages, case-work mutations and latest-20 portal history remain
+compatible. Neither read endpoint grants messaging, approval or purchase authority.
+
+### Additive ADR — recovery workflow evidence (2026-11-04)
+
+The integrator-approved [recovery workflow detail ADR](ADR_RECOVERY_WORKFLOW_DETAIL.md)
+adds case-bound staff job/delivery and event-history reads. Existing executable
+workflow, recovery and approval contracts remain frozen. The detail uses actual
+job/source revisions and current eligibility, and historical evidence remains
+readable without enabling recovery execution or any transport.
+
+### Additive ADR — bounded skincare analytics (2026-11-04)
+
+The integrator-approved [analytics ADR](ADR_BOUNDED_SKINCARE_ANALYTICS.md) adds
+staff-only `GET /api/v1/demo/skincare/analytics?limit=6&cursor=...` with the
+separate `src/contracts/skincare-analytics.ts` types. The maximum receipt page
+is twenty; totals are exact scenario-wide aggregates, with seven UTC buckets.
+Cursors bind tenant, scenario, `asOf`, and descending timestamp/receipt ID.
+The frozen overview is unchanged. Recorded Analytics no longer downloads full
+overview receipt history, recovery cases, dashboard totals, or the catalog.
+
+The existing customer-page public contract is also unchanged by its
+[single database request optimization](ADR_CUSTOMER_PAGE_READ_RPC.md).
+
+### Additive ADR — bounded promotion preparation (2026-11-04)
+
+The [promotion overview ADR](ADR_BOUNDED_PROMOTION_OVERVIEW.md) adds staff-only
+`GET /api/v1/demo/skincare/promotion-overview` with up to three `customerId`
+values and optional `includePreviews`. It returns campaign/audience metadata
+and at most three customer previews, each with at most three recommendations.
+It omits outcomes and receipt history; Promotions uses bounded Analytics for
+those totals and receipt pages. The frozen overview route stays compatible.
+
+### Additive ADR — explicit playbook rollout (2026-11-04)
+
+The [playbook rollout ADR](ADR_PLAYBOOK_ROLLOUT.md) preserves the frozen
+`Playbook` DTO and adds `src/contracts/playbook-rollout.ts`:
+
+- Staff `GET /api/v1/playbooks/:id/version/page` returns the actual revision,
+  policy digest, persisted six-vector evaluation, rollout/current-active state,
+  and bounded audit page (twenty default/fifty maximum).
+- Staff `GET /api/v1/playbooks/:id/rollback-targets/page` lists bounded,
+  previously active, lower-revision targets of the same organization/code.
+- Manager `POST /api/v1/playbooks/:id/rollout` accepts exact actor assertion,
+  expected rollout version, source policy digest, idempotency key, action and
+  an explicit target ID for rollback. Its receipt describes the source rollout;
+  `activeVersion` can identify another revision after rollback.
+
+The existing approve payload/response shape remains unchanged, but a new
+approval stages the tested revision with `enabled=false`. Activation is a
+separate Manager decision. Pause admits no implicit older-version fallback.
+Rollback records both the source retirement and the named target activation.
+Every order retains its existing consent, server-price, budget and stock checks.
+Implementation and parity verification must complete before release.
+
+
+### Read-only integration setup
+
+`GET /api/v1/integrations/setup` is staff-only and returns
+`IntegrationSetup` from `src/contracts/integration-setup.ts`. It reports pure
+configuration readiness for five local-only Zapier adapters and the bounded
+SMS notification binding. Provider capability, sender registration and delivery
+evidence remain `not_checked`; no live provider query occurs. Manager responses
+include relative endpoint templates; Operator responses omit them. The read
+rejects query parameters, is not cacheable and changes no persisted state.
+See `ADR_INTEGRATION_SETUP_STATUS.md`.
+
+The existing MCP `catalog_search` wire shape is unchanged. Its internal
+service-only database read now returns at most 30 products with exact counts,
+validated offsets through 10,000 and stable name/ID ordering. Literal substring
+matching includes individual tags and preserves JavaScript query whitespace
+normalization. Existing unpaged catalog endpoints remain separate. See
+`ADR_BOUNDED_CATALOG_SEARCH.md`.

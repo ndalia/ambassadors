@@ -8,17 +8,51 @@ import type {
   Product,
   RecommendationSet,
 } from '../../contracts';
+import { z } from 'zod';
 import { customers, products, sampleCases, samplePlaybooks, seededMetrics } from '../../fixtures/demo-data';
 import { AppError } from '../http';
 import { getDb, isDbConfigured, ORG_ID, rpc } from '../db';
+import { id } from '../validation';
 
 export type ProductStock = { product: Product; onlineQty: number; storeQty: number };
+
+const catalogProductIdsSchema = z.array(id).max(5).refine((ids) => new Set(ids).size === ids.length, 'Product IDs must be unique.');
+
+const catalogSearchProductSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  category: z.string(),
+  color: z.string(),
+  tags: z.array(z.string()),
+  priceCents: z.number().int().positive(),
+  isSale: z.boolean(),
+  imageHint: z.string(),
+  beauty: z.unknown().optional(),
+}).strict();
+
+const catalogSearchPageSchema = z.object({
+  products: z.array(catalogSearchProductSchema),
+  total: z.number().int().nonnegative(),
+  offset: z.number().int().nonnegative(),
+  hasMore: z.boolean(),
+  simulated: z.literal(true),
+}).strict();
+
+const skincareAudienceSchema = z.object({
+  total: z.number().int().nonnegative().safe(),
+  vip: z.number().int().nonnegative().safe(),
+  new: z.number().int().nonnegative().safe(),
+  returning: z.number().int().nonnegative().safe(),
+  eligible: z.number().int().nonnegative().safe(),
+}).strict();
+
+export type CatalogSearchPage = z.infer<typeof catalogSearchPageSchema>;
 
 function queryFailure(message: string): never {
   throw new AppError('INTERNAL_ERROR', message);
 }
 
-function mapCustomer(row: Record<string, unknown>): Customer {
+export function mapCustomer(row: Record<string, unknown>): Customer {
   return {
     id: String(row.id),
     name: String(row.name),
@@ -47,7 +81,7 @@ function mapProduct(row: Record<string, unknown>): Product {
   };
 }
 
-function mapCase(row: Record<string, unknown>): HumanCase {
+export function mapCase(row: Record<string, unknown>): HumanCase {
   return {
     id: String(row.id),
     runId: String(row.run_id),
@@ -63,7 +97,7 @@ function mapCase(row: Record<string, unknown>): HumanCase {
   };
 }
 
-function mapPlaybook(row: Record<string, unknown>): Playbook {
+export function mapPlaybook(row: Record<string, unknown>): Playbook {
   const conditions = (row.conditions as Record<string, unknown> | null) ?? {};
   return {
     id: String(row.id),
@@ -86,7 +120,7 @@ const eventTypes = new Set<AgentEvent['type']>([
   'playbook_proposed', 'playbook_approved', 'completed', 'failed', 'checkout_request_closed',
 ]);
 
-function mapEvent(row: Record<string, unknown>): AgentEvent {
+export function mapEvent(row: Record<string, unknown>): AgentEvent {
   const rawType = String(row.event_type);
   const type = eventTypes.has(rawType as AgentEvent['type'])
     ? rawType as AgentEvent['type']
@@ -127,6 +161,52 @@ export async function getCustomers(): Promise<Customer[]> {
   return (data ?? []).map((row) => mapCustomer(row as Record<string, unknown>));
 }
 
+export async function getCustomerDirectory(query: string): Promise<{ customers: Customer[]; hasMore: boolean }> {
+  const limit = 50;
+  if (!isDbConfigured()) {
+    const matches = customers.filter(customer => customer.name.toLowerCase().startsWith(query.toLowerCase())).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    return { customers: matches.slice(0, limit), hasMore: matches.length > limit };
+  }
+  let request = getDb().from('customers').select('*').eq('org_id', ORG_ID);
+  if (query) request = request.ilike('name', query.replace(/[\\%_]/g, '\\$&') + '%');
+  const { data, error } = await request.order('name').order('id').limit(limit + 1);
+  if (error) queryFailure('Could not search customers.');
+  return { customers: (data ?? []).slice(0, limit).map(row => mapCustomer(row as Record<string, unknown>)), hasMore: (data?.length ?? 0) > limit };
+}
+
+/** Organization counts never depend on the bounded comparison list. */
+export async function getSkincareAudience(product: Product, asOf: string) {
+  const now = Date.parse(asOf);
+  if (!Number.isFinite(now)) queryFailure('Could not count the skincare audience.');
+  const launch = product.beauty?.launch;
+  const opens = Date.parse(launch?.earlyAccessAt ?? '');
+  const publicAt = Date.parse(launch?.publicReleaseAt ?? '');
+  const validLaunch = Number.isFinite(opens) && Number.isFinite(publicAt) && publicAt > opens;
+  const args = {
+    p_org: ORG_ID,
+    p_as_of: new Date(now).toISOString(),
+    p_early_access_at: validLaunch ? new Date(opens).toISOString() : null,
+    p_public_release_at: validLaunch ? new Date(publicAt).toISOString() : null,
+  };
+  const raw = validLaunch
+    ? await rpc<unknown>('ambassadors_skincare_audience_counts', args, { get: true })
+    : await rpc<unknown>('ambassadors_skincare_audience_counts', args);
+  const parsed = skincareAudienceSchema.safeParse(raw);
+  if (!parsed.success || [parsed.data.vip, parsed.data.new, parsed.data.returning, parsed.data.eligible].some(value => value > parsed.data.total)) {
+    queryFailure('Could not count the skincare audience.');
+  }
+  return parsed.data;
+}
+
+export async function getSkincareComparisonCustomers(customerIds?: string[]): Promise<Customer[]> {
+  let query = getDb().from('customers').select('*').eq('org_id', ORG_ID).not('beauty', 'is', null);
+  if (customerIds) query = query.in('id', customerIds);
+  const { data, error } = await query.order('name').order('id').limit(3);
+  if (error) queryFailure('Could not load skincare comparison customers.');
+  const rows = (data ?? []).map(row => mapCustomer(row as Record<string, unknown>));
+  return customerIds ? customerIds.flatMap(id => rows.filter(row => row.id === id)) : rows;
+}
+
 export async function getCustomer(id: string): Promise<Customer | null> {
   if (!isDbConfigured()) return customers.find((customer) => customer.id === id) ?? null;
   const { data, error } = await getDb().from('customers').select('*').eq('org_id', ORG_ID).eq('id', id).maybeSingle();
@@ -139,6 +219,27 @@ export async function getCatalog(): Promise<Product[]> {
   const { data, error } = await getDb().from('products').select('*').eq('org_id', ORG_ID).order('name');
   if (error) queryFailure('Could not load catalog.');
   return (data ?? []).map((row) => mapProduct(row as Record<string, unknown>));
+}
+
+export async function searchCatalogPage(query: string, limit: number, offset: number): Promise<CatalogSearchPage> {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 30 || !Number.isInteger(offset) || offset < 0 || offset > 10000 || query.length > 120) {
+    throw new AppError('INVALID_INPUT', 'Catalog search parameters are invalid.');
+  }
+  const normalizedQuery = query.trim().toLowerCase();
+  const parsed = catalogSearchPageSchema.safeParse(await rpc<unknown>('ambassadors_catalog_search_page', {
+    p_org: ORG_ID,
+    p_query: normalizedQuery,
+    p_limit: limit,
+    p_offset: offset,
+  }));
+  const expectedPageLength = parsed.success ? Math.max(0, Math.min(limit, parsed.data.total - offset)) : -1;
+  const uniqueProductIds = parsed.success ? new Set(parsed.data.products.map(product => product.id)).size : -1;
+  if (!parsed.success || parsed.data.offset !== offset || parsed.data.products.length !== expectedPageLength
+    || uniqueProductIds !== parsed.data.products.length
+    || parsed.data.hasMore !== (offset + limit < parsed.data.total)) {
+    throw new AppError('INTERNAL_ERROR', 'Could not search catalog.');
+  }
+  return parsed.data;
 }
 
 export async function getCatalogWithStock(): Promise<ProductStock[]> {
@@ -167,6 +268,54 @@ export async function getCatalogWithStock(): Promise<ProductStock[]> {
     product: mapProduct(row as Record<string, unknown>),
     ...(inventory.get(String(row.id)) ?? { onlineQty: 0, storeQty: 0 }),
   }));
+}
+
+export async function getCatalogWithStockByIds(productIds: string[]): Promise<ProductStock[]> {
+  const parsedIds = catalogProductIdsSchema.safeParse(productIds);
+  if (!parsedIds.success) throw new AppError('INVALID_INPUT', 'Catalog product IDs are invalid.');
+  const ids = parsedIds.data;
+  if (!ids.length) return [];
+  const requested = new Set(ids);
+  if (!isDbConfigured()) {
+    return ids.flatMap((productId) => {
+      const product = products.find((item) => item.id === productId);
+      return product ? [{ product, onlineQty: product.id === 'denim-wide-01' ? 0 : 12, storeQty: product.id === 'denim-wide-01' ? 3 : 5 }] : [];
+    });
+  }
+
+  const db = getDb();
+  const [productResult, inventoryResult] = await Promise.all([
+    db.from('products').select('*').eq('org_id', ORG_ID).in('id', ids).limit(5),
+    db.from('inventory').select('product_id,location_id,qty').eq('org_id', ORG_ID).in('product_id', ids).in('location_id', ['ONLINE', 'SF-STORE']).limit(10),
+  ]);
+  if (productResult.error || inventoryResult.error) queryFailure('Could not load catalog inventory.');
+  const productRows = (productResult.data ?? []) as Record<string, unknown>[];
+  const inventoryRows = (inventoryResult.data ?? []) as Record<string, unknown>[];
+  const inventoryLocations = new Set(['ONLINE', 'SF-STORE']);
+  const inventoryKeys = inventoryRows.map((row) => `${String(row.product_id)}\u0000${String(row.location_id)}`);
+  if (productRows.length > ids.length
+    || new Set(productRows.map((row) => row.id)).size !== productRows.length
+    || productRows.some((row) => typeof row.id !== 'string' || !requested.has(row.id))
+    || inventoryRows.length > ids.length * 2
+    || new Set(inventoryKeys).size !== inventoryRows.length
+    || inventoryRows.some((row) => typeof row.product_id !== 'string' || !requested.has(row.product_id)
+      || typeof row.location_id !== 'string' || !inventoryLocations.has(row.location_id)
+      || !Number.isSafeInteger(row.qty) || (row.qty as number) < 0)) {
+    queryFailure('Could not load catalog inventory.');
+  }
+  const inventory = new Map<string, { onlineQty: number; storeQty: number }>();
+  for (const row of inventoryRows) {
+    const stock = inventory.get(row.product_id as string) ?? { onlineQty: 0, storeQty: 0 };
+    if (row.location_id === 'ONLINE') stock.onlineQty = Number(row.qty);
+    if (row.location_id === 'SF-STORE') stock.storeQty = Number(row.qty);
+    inventory.set(row.product_id as string, stock);
+  }
+  const productsById = new Map(productRows.map((row) => [row.id as string, row]));
+  return ids.flatMap((productId) => {
+    const row = productsById.get(productId);
+    if (!row) return [];
+    return [{ product: mapProduct(row), ...(inventory.get(productId) ?? { onlineQty: 0, storeQty: 0 }) }];
+  });
 }
 
 export async function getCases(): Promise<HumanCase[]> {

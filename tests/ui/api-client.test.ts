@@ -1,9 +1,46 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, getShipmentRecoveryPreview, enqueueCustomerExperience, getWorkflowWorkspace, updateWorkflowDefinition, createCustomerContext, updateCustomerContext, getCustomerBrain, advanceCustomerAgentTask, createCustomerAgentTask, getCustomerOutreachDraft, getCustomerTaskReasoning, generateCustomerTaskReasoning, sendTelegramOutreach, createConsent, getCampaignRecommendations, getDashboard, isSentCampaignConflict, launchCampaign, selectDemoPersona } from '../../src/lib/api-client';
+import { ApiError, getShipmentRecoveryPreview, enqueueCustomerExperience, getWorkflowWorkspace, updateWorkflowDefinition, createCustomerContext, updateCustomerContext, getCustomerBrain, advanceCustomerAgentTask, createCustomerAgentTask, getCustomerOutreachDraft, getCustomerTaskReasoning, generateCustomerTaskReasoning, sendTelegramOutreach, createConsent, getCampaignRecommendations, getDashboard, getTeamAccess, disableTeamAccess, getZapierCatalogSourcePage, getZapierStockSourcePage, isSentCampaignConflict, launchCampaign, selectDemoPersona } from '../../src/lib/api-client';
+import { getRunEventsPage } from '../../src/lib/client/run-history';
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('workspace API client', () => {
+  it('reads paged catalog and stock sources with trimmed server-side filters and abort signals', async () => {
+    const catalog = {
+      enabled: true, configured: true, endpoint: '/api/integrations/zapier/catalog-updates', revisionEndpointTemplate: '/api/integrations/zapier/catalog/{productId}/revision',
+      products: [{ product: { id: 'olive/jacket', name: 'Olive Jacket', category: 'Outerwear', color: 'olive', tags: ['technical'], priceCents: 9800, isSale: true, imageHint: '' }, revision: 2, lastSourceAt: null }], total: 4, limit: 20, nextCursor: 'catalog-next', receipts: [],
+    };
+    const stock = {
+      enabled: true, configured: true, endpoint: '/api/integrations/zapier/stock-adjustments', revisionEndpointTemplate: '/api/integrations/zapier/stock/{productId}/{locationId}/revision',
+      rows: [{ productId: 'olive/jacket', productName: 'Olive Jacket', locationId: 'SF-STORE', quantity: 0, revision: 3, lastSourceAt: null }], total: 1, limit: 20, nextCursor: null, receipts: [],
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, data: catalog })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, data: stock })));
+    vi.stubGlobal('fetch', fetchMock);
+    const controller = new AbortController();
+
+    expect((await getZapierCatalogSourcePage({ q: '  Olive Jacket  ', cursor: 'catalog-cursor', limit: 20 }, controller.signal)).data.nextCursor).toBe('catalog-next');
+    expect((await getZapierStockSourcePage({ q: ' olive ', location: 'SF-STORE', outOfStock: true, limit: 20 }, controller.signal)).data.rows[0].quantity).toBe(0);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/catalog-source/page?q=Olive+Jacket&cursor=catalog-cursor&limit=20');
+    expect(fetchMock.mock.calls[0][1].signal).toBe(controller.signal);
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/stock-source/page?q=olive&limit=20&location=SF-STORE&outOfStock=true');
+  });
+
+  it('rejects malformed paged source metadata and duplicate stock mappings', async () => {
+    const base = { enabled: true, configured: true, endpoint: '/catalog', revisionEndpointTemplate: '/catalog/{productId}', products: [], total: 0, limit: 20, nextCursor: '', receipts: [] };
+    const duplicateStock = { enabled: true, configured: true, endpoint: '/stock', revisionEndpointTemplate: '/stock/{productId}/{locationId}', rows: [
+      { productId: 'jacket', productName: 'Jacket', locationId: 'ONLINE', quantity: 1, revision: 0, lastSourceAt: null },
+      { productId: 'jacket', productName: 'Jacket', locationId: 'ONLINE', quantity: 2, revision: 1, lastSourceAt: null },
+    ], total: 2, limit: 20, nextCursor: null, receipts: [] };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, data: base })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, data: duplicateStock })));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(getZapierCatalogSourcePage()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(getZapierStockSourcePage()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
   it('reads the frozen result envelope and reports the server data mode', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       ok: true,
@@ -113,6 +150,68 @@ describe('workspace API client', () => {
     expect(isSentCampaignConflict(new ApiError('CONFLICT', 'Draft conflict.', { campaignStatus: 'draft', campaignId: 'fall-edit' }), 'fall-edit')).toBe(false);
     expect(isSentCampaignConflict(new ApiError('CONFLICT', 'Different campaign.', { campaignStatus: 'sent', campaignId: 'other' }), 'fall-edit')).toBe(false);
     expect(isSentCampaignConflict(new ApiError('UNAUTHORIZED', 'Not allowed.', details), 'fall-edit')).toBe(false);
+  });
+
+  it('rejects a paged run response containing an event from another run', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, data: {
+      items: [{ id: 'event-1', runId: 'other-run', type: 'tool_called', actor: 'brand_agent', summary: 'foreign', timestamp: '2026-11-03T00:00:00.000Z' }], total: 1, nextCursor: null, limit: 20,
+    } }))));
+    await expect(getRunEventsPage('run-1')).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
+  it('reads the exact hosted staff roster and rejects duplicate or private identity fields', async () => {
+    const roster = {
+      asOf: '2026-11-04T20:00:00.000Z',
+      scope: 'single_workspace',
+      mode: 'hosted',
+      items: [
+        { actorId: 'operator_demo', role: 'operator', enabled: true, version: 3, createdAt: '2026-11-01T20:00:00.000Z', disabledAt: null },
+        { actorId: 'manager_demo', role: 'manager', enabled: true, version: 1, createdAt: '2026-11-01T20:00:00.000Z', disabledAt: null },
+      ],
+    };
+    const duplicate = { ...roster, items: [roster.items[0], { ...roster.items[0], version: 4 }] };
+    const privateIdentity = { ...roster, items: [{ ...roster.items[0], authUserId: 'private-auth-user' }, roster.items[1]] };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, data: roster })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, data: duplicate })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, data: privateIdentity })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect((await getTeamAccess()).data.items).toHaveLength(2);
+    await expect(getTeamAccess()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(getTeamAccess()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/v1/team/access', expect.objectContaining({ method: 'GET', credentials: 'same-origin', cache: 'no-store' }));
+  });
+
+  it('posts the reviewed version and accepts an exact replay receipt', async () => {
+    const input = { actorId: 'operator_demo', expectedVersion: 3, idempotencyKey: 'team-disable-key-001' };
+    const receipt = { id: 'receipt-1', actorId: 'operator_demo', enabled: false, version: 4, disabledAt: '2026-11-04T20:01:00.000Z', disabledBy: 'manager_demo', replayed: true };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, data: receipt }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await disableTeamAccess(input);
+
+    expect(result.data.replayed).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/team/access/disable', expect.objectContaining({
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    }));
+  });
+
+  it('rejects manager targets and receipts with wrong version or timestamp', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, data: {
+      id: 'receipt-1', actorId: 'operator_demo', enabled: false, version: 4, disabledAt: 'not-a-timestamp', disabledBy: 'manager_demo', replayed: false,
+    } })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(disableTeamAccess({ actorId: 'manager_demo', expectedVersion: 3, idempotencyKey: 'team-disable-key-002' }))
+      .rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await expect(disableTeamAccess({ actorId: 'operator_demo', expectedVersion: 2, idempotencyKey: 'team-disable-key-003' }))
+      .rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
   });
 });
 

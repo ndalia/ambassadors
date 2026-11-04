@@ -42,5 +42,5 @@ it('separates customer storefront from staff navigation and prioritizes role-spe
   const manager = renderToStaticMarkup(createElement(WorkspaceNav));
   expect(manager).toContain('Approvals');
   expect(manager).toContain('Intelligence &amp; playbooks');
-  expect(manager).not.toContain('Exception inbox');
+  expect(manager).toContain('Exception inbox');
 });

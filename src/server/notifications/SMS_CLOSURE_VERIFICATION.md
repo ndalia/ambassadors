@@ -57,11 +57,12 @@ retaining their append-only audit events, changing the current rollback-only and
 unchanged-baseline constraints. No schema/access change is needed. No such
 permission is inferred or action taken here.
 
-The official Twilio SDK patch still passes applicability checks, remains unapplied,
-and imports no credentials or client at module load. The package is uninstalled;
-no registry change, hand-written signature validator or provider call was used.
-Official SDK/signature, hosted Auth, real delivery and runtime activation remain
-unverified. The earlier 54 SQL assertions remain separate valid evidence.
+That historical closure run did not install the official Twilio SDK or call a
+provider. The current source now pins the official SDK and keeps its binding
+default-off; SDK signature behavior, hosted Auth, real delivery and runtime
+activation remain unverified. The earlier 54 SQL assertions remain separate
+valid evidence, and the current managed-migration gate is recorded in
+`SMS_LOCAL_VERIFICATION.md`.
 
 Sanitized receipt and immutable execution/source hashes:
 `/private/tmp/ambassadors-sms-closure-sa8hj6su/verification-receipt.json`.

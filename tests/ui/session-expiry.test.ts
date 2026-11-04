@@ -26,7 +26,8 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.useFakeTimers(); vi.setSystemTime(now); localStorage.clear(); localStorage.setItem('ambassadors.localDemoPersona', 'manager_demo');
   fetchMock.mockReset(); fetchMock.mockImplementation(async (path: string, input: RequestInit) => {
     if (path === '/api/v1/demo/session') { const persona = JSON.parse(input.body as string).persona; return ok({ actorId: persona, role: persona === 'manager_demo' ? 'manager' : 'operator', expiresAt: new Date(Date.now() + 3600000).toISOString(), simulated: true }); }
-    if (path === '/api/v1/customers') return ok([{ id: 'maya', name: 'Maya Chen' }]);
+    if (path.startsWith('/api/v1/customers/page?')) return ok({ items: [{ id: 'maya', name: 'Maya Chen' }], total: 1, nextCursor: null, limit: 20 });
+    if (path === '/api/v1/customers/maya') return ok({ id: 'maya', name: 'Maya Chen' });
     return denied();
   });
   vi.stubGlobal('fetch', fetchMock); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
@@ -53,10 +54,10 @@ it('checks the deadline when a sleeping tab regains focus', async () => {
 it.each(['success', 'failure'] as const)('ignores a delayed customer-list %s after expiration', async (outcome) => {
   const normalFetch = fetchMock.getMockImplementation()!;
   let finish!: (response: Response) => void;
-  fetchMock.mockImplementation((path: string, input: RequestInit) => path === '/api/v1/customers' ? new Promise<Response>((resolve) => { finish = resolve; }) : normalFetch(path, input));
+  fetchMock.mockImplementation((path: string, input: RequestInit) => path.startsWith('/api/v1/customers/page?') ? new Promise<Response>((resolve) => { finish = resolve; }) : normalFetch(path, input));
   await render();
   await act(async () => { await vi.advanceTimersByTimeAsync(3600000); });
-  await act(async () => finish(outcome === 'success' ? ok([{ id: 'maya', name: 'Maya Chen' }]) : new Response(JSON.stringify({ ok: false, error: { code: 'NOT_CONFIGURED', message: 'Old customer read failed.' } }), { status: 503 })));
+  await act(async () => finish(outcome === 'success' ? ok({ items: [{ id: 'maya', name: 'Maya Chen' }], total: 1, nextCursor: null, limit: 20 }) : new Response(JSON.stringify({ ok: false, error: { code: 'NOT_CONFIGURED', message: 'Old customer read failed.' } }), { status: 503 })));
   expect(container.querySelector('#customer-count')?.textContent).toBe('0');
   expect(container.querySelector('[role="alert"]')?.textContent).toContain('Select a role to continue.');
 });

@@ -43,7 +43,7 @@ function fixture() {
     const child = spawn('psql', ['-X', '-qAt', '-w', '-v', 'ON_ERROR_STOP=1'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     let output = ''; let error = ''; const timeout = setTimeout(() => child.kill('SIGKILL'), 10000);
     child.stdout.on('data', chunk => { output += chunk; }); child.stderr.on('data', chunk => { error += chunk; }); child.on('error', reject);
-    child.on('exit', code => { clearTimeout(timeout); if (code) reject(new Error(error.match(/ERROR:[^\n]*/)?.[0] ?? 'Disposable concurrent RPC failed.'));
+    child.on('close', code => { clearTimeout(timeout); if (code) reject(new Error(error.match(/ERROR:[^\n]*/)?.[0] ?? 'Disposable concurrent RPC failed.'));
       else { try { resolve(JSON.parse(output.trim())); } catch (failure) { reject(failure); } } });
     child.stdin.end(`set role service_role;select coalesce(to_jsonb(public.${name}(${args})),'null'::jsonb);`);
   });

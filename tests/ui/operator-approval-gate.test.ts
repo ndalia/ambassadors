@@ -52,12 +52,18 @@ function installApi(options: { loseResolutionResponse?: boolean } = {}) {
       }
       return ok(approvals.get(caseId) ?? approval(caseId, 'missing', null));
     }
-    if (path === '/api/v1/runs/run-a') {
+    if (path === '/api/v1/runs/run-a/summary') {
       runAReads++;
       if (deferSecondRunARead && runAReads > 1) return new Promise<Response>((resolve) => { finishLateRunA.push(resolve); });
-      return ok(committedAfterLostResponse ? resolvedRunA : runA);
+      const run = committedAfterLostResponse ? resolvedRunA : runA;
+      return ok({ id: run.id, customerId: run.customerId, state: run.state, task: run.task, ...(run.receiptId ? { receiptId: run.receiptId } : {}) });
     }
-    if (path === '/api/v1/runs/run-b') return ok(runB);
+    if (path === '/api/v1/runs/run-b/summary') return ok({ id: runB.id, customerId: runB.customerId, state: runB.state, task: runB.task });
+    if (path === '/api/v1/runs/run-a/events/page?limit=20') {
+      const run = committedAfterLostResponse ? resolvedRunA : runA;
+      return ok({ items: run.events, total: run.events.length, nextCursor: null, limit: 20 });
+    }
+    if (path === '/api/v1/runs/run-b/events/page?limit=20') return ok({ items: runB.events, total: runB.events.length, nextCursor: null, limit: 20 });
     if (init.method === 'POST' && path === '/api/v1/cases/case-a/resolve') {
       const body = JSON.parse(init.body as string) as { resolution: string; evidence: string };
       if (options.loseResolutionResponse) { committedAfterLostResponse = true; throw new TypeError('Connection closed after the resolution committed.'); }
@@ -189,7 +195,7 @@ it('reconciles a committed resolution after the response is lost', async () => {
   expect(container.querySelector('.resolution-form')).toBeNull();
   expect(fetchMock.mock.calls.filter(([path, init]) => path === '/api/v1/cases/case-a/resolve' && init?.method === 'POST')).toHaveLength(1);
   expect(fetchMock.mock.calls.filter(([path]) => path === '/api/v1/cases')).toHaveLength(2);
-  expect(fetchMock.mock.calls.filter(([path]) => path === '/api/v1/runs/run-a').length).toBeGreaterThan(1);
+  expect(fetchMock.mock.calls.filter(([path]) => path === '/api/v1/runs/run-a/summary').length).toBeGreaterThan(1);
   expect(fetchMock.mock.calls.filter(([path]) => path === '/api/v1/playbooks')).toHaveLength(2);
   expect(fetchMock.mock.calls.some(([path]) => path === '/api/v1/cases/case-a/purchase-approval')).toBe(true);
 });

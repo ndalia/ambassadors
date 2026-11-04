@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import ts from 'typescript';
 import { approveInput, consentInput, id, idempotencyKey, orderInput, resolveInput } from '../../src/server/validation';
+import { playbookRolloutInput } from '../../src/server/playbook-rollout';
 import { recoveryConsentInput, recoveryDecisionInput, recoveryProposalInput, recoveryReportInput } from '../../src/server/agents/recovery-offers';
 
 const script = fileURLToPath(new URL('../../scripts/hosted-compatibility-journey.mjs', import.meta.url));
@@ -49,12 +50,13 @@ it('every journey request resolves to an implemented route and uses its current 
       expect(ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)).toBe(true);
       if (!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property)) continue;
       const name = property.name.getText(source); const value = ts.isPropertyAssignment(property) ? property.initializer : property.name;
-      const samples: Record<string, unknown> = { customerId: 'maya', productId: 'dew-lip-drop', campaignId: 'dew-drop', maxPriceCents: 2400, authorizationToken: 'x'.repeat(64), idempotencyKey: 'hosted-story-contract-key', orderId: randomUUID(), expectedVersion: 1 };
+      const samples: Record<string, unknown> = { customerId: 'maya', productId: 'dew-lip-drop', campaignId: 'dew-drop', maxPriceCents: 2400, authorizationToken: 'x'.repeat(64), idempotencyKey: 'hosted-story-contract-key', orderId: randomUUID(), expectedVersion: 1, action: 'activate', expectedActorId: 'manager_demo', policyDigest: 'a'.repeat(64) };
       payload[name] = ts.isStringLiteral(value) ? value.text : ts.isNumericLiteral(value) ? Number(value.text) : samples[name];
     }
     const schema = adapter === 'portal' && path === '/consents' ? consentInput.extend({ customerId: id.optional() }).strict()
       : adapter === 'portal' && path === '/orders' ? orderInput.extend({ customerId: id.optional() }).strict()
       : path.endsWith('/resolve') ? resolveInput
+      : path.endsWith('/rollout') ? playbookRolloutInput
       : path.startsWith('/playbooks/') ? approveInput
       : path === '/recovery-cases' ? recoveryReportInput
       : path.endsWith('/proposals') ? recoveryProposalInput

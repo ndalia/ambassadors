@@ -3,26 +3,24 @@
 ## Current status
 
 The bounded first-party service/HTTP boundary and reproducible fixture command
-are now documented in `LOCAL_DEMO_HANDOFF.md`. The checked-in notification POST
-has no provider binding and returns 503 before I/O. Repository, outbox and
-provider factories remain default-off; production requires both explicit server
-opt-in and trusted bindings. Webhook handlers remain test-only/unregistered.
-No SDK is installed, no dispatcher/timer is registered and no provider connection
-or real SMS send occurred. The fixture command creates a first-party task through
-the existing service, produces its A2UI surface and replays a same-task mock
-notification via the real RPC repository mapping. It is not app-auth or SQL proof.
+are documented in `LOCAL_DEMO_HANDOFF.md`. The notification POST remains
+default-off, but now composes the pinned official `twilio@6.2.0` SDK when the
+server-only SMS flag and complete configuration are present. Production status
+and inbound routes verify Twilio signatures against a fixed HTTPS origin and
+write through the private RPC repository. No live provider connection or SMS
+send occurred during this implementation. The fixture command creates a
+first-party task, produces its A2UI surface and replays a same-task mock
+notification; it is not live delivery or SQL proof.
 The SMS proposal remains outside managed migration discovery; earlier local SQL
 verification is separately recorded in `SMS_LOCAL_VERIFICATION.md` and
-`SMS_CLOSURE_VERIFICATION.md`. No schema is applied by this composition.
+`SMS_CLOSURE_VERIFICATION.md`. No schema was applied by this implementation.
 
-The process and repository env-file inspection found no configured Twilio
-account/auth token/API key/API secret/Messaging Service/sender/recipient values.
-Only presence flags were inspected/reported; no value was printed. The `twilio`
-package is not installed. Integrator ownership of package files is preserved.
-The SDK constructor and validator are explicit injected dependencies, with no
+The SDK constructor and validator are explicit server bindings, with no
 permissive signature-validation or HTTP fallback. SDK/provider/storage behavior
-is mocked in the original 67 focused tests; the later capability-gated suite
-passes **78 tests**, without verifying a real Twilio account or sending SMS.
+is mocked in the focused suite; runtime-composition tests verify production
+configuration remains disabled without the flag and binds the verifier/store
+when explicitly enabled. This is still without a real Twilio account or SMS
+send.
 
 ## Trial delivery testing does not satisfy the personalized SMS demo
 
@@ -62,9 +60,9 @@ SMS is a delivery channel. Viraj's authenticated web experience renders the
 existing restricted official A2UI v0.9.1 surface. The SMS contains a fictional
 persona name and a task link; it contains no price, memory, consent/grant ID,
 bearer, signed action handle, purchase authority or private history. A candidate
-link is `https://<approved-app-origin>/customers/maya?taskId=<first-party-task-uuid>`.
-Viraj must confirm routing/rendering; the website/renderer is not changed or
-verified by this milestone. Merely knowing or forwarding that URL grants nothing.
+link is `https://<approved-app-origin>/shop/maya?taskId=<first-party-task-uuid>`.
+The customer storefront renders the linked A2UI task only for the authenticated
+customer session. Merely knowing or forwarding that URL grants nothing.
 
 Use a **first-party customer-agent task** from `agent_tasks`, not an A2A transport
 operation ID. There is no automatic cross-namespace mapping or SMS authority
@@ -77,8 +75,8 @@ A small demonstrable path after activation approvals:
    version 1 (`running` / `profile_loaded`), prepared through existing backend
    task endpoints. A separate current SMS consent covers the verified contact.
 2. Enqueue one notification, manually dispatch the approved attempt, and record
-   the provider acceptance SID. The fixed copy says: `Northline demo: Maya,
-   review your personalized recommendation task: <link> Reply STOP to opt out.`
+   the provider acceptance SID. The fixed copy says: `Dew Edit demo: Maya,
+   review your task: <link> Reply STOP to opt out.`
 3. The recipient logs in as the matching customer. Viraj fetches the current
    task and formal A2UI surface. The backend offers the existing `resume_task`
    and `cancel_task` actions with task/version/surface/component binding.
@@ -96,8 +94,9 @@ No formal-renderer, authenticated hosted or real SMS journey has passed yet.
 
 ## Candidate API contract for Viraj and integrator
 
-These new paths are proposals, **not registered endpoints** or changes to frozen
-`src/contracts` / `docs/03_API_CONTRACTS.md`:
+The notification and callback paths are now registered server routes. Their
+durable SQL migration remains proposed and must be applied and verified before
+enabling the production flag:
 
 | Candidate endpoint | Input | Behavior/output |
 |---|---|---|
@@ -183,7 +182,7 @@ copying phone/body. Redacted event evidence contains notification/attempt/task
 IDs, versions, bounded statuses and numeric error codes. Provider SIDs are
 internal delivery identifiers, not authorization tokens.
 
-## Initial storage design, superseded by the unapplied SQL/repository candidate
+## Initial storage design, now installed by the managed SQL migration
 
 Existing `agent_messages` is an A2A exchange journal; the dashboard counts it as
 A2A volume. It has no SMS consent, verified contact, unique notification key,
@@ -214,9 +213,10 @@ anon/authenticated direct access and bound every query by org/customer. Store
 traces atomically; no `SECURITY DEFINER` permission workaround. The live final
 send check must revalidate base/SMS consent, contact verification/revision,
 opt-out, current task/version and TTL. Do not authorize a send because an old
-outbox row exists. The later candidate now defines these objects as source, but no migration, grant,
-table or SQL function has been applied. That proposal still needs integrator
-review and separate isolated execution approval.
+outbox row exists. The reviewed candidate defines these objects as source and is
+installed by `supabase/migrations/20261103233945_sms_notification_outbox.sql`.
+The migration is persistence-only and default-off; runtime/provider activation
+still needs the separate gates below.
 
 ## Gates before any real demo send
 
@@ -243,34 +243,18 @@ connect a database/provider, alter UI/shared contracts, activate timers, push,
 merge or deploy. Earlier rollback-scoped queue verification remains separate
 valid evidence; these notification mocks do not replace it.
 
-## Official SDK package follow-up: blocked, no registry bypass
+## SDK and activation gates
 
-The current configured npm path was checked with
-`npm view twilio version --fetch-retries=0 --fetch-timeout=10000 --ignore-scripts`.
-It failed with `ENOTFOUND packagefeedproxy.microsoft.io`; the request URL was
-`https://packagefeedproxy.microsoft.io/npm/twilio`. `npm cache ls twilio` was
-empty, and `require.resolve('twilio')` confirmed no installed package. No alternate
-registry, direct package download, credential setup or network-control bypass
-was attempted. No package version or integrity was guessed.
+The repository pins `twilio@6.2.0` and binds it in
+`src/server/notifications/official-sdk.ts`. Runtime composition reads credentials
+only when a request reaches the server and `AMBASSADORS_SMS_NOTIFICATIONS_ENABLED`
+is `true`; ordinary builds and imports do not create a client or make a network
+request. Focused tests cover request mapping, retry-disabled behavior, capability
+checks, signature inputs, URL/query tampering, duplicate callbacks and STOP.
 
-`AGENTS.md` and `docs/08_INTEGRATION.md:29` reserve dependencies and lockfile for
-the integrator. After access is restored, the integrator should install an
-approved exact `twilio` version and regenerate `package-lock.json` using that
-configured registry, then add this concrete binding in backend-owned source:
-
-```ts
-import twilio from 'twilio';
-import type { TwilioSdk } from './twilio';
-const sdk: TwilioSdk = {
-  createClient: (accountSid, authToken, options) => twilio(accountSid, authToken, options),
-  validateRequest: twilio.validateRequest,
-};
-```
-
-Keep construction behind the existing explicit test/default-off gates; no
-credential value should be read during module import or ordinary build. Run
-real SDK signature test vectors (including extra form parameters, URL/query
-changes and tampering) and SDK request mapping through a mocked HTTP client.
-No live credential or SMS send is needed for that follow-up. Until then the
-current `TwilioSdk` injection is a tested call contract, **not an executable
-installed official signature verifier or verified provider binding**.
+Before activation, apply and verify the managed migration
+`supabase/migrations/20261103233945_sms_notification_outbox.sql` in an isolated
+staging project, register the US sender/Messaging Service and
+callback URLs, configure the server-only variables from `.env.example`, and run
+a separately approved recipient smoke check. No credentials belong in browser
+variables or chat, and no live send is claimed by this repository change.

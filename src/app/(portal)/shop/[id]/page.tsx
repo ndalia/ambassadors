@@ -13,9 +13,11 @@ import { PortalFulfillmentApprovals } from '@/components/PortalFulfillmentApprov
 import { FeedbackProductActions, PortalRecommendationFeedback } from '@/components/RecommendationFeedback';
 import { TelegramConnectionPanel } from '@/components/TelegramConnectionPanel';
 import { PortalWorkflowStatus } from '@/components/PortalWorkflowStatus';
+import { CustomerSmsTaskSurface } from '@/components/CustomerSmsTaskSurface';
+import { CustomerSmsConsentPanel } from '@/components/CustomerSmsConsentPanel';
 import { productVisuals } from '@/fixtures/product-visuals';
-import { ApiError, createIdempotencyKey, errorMessage } from '@/lib/api-client';
-import { getPortalCatalog, getPortalSkincareContext, getPortalCustomer, getPortalCustomers, openPortalSession, purchasePortalProduct, updatePortalPreferences, type PortalPendingPurchase } from '@/lib/client/portal-api';
+import { ApiError, createIdempotencyKey, demoPersonas, errorMessage } from '@/lib/api-client';
+import { getPortalCatalog, getPortalSkincareContext, getPortalCustomer, openPortalSession, purchasePortalProduct, updatePortalPreferences, type PortalPendingPurchase } from '@/lib/client/portal-api';
 import { usePortalOrderRecovery } from '@/lib/client/use-portal-order-recovery';
 import type { PortalOrderRequestEntry } from '@/lib/client/portal-order-journal';
 import { usePortalAvailability } from '@/lib/client/use-portal-availability';
@@ -25,6 +27,11 @@ import type { CustomerContextView, PortalOrderResult, Product, SkincareContext }
 export default function CustomerStorefront() {
   const { id } = useParams<{ id: string }>();
   return <PortalSessionGate customerId={id}><CustomerStorefrontContent /></PortalSessionGate>;
+}
+function localPortalCustomerChoices(current: { id: string; name: string }) {
+  const choices: { id: string; name: string }[] = demoPersonas.filter((persona) => persona.role === 'Customer').map((persona) => ({ id: persona.id, name: persona.label }));
+  if (!choices.some((choice) => choice.id === current.id)) choices.push(current);
+  return choices;
 }
 function CustomerStorefrontContent() {
   const account = usePortalAccount();
@@ -64,13 +71,13 @@ function CustomerStorefrontContent() {
     setLoading(true); setDropContext(null); setDropError(null); setError(null); setResult(null); setSelected(null); setPurchasing(false); setSavingPreferences(false); pending.current.clear();
     openPortalSession(id).then(async (session) => {
       if (session.customerId !== id) throw new Error('The selected customer session could not be opened.');
-      const [profile, products, customers] = await Promise.all([getPortalCustomer(id), getPortalCatalog(), getPortalCustomers()]);
+      const [profile, products] = await Promise.all([getPortalCustomer(id), getPortalCatalog()]);
       if (!active) return;
       if (profile.customer.id !== id) throw new Error('The store session changed. Reload this customer view.');
-      setContext(profile); setCatalog(products); setPeople(customers);
+      setContext(profile); setCatalog(products); setPeople(account.mode === 'local-demo' ? localPortalCustomerChoices(profile.customer) : []);
     }).catch((reason) => { if (active) setError(errorMessage(reason)); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [id]);
+  }, [account.mode, id]);
   const beauty = context?.customer.id === id ? context.customer.beauty : undefined;
   useEffect(() => {
     if (loading || !beauty) return;
@@ -142,7 +149,7 @@ function CustomerStorefrontContent() {
   const messageAccepted = !result?.workflowJobs?.length && [result?.confirmation?.status, result?.outreach?.status].includes('accepted');
   const messageUnconfirmed = !result?.workflowJobs?.length && [result?.confirmation?.status, result?.outreach?.status].includes('failed');
 
-  return <div className={"customer-storefront" + (beauty ? " dew-storefront" : "")}>
+  return <div className={"customer-storefront" + (beauty ? " dew-storefront" : "")}><CustomerSmsTaskSurface customerId={id} />
     <header className="shop-header"><a className="shop-brand" href={'/shop/' + id}>{loading ? 'YOUR AMBASSADOR' : beauty ? 'DEW EDIT' : 'NORTHLINE'}<span>{loading ? 'PREPARING YOUR EDIT' : beauty ? 'YOUR DAILY RITUAL' : 'APPAREL'}</span></a><nav aria-label="Store"><a href="#your-edit" onClick={() => setShowAll(false)}>Your edit</a><a href="#your-edit" onClick={() => setShowAll(true)}>{loading ? 'Collection' : beauty ? 'The collection' : 'All pieces'}</a></nav>{account.mode === 'supabase' ? <div className="shop-customer-switch"><span>Shopping as {customer?.name ?? 'your account'}</span><button type="button" className="shop-text-button" disabled={account.busy || purchasing} onClick={() => void account.signOut?.()}>Sign out</button></div> : <label className="shop-customer-switch">Shopping as<select value={id} disabled={loading || purchasing || savingPreferences || feedback.busy || Boolean(feedback.pending)} onChange={(event) => router.push('/shop/' + encodeURIComponent(event.target.value))}>{!people.length && <option value={id}>{customer?.name ?? 'Loading…'}</option>}{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>}</header>
     <main className="shop-main"><section className="shop-intro"><div><div className="shop-eyebrow">YOUR PERSONAL EDIT</div><h1>{loading ? 'Your personal edit.' : beauty ? 'Your routine.' : 'Good pieces.'}<br />Very {customer?.name.split(' ')[0] ?? 'you'}.</h1><p>{loading ? 'Preparing a thoughtful selection around the context you’ve shared.' : beauty ? 'A considered edit for your daily ritual. Shaped by what you love, what you choose, and what comes next.' : 'A thoughtful edit shaped around your style, your colors, and what you need next.'}</p>{customer && <div className="shop-preferences">{(beauty?.routineInterests ?? customer.preferredStyles).slice(0, 3).map((preference) => <span key={preference}>{preference}</span>)}{beauty ? beauty.productPreferences.slice(0, 2).map(preference => <span key={preference}>{preference}</span>) : <span>Size {customer.size}</span>}</div>}<a className="shop-link" href="#your-edit">Explore your edit <ArrowRight size={16} /></a></div><div className="shop-hero-image">{loading ? <Sparkles size={100} strokeWidth={.7} /> : beauty ? <img src="/ui/dew-edit/hero.png" alt="Dew Edit skincare collection in natural light" /> : recommendations[0] && productVisuals[recommendations[0].product.id]?.imageUrl ? <img src={productVisuals[recommendations[0].product.id].imageUrl} alt={productVisuals[recommendations[0].product.id].imageAlt} /> : <Shirt size={120} strokeWidth={.7} />}</div></section>
       {error && !selected && <div className="shop-error" role="alert">{error}</div>}{loading && <p className="shop-loading" role="status">Preparing your edit…</p>}{beauty && <section className="shop-drop-benefit" aria-label="Your drop access"><div className="shop-eyebrow">THE DEW DROP</div><h2>{!dropContext?.access || dropError ? 'Checking your drop access' : dropContext.access.reason === 'VIP_EARLY_ACCESS' ? 'A little earlier. Just for you.' : dropContext.access.reason === 'PUBLIC_RELEASE' ? 'The drop is open.' : 'Your next favorite is on its way.'}</h2><p>{dropContext?.access && !dropError ? dropContext.access.reason === 'VIP_EARLY_ACCESS' ? 'Your saved VIP benefit unlocks early access. Your order still needs your approval.' : dropContext.access.reason === 'PUBLIC_RELEASE' ? 'Explore the new drop alongside your personal edit.' : 'Public release ' + new Date(dropContext.access.publicReleaseAt).toLocaleString() + '. Your personal edit is ready below.' : 'Early-access products stay unavailable until your eligibility is verified.'}</p>{dropError && <p role="alert">{dropError}</p>}{dropContext?.access && <small>Access checked {new Date(dropContext.access.checkedAt).toLocaleTimeString()}.</small>}</section>}
@@ -154,6 +161,7 @@ function CustomerStorefrontContent() {
       {!loading && context?.customer.id === id && <PortalRecoveryOffers key={'recovery-' + id} retiredRequest={retiredRequest} customerId={id} journal={orderRecovery.journal} blocksProduct={orderRecovery.blocksProduct} onPurchased={(response) => { if (activeCustomer.current !== id) return; setResult(response); void feedback.refresh(); void availability.refresh(); }} />}
       {!loading && context?.customer.id === id && <PortalOrderHistory customerId={id} />}
       {!loading && context?.customer.id === id && <section className="shop-purchase-history" aria-label="Your purchase history"><div className="shop-eyebrow">YOUR PURCHASES</div><h2>Your purchase history</h2>{context.purchaseHistory.length ? <PurchaseHistoryRows purchases={context.purchaseHistory} limit={20} /> : <p>No purchases recorded yet.</p>}</section>}
+      <CustomerSmsConsentPanel customerId={id} />
       {!loading && context?.customer.id === id && <TelegramConnectionPanel key={id} customerId={id} onAvailability={available => setTelegramAvailability({ customerId: id, available })} />}
       {channelReady && <section className="shop-contact-preferences"><div><div className="shop-eyebrow">YOUR RELATIONSHIP, YOUR PACE</div><h2>Stay in the loop, your way.</h2><p>Choose how your Ambassador keeps in touch.</p></div><div className="shop-contact-control"><label htmlFor="shop-message-preference">Message preferences<select id="shop-message-preference" value={context?.messagePreference ?? 'none'} disabled={loading || savingPreferences} onChange={(event) => void savePreference(event.target.value as 'proactive' | 'transactional' | 'none')}><option value="proactive">Recommendations and updates</option><option value="transactional">Order updates only</option><option value="none">No messages</option></select></label>{preferenceFeedback && <p className="shop-contact-feedback" role="status">{preferenceFeedback}</p>}</div></section>}
     </main><footer className="shop-footer"><span>{loading ? 'AMBASSADORS' : beauty ? 'DEW EDIT' : 'NORTHLINE APPAREL'}</span><span>Personal relationships, powered by Ambassadors.</span>{beauty && <small>Sample store · simulated orders</small>}</footer>

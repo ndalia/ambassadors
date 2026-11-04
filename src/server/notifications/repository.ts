@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import type {
+  CustomerSmsConsentReceipt,
+  CustomerSmsPreferences,
+  CustomerSmsRevocationReceipt,
+} from '../../contracts/portal-sms';
 import type { Principal } from '../auth';
 import { AppError } from '../errors';
 import { idempotencyKey } from '../validation';
@@ -19,7 +24,34 @@ const result = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('unknown'), code: z.literal('PROVIDER_RESULT_UNKNOWN') }).strict(),
   z.object({ kind: z.literal('rejected'), code: z.string().regex(/^TWILIO_[0-9]{1,8}$/), optedOut: z.boolean() }).strict(),
 ]);
+const smsPreferencesStatus = z.object({
+  asOf: z.string().datetime({ offset: true }),
+  canGrant: z.boolean(),
+  contact: z.object({
+    id: z.uuid(),
+    maskedPhone: z.string().regex(/^••••[0-9]{4}$/),
+    verifiedUntil: z.string().datetime({ offset: true }),
+    optedOut: z.boolean(),
+  }).strict().nullable(),
+  consent: z.object({
+    id: z.uuid(),
+    contactId: z.uuid(),
+    expiresAt: z.string().datetime({ offset: true }),
+    revoked: z.boolean(),
+    used: z.boolean(),
+  }).strict().nullable(),
+  latestReceipt: smsReceiptSchema.nullable(),
+}).strict();
+const smsGrantInput = z.object({ contactId: z.uuid(), expiresInSeconds: z.number().int().min(60).max(3600), idempotencyKey }).strict();
+const smsGrantReceipt = z.object({ id: z.uuid(), contactId: z.uuid(), purpose: z.literal('demo_notification'), expiresAtMs: z.number().int().positive().safe() }).strict();
+const smsRevokeInput = z.object({ consentId: z.uuid(), idempotencyKey }).strict();
+const smsRevokeReceipt = z.object({ id: z.uuid(), revoked: z.literal(true) }).strict();
 export type SmsRpc = (name: string, args: Record<string, unknown>) => Promise<unknown>;
+export type SmsDeliveryScope = { accountSid: string; messagingServiceSid: string };
+const smsDeliveryScope = z.object({
+  accountSid: z.string().regex(/^AC[0-9a-fA-F]{32}$/),
+  messagingServiceSid: z.string().regex(/^MG[0-9a-fA-F]{32}$/),
+}).strict();
 function invalid(): never { throw new AppError('INVALID_INPUT', 'Invalid SMS repository input.'); }
 function denied(): never { throw new AppError('UNAUTHORIZED', 'The SMS repository scope is unavailable.'); }
 function decode<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -116,9 +148,68 @@ export function createSmsRepository(options: { enabled?: boolean; request: Reque
   };
 }
 
+/** Customer-owned preference/consent reads and mutations. This composition never selects a provider. */
+export function createSmsCustomerControls(options: { enabled?: boolean; now: () => number; rpc: SmsRpc; principal: Principal; deliveryScope?: SmsDeliveryScope | null }) {
+  if (options.enabled !== true) return null;
+  const call = transport(options.rpc);
+  const scoped = options.deliveryScope === undefined || options.deliveryScope === null
+    ? null
+    : smsDeliveryScope.safeParse(options.deliveryScope).success
+      ? options.deliveryScope
+      : invalid();
+  function actor(): Principal & { customerId: z.infer<typeof customer> } {
+    const p = options.principal;
+    const now = options.now();
+    if (!Number.isSafeInteger(now) || now < 0 || !p || p.orgId !== 'northline' || p.role !== 'customer'
+      || !customer.safeParse(p.customerId).success || p.actorId !== p.customerId
+      || !Number.isSafeInteger(p.expiresAt) || p.expiresAt <= now) denied();
+    return p as Principal & { customerId: z.infer<typeof customer> };
+  }
+  return {
+    async getPreferences(): Promise<Omit<CustomerSmsPreferences, 'configuration'>> {
+      const p = actor();
+      const args = { p_org: p.orgId, p_actor: p.actorId };
+      return decode(smsPreferencesStatus, await call(scoped ? 'ambassadors_sms_preferences_scoped' : 'ambassadors_sms_preferences', scoped
+        ? { ...args, p_account: scoped.accountSid, p_service: scoped.messagingServiceSid }
+        : args));
+    },
+    async grantConsent(input: unknown): Promise<CustomerSmsConsentReceipt> {
+      const p = actor();
+      const parsed = smsGrantInput.safeParse(input);
+      if (!parsed.success) invalid();
+      const i = parsed.data;
+      if (scoped) {
+        const status = decode(smsPreferencesStatus, await call('ambassadors_sms_preferences_scoped', {
+          p_org: p.orgId, p_actor: p.actorId, p_account: scoped.accountSid, p_service: scoped.messagingServiceSid,
+        }));
+        if (!status.canGrant || status.contact?.id !== i.contactId) {
+          throw new AppError('CONSENT_REQUIRED', 'The verified SMS contact is unavailable.');
+        }
+      }
+      return decode(smsGrantReceipt.extend({ contactId: z.literal(i.contactId) }), await call('ambassadors_sms_grant_consent', {
+        p_org: p.orgId, p_actor: p.actorId, p_contact: i.contactId, p_seconds: i.expiresInSeconds, p_key: i.idempotencyKey,
+      }));
+    },
+    async revokeConsent(input: unknown): Promise<CustomerSmsRevocationReceipt> {
+      const p = actor();
+      const parsed = smsRevokeInput.safeParse(input);
+      if (!parsed.success) invalid();
+      const i = parsed.data;
+      return decode(smsRevokeReceipt.extend({ id: z.literal(i.consentId) }), await call('ambassadors_sms_revoke_consent', {
+        p_org: p.orgId, p_actor: p.actorId, p_consent: i.consentId, p_key: i.idempotencyKey,
+      }));
+    },
+    async getReceipt(id: string): Promise<CustomerSmsPreferences['latestReceipt']> {
+      const p = actor();
+      if (!z.uuid().safeParse(id).success) invalid();
+      return decode(smsReceiptSchema, await call('ambassadors_sms_get_receipt', { p_org: p.orgId, p_actor: p.actorId, p_id: id }));
+    },
+  };
+}
+
 /** Supply only to the signature-verified webhook processor, never a first-party request body. */
-export function createSmsWebhookRepository(options: { enabled?: boolean; rpc: SmsRpc; accountSid: string; messagingServiceSid: string }): SmsWebhookStore | null {
-  if (process.env.NODE_ENV !== 'test' || options.enabled !== true) return null;
+export function createSmsWebhookRepository(options: { enabled?: boolean; allowProduction?: boolean; rpc: SmsRpc; accountSid: string; messagingServiceSid: string }): SmsWebhookStore | null {
+  if (options.enabled !== true || (process.env.NODE_ENV !== 'test' && options.allowProduction !== true)) return null;
   if (!/^AC[0-9a-fA-F]{32}$/.test(options.accountSid) || !/^MG[0-9a-fA-F]{32}$/.test(options.messagingServiceSid)) invalid();
   const call = transport(options.rpc);
   return {

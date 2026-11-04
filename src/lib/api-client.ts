@@ -11,6 +11,12 @@ import type {
   RecommendationSet,
   Result,
 } from '../contracts';
+import type {
+  SourcePageQuery,
+  StockSourcePageQuery,
+  ZapierCatalogSourcePage,
+  ZapierStockSourcePage,
+} from '../contracts/source-pages';
 
 export type DataMode = 'seeded' | 'live_demo' | 'unknown';
 export type DemoPersona = 'maya' | 'jordan' | 'priya' | 'operator_demo' | 'manager_demo';
@@ -67,7 +73,7 @@ export const advanceBrowserSessionRevision = () => ++browserSessionRevision;
 let demoSessionGeneration = 0;
 const localSessionErrors = new Set(['Select a local demo persona first.', 'Invalid demo session.', 'Invalid or expired demo session.']);
 
-async function request<T>(path: string, input?: unknown, method?: 'POST' | 'PUT', signal?: AbortSignal): Promise<ApiResponse<T>> {
+export async function request<T>(path: string, input?: unknown, method?: 'POST' | 'PUT', signal?: AbortSignal): Promise<ApiResponse<T>> {
   const sessionGeneration = demoSessionGeneration;
   const hostedRevision = browserSessionRevision;
   let response: Response;
@@ -144,7 +150,15 @@ export async function selectDemoPersona(persona: DemoPersona) {
   demoSessionGeneration++;
   return result;
 }
+export const getCustomerDirectory = (query = '') => request<{ customers: Customer[]; hasMore: boolean }>('/customer-directory?q=' + encodeURIComponent(query));
 export const getCustomers = () => request<Customer[]>('/customers');
+export function getCustomersPage(input: { q?: string; cursor?: string; limit?: number } = {}, signal?: AbortSignal) {
+  const query = new URLSearchParams();
+  if (input.q) query.set('q', input.q);
+  if (input.cursor) query.set('cursor', input.cursor);
+  query.set('limit', String(input.limit ?? 20));
+  return request<{ items: Customer[]; total: number; nextCursor: string | null; limit: number }>('/customers/page?' + query, undefined, undefined, signal);
+}
 export const getCustomer = (id: string) => request<Customer>('/customers/' + encodeURIComponent(id));
 export const createQueuedCampaign = (input: { name: string; customerIds: string[]; idempotencyKey: string }, expectedActorId: 'operator_demo' | 'manager_demo') => request<import('../contracts').QueuedCampaignReceipt>('/queued-campaigns', { ...input, expectedActorId });
 export const getQueuedCampaigns = () => request<import('../contracts').QueuedCampaignList>('/queued-campaigns');
@@ -206,10 +220,85 @@ export async function getZapierStockSource() {
   if (!Array.isArray(result.data.rows) || !Array.isArray(result.data.receipts)) throw new ApiError('INVALID_RESPONSE', 'The stock source returned an unreadable snapshot.');
   return result;
 }
+function sourcePageQuery(input: SourcePageQuery = {}): string {
+  const query = new URLSearchParams();
+  const q = input.q?.trim();
+  if (q) query.set('q', q);
+  if (input.cursor) query.set('cursor', input.cursor);
+  query.set('limit', String(input.limit ?? 20));
+  return query.toString();
+}
+function hasExactFields(value: unknown, fields: string[]): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  return keys.length === fields.length && keys.every(key => fields.includes(key));
+}
+function isSourcePageBase(value: unknown): value is { enabled: boolean; configured: boolean; endpoint: string; revisionEndpointTemplate: string; total: number; limit: number; nextCursor: string | null; receipts: unknown[] } {
+  if (!value || typeof value !== 'object') return false;
+  const page = value as Record<string, unknown>;
+  return typeof page.enabled === 'boolean'
+    && typeof page.configured === 'boolean'
+    && typeof page.endpoint === 'string'
+    && typeof page.revisionEndpointTemplate === 'string'
+    && Number.isSafeInteger(page.total) && (page.total as number) >= 0
+    && Number.isSafeInteger(page.limit) && (page.limit as number) >= 1 && (page.limit as number) <= 50
+    && (page.nextCursor === null || typeof page.nextCursor === 'string' && page.nextCursor.length > 0 && page.nextCursor.length <= 4096)
+    && Array.isArray(page.receipts) && page.receipts.length <= 20;
+}
+function isCatalogSourcePage(value: unknown): value is ZapierCatalogSourcePage {
+  if (!isSourcePageBase(value)) return false;
+  if (!hasExactFields(value, ['enabled', 'configured', 'endpoint', 'revisionEndpointTemplate', 'products', 'total', 'limit', 'nextCursor', 'receipts'])) return false;
+  const page = value as ZapierCatalogSourcePage;
+  if (!Array.isArray(page.products) || page.products.length > page.limit || page.products.length > page.total) return false;
+  if (!page.products.every(entry => {
+    if (!entry || typeof entry !== 'object' || !entry.product || typeof entry.product !== 'object') return false;
+    const product = entry.product as Record<string, unknown>;
+    return typeof product.id === 'string' && typeof product.name === 'string'
+      && typeof product.category === 'string' && typeof product.color === 'string' && Array.isArray(product.tags)
+      && Number.isSafeInteger(product.priceCents) && (product.priceCents as number) > 0 && typeof product.isSale === 'boolean'
+      && Number.isSafeInteger(entry.revision) && entry.revision >= 0
+      && (entry.lastSourceAt === null || typeof entry.lastSourceAt === 'string');
+  })) return false;
+  return new Set(page.products.map(entry => entry.product.id)).size === page.products.length;
+}
+function isStockSourcePage(value: unknown): value is ZapierStockSourcePage {
+  if (!isSourcePageBase(value)) return false;
+  if (!hasExactFields(value, ['enabled', 'configured', 'endpoint', 'revisionEndpointTemplate', 'rows', 'total', 'limit', 'nextCursor', 'receipts'])) return false;
+  const page = value as ZapierStockSourcePage;
+  if (!Array.isArray(page.rows) || page.rows.length > page.limit || page.rows.length > page.total) return false;
+  if (!page.rows.every(row => Boolean(row && typeof row === 'object' && typeof row.productId === 'string' && typeof row.productName === 'string'
+    && (row.locationId === 'ONLINE' || row.locationId === 'SF-STORE')
+    && Number.isSafeInteger(row.quantity) && row.quantity >= 0
+    && Number.isSafeInteger(row.revision) && row.revision >= 0
+    && (row.lastSourceAt === null || typeof row.lastSourceAt === 'string')))) return false;
+  return new Set(page.rows.map(row => rowKeyForValidation(row))).size === page.rows.length;
+}
+function rowKeyForValidation(row: { productId: string; locationId: string }): string {
+  return row.productId + '\u0000' + row.locationId;
+}
+export async function getZapierCatalogSourcePage(input: SourcePageQuery = {}, signal?: AbortSignal) {
+  const result = await request<ZapierCatalogSourcePage>('/catalog-source/page?' + sourcePageQuery(input), undefined, undefined, signal);
+  if (!isCatalogSourcePage(result.data)) throw new ApiError('INVALID_RESPONSE', 'The paged catalog source returned an unreadable snapshot.');
+  return result;
+}
+export async function getZapierStockSourcePage(input: StockSourcePageQuery = {}, signal?: AbortSignal) {
+  const query = new URLSearchParams(sourcePageQuery(input));
+  if (input.location && input.location !== 'all') query.set('location', input.location);
+  if (input.outOfStock) query.set('outOfStock', 'true');
+  const result = await request<ZapierStockSourcePage>('/stock-source/page?' + query, undefined, undefined, signal);
+  if (!isStockSourcePage(result.data)) throw new ApiError('INVALID_RESPONSE', 'The paged stock source returned an unreadable snapshot.');
+  return result;
+}
 export const getCatalog = () => request<Product[]>('/catalog');
 export const getDashboard = () => request<DashboardMetrics>('/dashboard');
 export const getRelationshipOutcomes = () => request<import('../contracts').RelationshipOutcomes>('/outcomes');
 export const getCases = () => request<HumanCase[]>('/cases');
+export function getCasesPage(input: { q?: string; status?: 'pending' | 'in_progress' | 'resolved' | 'open'; customerId?: string; id?: string; cursor?: string; limit?: number } = {}, signal?: AbortSignal) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(input)) if (value !== undefined && value !== '') query.set(key, String(value));
+  query.set('limit', String(input.limit ?? 20));
+  return request<import('../contracts/pagination').Page<HumanCase>>('/cases/page?' + query, undefined, undefined, signal);
+}
 export async function getCasePurchaseApproval(caseId: string, signal?: AbortSignal) {
   const result = await request<import('../contracts').FulfillmentApproval>('/cases/' + encodeURIComponent(caseId) + '/purchase-approval', undefined, undefined, signal);
   if (result.data.caseId !== caseId) throw new ApiError('INVALID_RESPONSE', 'The approval status did not match this fulfillment case.');
@@ -217,6 +306,12 @@ export async function getCasePurchaseApproval(caseId: string, signal?: AbortSign
 }
 export const getRun = (id: string) => request<AgentRun>('/runs/' + encodeURIComponent(id));
 export const getPlaybooks = () => request<Playbook[]>('/playbooks');
+export function getPlaybooksPage(input: { status?: 'proposed' | 'approved' | 'rejected'; sourceCaseId?: string; cursor?: string; limit?: number } = {}, signal?: AbortSignal) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(input)) if (value !== undefined && value !== '') query.set(key, String(value));
+  query.set('limit', String(input.limit ?? 20));
+  return request<import('../contracts/pagination').Page<Playbook>>('/playbooks/page?' + query, undefined, undefined, signal);
+}
 
 export const previewCampaign = (input: { campaignId: string; customerId: string }) =>
   request<RecommendationSet>('/campaigns/preview', input);
@@ -411,7 +506,12 @@ export async function submitKnowledge(command: KnowledgeCommand) {
   if (!Number.isSafeInteger(result.data.workspace.head.version) || result.data.workspace.head.version < receipt.headVersion) throw new ApiError('INVALID_RESPONSE', 'The knowledge detail is older than its receipt.');
   return result;
 }
-export const getSkincareOverview = () => request<import('../contracts').SkincareOverview>('/demo/skincare/overview');
+export const getSkincareOverview = (options: import('../contracts/skincare-overview').SkincareOverviewOptions = {}) => {
+  const params = new URLSearchParams();
+  options.customerIds?.forEach(id => params.append('customerId', id));
+  if (options.includePreviews === false) params.set('includePreviews', 'false');
+  return request<import('../contracts/skincare-overview').BoundedSkincareOverview>('/demo/skincare/overview' + (params.size ? '?' + params.toString() : ''));
+};
 export const getSkincareContext = (customerId?: string) => request<import('../contracts').SkincareContext>('/demo/skincare/context' + (customerId ? '?customerId=' + encodeURIComponent(customerId) : ''));
 export const getCustomerRecommendationPreview = (id: string) => request<import('../contracts').CustomerRecommendationPreview>('/customers/' + encodeURIComponent(id) + '/recommendation-preview');
 export async function getCustomerRecommendationFeedback(customerId: string) {
@@ -434,6 +534,56 @@ export const createCustomerContext = (input: import('../contracts').CustomerCont
 export const updateCustomerContext = (id: string, input: import('../contracts').CustomerContextInput & { expectedRevision: number }) => request<import('../contracts').CustomerContextView>('/customers/' + encodeURIComponent(id) + '/context', input, 'PUT');
 
 export const getWorkflowWorkspace = () => request<import('../contracts').WorkflowWorkspace>('/workflows');
+function isTeamAccessMember(value: unknown): value is import('../contracts/team-access').TeamAccessMember {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const member = value as Record<string, unknown>;
+  const fields = Object.keys(member);
+  if (fields.length !== 6 || fields.some(field => !['actorId', 'role', 'enabled', 'version', 'createdAt', 'disabledAt'].includes(field))) return false;
+  return (member.actorId === 'operator_demo' && member.role === 'operator'
+    || member.actorId === 'manager_demo' && member.role === 'manager')
+    && typeof member.enabled === 'boolean'
+    && Number.isSafeInteger(member.version) && (member.version as number) >= 1
+    && typeof member.createdAt === 'string' && Number.isFinite(Date.parse(member.createdAt))
+    && (member.disabledAt === null || typeof member.disabledAt === 'string' && Number.isFinite(Date.parse(member.disabledAt)));
+}
+
+function isTeamAccessRoster(value: unknown): value is import('../contracts/team-access').TeamAccessRoster {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const roster = value as Record<string, unknown>;
+  const fields = Object.keys(roster);
+  if (fields.length !== 4 || fields.some(field => !['asOf', 'items', 'scope', 'mode'].includes(field))) return false;
+  if (roster.scope !== 'single_workspace' || roster.mode !== 'hosted'
+    || typeof roster.asOf !== 'string' || !Number.isFinite(Date.parse(roster.asOf))
+    || !Array.isArray(roster.items) || roster.items.length > 2 || !roster.items.every(isTeamAccessMember)) return false;
+  return new Set(roster.items.map(item => item.actorId)).size === roster.items.length;
+}
+
+export async function getTeamAccess(signal?: AbortSignal) {
+  const result = await request<import('../contracts/team-access').TeamAccessRoster>('/team/access', undefined, undefined, signal);
+  if (!isTeamAccessRoster(result.data)) throw new ApiError('INVALID_RESPONSE', 'The team access roster could not be verified.');
+  return result;
+}
+
+export async function disableTeamAccess(input: import('../contracts/team-access').DisableTeamAccessInput, signal?: AbortSignal) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)
+    || Object.keys(input).length !== 3 || Object.keys(input).some(field => !['actorId', 'expectedVersion', 'idempotencyKey'].includes(field))
+    || input.actorId !== 'operator_demo' || !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1
+    || typeof input.idempotencyKey !== 'string' || input.idempotencyKey.length < 8 || input.idempotencyKey.length > 160 || input.idempotencyKey !== input.idempotencyKey.trim()) {
+    throw new ApiError('INVALID_INPUT', 'The team access request is invalid.');
+  }
+  const result = await request<import('../contracts/team-access').DisableTeamAccessReceipt>('/team/access/disable', input, undefined, signal);
+  const receipt = result.data;
+  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) throw new ApiError('INVALID_RESPONSE', 'The team access receipt could not be verified.');
+  const fields = Object.keys(receipt as Record<string, unknown>);
+  if (fields.length !== 7 || fields.some(field => !['id', 'actorId', 'enabled', 'version', 'disabledAt', 'disabledBy', 'replayed'].includes(field))) throw new ApiError('INVALID_RESPONSE', 'The team access receipt could not be verified.');
+  if (typeof receipt.id !== 'string' || !receipt.id.trim() || receipt.actorId !== input.actorId
+    || receipt.enabled !== false || !Number.isSafeInteger(receipt.version) || receipt.version !== input.expectedVersion + 1
+    || typeof receipt.disabledAt !== 'string' || !Number.isFinite(Date.parse(receipt.disabledAt))
+    || receipt.disabledBy !== 'manager_demo' || typeof receipt.replayed !== 'boolean') {
+    throw new ApiError('INVALID_RESPONSE', 'The team access receipt could not be verified.');
+  }
+  return result;
+}
 export const keepWorkflowProposalPaused = (id: import('../contracts').WorkflowId, input: { expectedRevision: number; idempotencyKey: string }) => request<import('../contracts').WorkflowProposalDecision>('/workflows/' + encodeURIComponent(id) + '/proposal-decisions', input);
 export const activateWorkflowProposal = (id: import('../contracts').WorkflowId, input: { expectedRevision: number; idempotencyKey: string }) => request<import('../contracts').WorkflowProposalActivationCommand>('/workflows/' + encodeURIComponent(id) + '/proposal-activations', input);
 export const getWorkflowProposalActivationOutcome = (id: import('../contracts').WorkflowId, input: { expectedRevision: number; idempotencyKey: string }) => request<{ command: import('../contracts').WorkflowProposalActivationCommand | null }>('/workflows/' + encodeURIComponent(id) + '/proposal-activations/outcome?expectedRevision=' + input.expectedRevision + '&idempotencyKey=' + encodeURIComponent(input.idempotencyKey));

@@ -96,7 +96,21 @@ assert.equal(playbook?.status, 'proposed');
 await api(`/playbooks/${playbook.id}/approve`, { approverId: 'operator_demo', decision: 'approve', notes: 'Operator cannot approve their own proposed workflow.', idempotencyKey: `${keys}-bypass` }, 'UNAUTHORIZED');
 await persona('manager_demo');
 const review = { approverId: 'manager_demo', decision: 'approve', notes: 'Approved only for existing reserve stock, within the fixed limit and with fresh customer consent.', idempotencyKey: `${keys}-approve` };
-await api(`/playbooks/${playbook.id}/approve`, review);
+const stagedPlaybook = await api(`/playbooks/${playbook.id}/approve`, review);
+assert.equal(stagedPlaybook.status, 'approved');
+assert.equal(stagedPlaybook.enabled, false);
+const rolloutDetail = await api(`/playbooks/${playbook.id}/version/page?limit=20`);
+assert.equal(rolloutDetail.playbook.id, playbook.id);
+assert.equal(rolloutDetail.rollout.state, 'staged');
+assert.equal(rolloutDetail.rollout.policyDigest, rolloutDetail.policyDigest);
+const activation = await api(`/playbooks/${playbook.id}/rollout`, {
+  action: 'activate', expectedActorId: 'manager_demo', expectedVersion: rolloutDetail.rollout.version,
+  policyDigest: rolloutDetail.policyDigest, idempotencyKey: `${keys}-activate`,
+});
+assert.equal(activation.action, 'activate');
+assert.equal(activation.rollout.state, 'active');
+const activePlaybook = (await api('/playbooks')).find(item => item.id === playbook.id);
+assert.equal(activePlaybook?.enabled, true);
 
 await persona(secondaryVip);
 const secondApproval = await consent(secondaryVip, drop, 'consent-second');

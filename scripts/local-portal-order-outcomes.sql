@@ -16,7 +16,7 @@ revoke all on ambassadors_local_portal_orders.closures from public,anon,authenti
 grant select,insert on ambassadors_local_portal_orders.closures to service_role;
 create or replace function public.ambassadors_local_portal_order_outcome(p_org text,p_customer text,p_product text,p_key text)
 returns jsonb language plpgsql stable security invoker set search_path=pg_catalog as $$
-declare s jsonb;m jsonb;o jsonb;r jsonb;a jsonb;d jsonb;original jsonb;recorded text;v_receipt jsonb:=null;v_closure ambassadors_local_portal_orders.closures%rowtype;
+declare s jsonb;m jsonb;o jsonb;r jsonb;a jsonb;d jsonb;original jsonb;recorded text;v_receipt jsonb:=null;v_original_completed_at timestamptz;v_canonical_completed_at timestamptz;v_action_created_at timestamptz;v_order_requested_at timestamptz;v_closure ambassadors_local_portal_orders.closures%rowtype;
 begin
  if p_org is distinct from 'northline' then raise exception 'UNAUTHORIZED';end if;
  if p_customer is null or length(p_customer) not between 1 and 120 or p_product is null or length(p_product) not between 1 and 120
@@ -71,12 +71,30 @@ begin
    or d->>'kind' not in ('simulated_order','simulated_store_fulfillment') or d->>'productId' is distinct from p_product
    or d->'totalCents' is distinct from o->'total_cents' or d->'simulated' is distinct from 'true'::jsonb
    or d->>'status' is distinct from 'completed' or d->>'completedAt' is null
-   or (d->>'completedAt')::timestamptz is distinct from (a->>'created_at')::timestamptz then raise exception 'INTERNAL_ERROR';end if;
+   or d->>'completedAt' !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
+   or a->>'created_at' !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
+   or o->>'created_at' !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
+   or (recorded='completed' and (jsonb_typeof(original->'receipt') is distinct from 'object'
+    or original#>>'{receipt,completedAt}' is null
+    or original#>>'{receipt,completedAt}' !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$')) then raise exception 'INTERNAL_ERROR';end if;
+  begin
+   v_original_completed_at:=(original#>>'{receipt,completedAt}')::timestamptz;
+   v_canonical_completed_at:=(d->>'completedAt')::timestamptz;
+   v_action_created_at:=(a->>'created_at')::timestamptz;
+   v_order_requested_at:=(o->>'created_at')::timestamptz;
+  exception when others then raise exception 'INTERNAL_ERROR';
+  end;
+  if v_canonical_completed_at is null or v_action_created_at is null or v_order_requested_at is null
+   or not isfinite(v_canonical_completed_at) or not isfinite(v_action_created_at) or not isfinite(v_order_requested_at)
+   or v_canonical_completed_at is distinct from v_action_created_at
+   or (recorded='completed' and (v_original_completed_at is null or not isfinite(v_original_completed_at)
+    or v_original_completed_at>v_canonical_completed_at or v_original_completed_at<v_order_requested_at
+    or ((original->'receipt') - 'completedAt'::text) is distinct from (d - 'completedAt'::text))) then raise exception 'INTERNAL_ERROR';end if;
   v_receipt:=jsonb_build_object('id',d->'id','runId',d->'runId','kind',d->'kind','completedAt',d->'completedAt',
    'simulated',true,'totalCents',d->'totalCents','status',d->'status','productId',d->'productId');
  elsif jsonb_array_length(s->'receipts')<>0 or r->>'receipt_id' is not null then raise exception 'INTERNAL_ERROR';end if;
  if recorded='completed' then
-  if v_receipt is null or original->'receipt' is distinct from d or original#>>'{run,receiptId}' is distinct from r->>'receipt_id' then raise exception 'INTERNAL_ERROR';end if;
+  if v_receipt is null or ((original->'receipt') - 'completedAt'::text) is distinct from (d - 'completedAt'::text) or original#>>'{run,receiptId}' is distinct from r->>'receipt_id' then raise exception 'INTERNAL_ERROR';end if;
  elsif nullif(original->'receipt','null'::jsonb) is not null or original#>>'{run,receiptId}' is not null then raise exception 'INTERNAL_ERROR';end if;
  return jsonb_build_object('customerId',p_customer,'productId',p_product,'orderKey',p_key,'checkedAt',statement_timestamp(),'recordedState',recorded,'closure',null,
   'current',jsonb_build_object('orderId',o->'id','runId',r->'id','state',r->'state','totalCents',o->'total_cents','receipt',v_receipt));

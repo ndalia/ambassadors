@@ -4,7 +4,7 @@ import type { CustomerTaskReasoning, OpenAIReasoningResult } from '../../contrac
 import type { Principal } from '../auth';
 import { rpc, ORG_ID } from '../db';
 import { AppError } from '../errors';
-import { getCatalogWithStock, getCustomer } from '../repositories/reads';
+import { getCatalogWithStockByIds, getCustomer } from '../repositories/reads';
 import { getBrain, getTask } from './customer-agent';
 import { effectiveRecommendationPreferences } from './recommendation-personalization';
 import { generateOpenAIReasoning, type OpenAIReasoningInput } from './openai-reasoning';
@@ -52,10 +52,10 @@ async function context(principal: Principal, taskId: string) {
 
 async function reasoningInput(principal: Principal, taskId: string) {
   const { task, brain } = await context(principal, taskId);
-  const [customer, inventory, savedContext] = await Promise.all([getCustomer(task.customerId), getCatalogWithStock(),
+  const proposals = task.checkpoint!.proposals!.proposals.slice(0, 5);
+  const [customer, inventory, savedContext] = await Promise.all([getCustomer(task.customerId), getCatalogWithStockByIds(proposals.map(proposal => proposal.productId)),
     rpc<{ notes: string }>('ambassadors_local_context_get', { p_org: ORG_ID, p_actor: principal.actorId, p_customer: task.customerId })]);
   if (!customer?.consented) throw new AppError('UNAUTHORIZED', 'The customer profile is unavailable.');
-  const proposals = task.checkpoint!.proposals!.proposals.slice(0, 5);
   if (!proposals.length) throw new AppError('NOT_FOUND', 'No eligible recommendation is available.');
   const candidates = proposals.map(proposal => {
     const item = inventory.find(row => row.product.id === proposal.productId);

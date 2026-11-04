@@ -2,13 +2,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { userInfo, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { once } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
 import { composeLocalCheckoutInstall } from './local-checkout-install.mjs';
+import { managedMigrations } from './hosted-compatibility-fixture.mjs';
 
 const database = 'ambassadors_relationship_agent_test';
 assert.deepEqual(process.argv.slice(2), ['--confirm-disposable-db', database],
@@ -84,9 +85,8 @@ function grounded(w, justCreated = false) {
   if ('revision' in source) assert.equal(p.source.revision, source.revision);
 }
 function install() {
-  sql('create schema auth;create table auth.users(id uuid primary key);create table auth.sessions(id uuid primary key,user_id uuid references auth.users(id));'
-    + readdirSync(`${root}/supabase/migrations`).filter(x => x.endsWith('.sql')).sort()
-      .map(x => readFileSync(`${root}/supabase/migrations/${x}`, 'utf8')).join('\n'));
+  sql('create schema auth;create table auth.users(id uuid primary key,email text);create table auth.sessions(id uuid primary key,user_id uuid references auth.users(id),not_after timestamptz);');
+  for (const migration of managedMigrations(root)) sql(`begin;\n${migration.body}\ncommit;`);
   sql(readFileSync(`${root}/scripts/seed.sql`, 'utf8'));
   const boot = readFileSync(`${root}/scripts/start-local-demo.mjs`, 'utf8');
   const installers = [...boot.matchAll(/install\(readFileSync\(`\$\{root\}\/scripts\/(local-[^`]+\.sql)`, 'utf8'\)\);|install\(composeLocalCheckoutInstall\(root\)\);/g)]

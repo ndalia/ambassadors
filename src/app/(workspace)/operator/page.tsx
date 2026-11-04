@@ -6,11 +6,15 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowRight, ClipboardCheck, Pencil } from 'lucide-react';
 import { PageTitle } from '@/components/PageTitle';
 import { useDemoSession } from '@/components/DemoSessionProvider';
-import { ApiError, createIdempotencyKey, errorMessage, getCasePurchaseApproval, getCatalog, getCases, getCustomer, getCustomers, getPlaybooks, getRun, isStaffPersona, notifyWorkflowChanged, resolveCase, type DataMode } from '@/lib/api-client';
-import { eventTone, filterCases, type CaseFilter } from '@/lib/client/operator-view';
+import { ApiError, createIdempotencyKey, errorMessage, getCasePurchaseApproval, getCatalog, getCases, getCasesPage, getCustomer, getCustomers, getPlaybooks, getPlaybooksPage, isStaffPersona, notifyWorkflowChanged, resolveCase, type DataMode } from '@/lib/api-client';
+import { getRunEventsPage, getRunSummary } from '@/lib/client/run-history';
+import { filterCases, type CaseFilter } from '@/lib/client/operator-view';
 import { formatCode } from '@/lib/client/dashboard-format';
 import { fulfillmentBlockedReason } from '@/lib/client/fulfillment-approval';
-import type { AgentRun, Customer, FulfillmentApproval, HumanCase, Playbook, Product } from '@/contracts';
+import type { AgentEvent, Customer, FulfillmentApproval, HumanCase, Playbook, Product } from '@/contracts';
+import type { RunSummary } from '@/contracts/run-history';
+import { RunEventTimeline } from '@/components/RunEventTimeline';
+import { CaseWorkPanel } from '@/components/CaseWorkPanel';
 
 function CasePurchaseApproval({ caseId, customerId, onReady, onClosed }: { caseId: string; customerId: string; onReady: (caseId: string, ready: boolean) => void; onClosed: (caseId: string) => void }) {
   const { authMode } = useDemoSession();
@@ -72,13 +76,17 @@ function OperatorEntry() {
 }
 
 function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
-  const { persona } = useDemoSession();
+  const { persona, authMode } = useDemoSession();
   const [cases, setCases] = useState<HumanCase[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [playbooks, setPlaybooks] = useState<Playbook[]>([]);
   const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
-  const [run, setRun] = useState<AgentRun | null>(null);
+  const [runSummary, setRunSummary] = useState<RunSummary | null>(null);
+  const [runEvents, setRunEvents] = useState<AgentEvent[]>([]);
+  const [runEventTotal, setRunEventTotal] = useState(0);
+  const [runEventNextCursor, setRunEventNextCursor] = useState<string | null>(null);
+  const [runEventsLoading, setRunEventsLoading] = useState(false);
   const [dataMode, setDataMode] = useState<DataMode>('unknown');
   const [loading, setLoading] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -87,6 +95,14 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
   const [evidence, setEvidence] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<CaseFilter>('open');
+  const [search, setSearch] = useState('');
+  const [casePage, setCasePage] = useState(0);
+  const [caseCursor, setCaseCursor] = useState<string | undefined>();
+  const [caseCursorStack, setCaseCursorStack] = useState<(string | undefined)[]>([]);
+  const [caseNextCursor, setCaseNextCursor] = useState<string | null>(null);
+  const [openTotal, setOpenTotal] = useState(0);
+  const [resolvedTotal, setResolvedTotal] = useState(0);
+  const [allTotal, setAllTotal] = useState(0);
   const [reviewing, setReviewing] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [targetNotice, setTargetNotice] = useState<string | null>(null);
@@ -94,17 +110,24 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
   const selectedCaseRef = useRef(selectedCaseId); selectedCaseRef.current = selectedCaseId;
   const approvalChanged = useCallback((caseId: string, ready: boolean) => { if (selectedCaseRef.current === caseId) setApprovalReadiness({ caseId, ready }); }, []);
   const requestedHandled = useRef(false);
+  const requestedTarget = useRef<HumanCase | null>(null);
   const activeQueue = useRef(false);
   const queueSequence = useRef(0);
+  const runHistorySequence = useRef(0);
+  const runHistoryController = useRef<AbortController | null>(null);
   const resolutionKeys = useRef(new Map<string, { signature: string; key: string }>());
 
   const refreshQueue = useCallback(async () => {
-    if (persona !== 'operator_demo') {
+    if (!isStaffPersona(persona)) {
       setCases([]);
       setCustomers([]);
       setProducts([]);
       setPlaybooks([]);
-      setRun(null);
+      setRunSummary(null);
+      setRunEvents([]);
+      setRunEventTotal(0);
+      setRunEventNextCursor(null);
+      setRunEventsLoading(false);
       setLoading(false);
       return;
     }
@@ -112,11 +135,59 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
     setError(null);
     const request = ++queueSequence.current;
     try {
+      if (authMode === 'supabase') {
+        const status = filter === 'all' ? undefined : filter === 'resolved' ? 'resolved' as const : 'open' as const;
+        const pageResultPromise = getCasesPage({ q: search.trim() || undefined, status, cursor: caseCursor, limit: 20 });
+        const countsPromise = Promise.all([
+          getCasesPage({ q: search.trim() || undefined, status: 'pending', limit: 1 }),
+          getCasesPage({ q: search.trim() || undefined, status: 'in_progress', limit: 1 }),
+          getCasesPage({ q: search.trim() || undefined, status: 'resolved', limit: 1 }),
+          getCasesPage({ q: search.trim() || undefined, limit: 1 }),
+        ]);
+        const preserveTarget = Boolean(requestedCaseId && (!requestedHandled.current || requestedTarget.current));
+        const exactPromise = preserveTarget && requestedCaseId ? getCasesPage({ id: requestedCaseId, limit: 1 }) : Promise.resolve(null);
+        const [caseResult, counts, exact, productResult] = await Promise.all([pageResultPromise, countsPromise, exactPromise, getCatalog()]);
+        if (!activeQueue.current || request !== queueSequence.current) return;
+        const target = exact?.data.items[0];
+        const pageItems = target && !caseResult.data.items.some(item => item.id === target.id) ? [target, ...caseResult.data.items] : caseResult.data.items;
+        const customerResults = await Promise.all([...new Set(pageItems.map(item => item.customerId))].map(id => getCustomer(id).catch(() => null)));
+        if (!activeQueue.current || request !== queueSequence.current) return;
+        if (preserveTarget) requestedTarget.current = target ?? null;
+        setCases(pageItems);
+        setCustomers(customerResults.flatMap(result => result ? [result.data] : []));
+        setProducts(productResult.data);
+        setPlaybooks([]);
+        setDataMode(caseResult.dataMode);
+        setCaseNextCursor(caseResult.data.nextCursor);
+        setOpenTotal(counts[0].data.total + counts[1].data.total);
+        setResolvedTotal(counts[2].data.total);
+        setAllTotal(counts[3].data.total);
+        if (target && requestedCaseId && !requestedHandled.current) {
+          requestedHandled.current = true;
+          requestedTarget.current = target;
+          setSelectedCaseId(target.id);
+          setFilter(target.state === 'resolved' ? 'resolved' : 'open');
+          setTargetNotice(null);
+        } else if (requestedCaseId && !requestedHandled.current) {
+          requestedHandled.current = true;
+          setSelectedCaseId(null);
+          setTargetNotice('That fulfillment case was not found. Choose a case from the inbox.');
+        } else if (preserveTarget && !target) {
+          setSelectedCaseId(null);
+          setTargetNotice('That fulfillment case is no longer available. Choose a case from the inbox.');
+        } else {
+          if (preserveTarget && target?.state === 'resolved' && filter === 'open') setFilter('resolved');
+          const preservedTarget = requestedTarget.current;
+          const shouldPreserveTarget = Boolean(preservedTarget && requestedCaseId && !caseCursor && !search.trim()
+            && !pageItems.some(item => item.id === preservedTarget.id));
+          const visibleItems = shouldPreserveTarget ? [preservedTarget!, ...pageItems] : pageItems;
+          if (shouldPreserveTarget) setCases(visibleItems);
+          setSelectedCaseId(current => current && visibleItems.some(item => item.id === current) ? current : requestedCaseId && current === null ? null : (visibleItems[0]?.id ?? null));
+        }
+        return;
+      }
       const [caseResult, customerResult, productResult, playbookResult] = await Promise.all([
-        getCases(),
-        getCustomers(),
-        getCatalog(),
-        getPlaybooks(),
+        getCases(), getCustomers(), getCatalog(), getPlaybooks(),
       ]);
       if (!activeQueue.current || request !== queueSequence.current) return;
       setCases(caseResult.data);
@@ -138,7 +209,7 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
     } finally {
       if (activeQueue.current && request === queueSequence.current) setLoading(false);
     }
-  }, [persona, requestedCaseId]);
+  }, [authMode, caseCursor, filter, persona, requestedCaseId, search]);
   const approvalCaseClosed = useCallback((caseId: string) => { if (activeQueue.current && selectedCaseRef.current === caseId) void refreshQueue(); }, [refreshQueue]);
 
   useEffect(() => {
@@ -153,20 +224,87 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
   const casePlaybooks = selectedCase ? playbooks.filter((item) => item.sourceCaseId === selectedCase.id) : [];
 
   useEffect(() => {
+    if (authMode !== 'supabase' || !selectedCase) return;
+    const controller = new AbortController();
+    let active = true;
+    const selectedId = selectedCase.id;
+    getCustomer(selectedCase.customerId).then(result => {
+      if (active && activeQueue.current && selectedCaseRef.current === selectedId) setCustomers(current => current.some(item => item.id === result.data.id) ? current : [...current, result.data]);
+    }).catch(() => {});
+    getPlaybooksPage({ sourceCaseId: selectedCase.id, limit: 20 }, controller.signal).then(result => {
+      if (active && activeQueue.current && selectedCaseRef.current === selectedId && !controller.signal.aborted) setPlaybooks(result.data.items);
+    }).catch(() => {});
+    return () => { active = false; controller.abort(); };
+  }, [authMode, selectedCase?.customerId, selectedCase?.id]);
+
+  const loadRunHistory = useCallback(async (caseId: string, runId: string, customerId: string, cursor?: string) => {
+    runHistoryController.current?.abort();
+    const controller = new AbortController();
+    runHistoryController.current = controller;
+    const request = ++runHistorySequence.current;
+    const append = Boolean(cursor);
+    if (append) setRunEventsLoading(true);
+    else {
+      setDetailLoading(true);
+      setDetailError(null);
+      setRunSummary(null);
+      setRunEvents([]);
+      setRunEventTotal(0);
+      setRunEventNextCursor(null);
+    }
+    const current = () => activeQueue.current && selectedCaseRef.current === caseId && request === runHistorySequence.current && !controller.signal.aborted;
+    try {
+      if (append) {
+        const page = await getRunEventsPage(runId, { cursor, limit: 20 }, controller.signal);
+        if (!current()) return;
+        setRunEvents(events => [...events, ...page.data.items]);
+        setRunEventTotal(page.data.total);
+        setRunEventNextCursor(page.data.nextCursor);
+      } else {
+        const [summary, page] = await Promise.all([getRunSummary(runId, controller.signal), getRunEventsPage(runId, { limit: 20 }, controller.signal)]);
+        if (summary.data.customerId !== customerId) throw new ApiError('INVALID_RESPONSE', 'The run summary did not match this customer.');
+        if (!current()) return;
+        setRunSummary(summary.data);
+        setRunEvents(page.data.items);
+        setRunEventTotal(page.data.total);
+        setRunEventNextCursor(page.data.nextCursor);
+      }
+      if (current()) setDetailError(null);
+    } catch (reason) {
+      if (current()) setDetailError(errorMessage(reason));
+    } finally {
+      if (runHistoryController.current === controller) runHistoryController.current = null;
+      if (current()) {
+        if (append) setRunEventsLoading(false);
+        else setDetailLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
     setResolution('');
     setEvidence('');
     setReviewing(false);
     setDetailError(null);
-    setRun(null);
-    if (!selectedCase || dataMode !== 'live_demo') return;
-    let active = true;
-    setDetailLoading(true);
-    getRun(selectedCase.runId)
-      .then((response) => { if (active) setRun(response.data); })
-      .catch((reason) => { if (active) setDetailError(errorMessage(reason)); })
-      .finally(() => { if (active) setDetailLoading(false); });
-    return () => { active = false; };
-  }, [selectedCaseId, selectedCase?.runId, selectedCase?.state, dataMode]);
+    runHistoryController.current?.abort();
+    runHistorySequence.current++;
+    setRunSummary(null);
+    setRunEvents([]);
+    setRunEventTotal(0);
+    setRunEventNextCursor(null);
+    setRunEventsLoading(false);
+    if (!selectedCase || dataMode !== 'live_demo') {
+      setDetailLoading(false);
+      return;
+    }
+    void loadRunHistory(selectedCase.id, selectedCase.runId, selectedCase.customerId);
+    return () => { runHistoryController.current?.abort(); runHistorySequence.current++; };
+  }, [dataMode, loadRunHistory, selectedCase?.id, selectedCase?.runId, selectedCase?.state]);
+
+  const loadMoreRunHistory = useCallback(() => {
+    if (!selectedCase || !runSummary || !runEventNextCursor || runEventsLoading) return;
+    void loadRunHistory(selectedCase.id, runSummary.id, selectedCase.customerId, runEventNextCursor);
+  }, [loadRunHistory, runEventNextCursor, runEventsLoading, runSummary, selectedCase]);
 
   async function submitResolution(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -194,14 +332,14 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
       if (!activeQueue.current) return;
       setCases((current) => current.map((item) => item.id === response.data.id ? response.data : item));
       if (selectedCaseRef.current !== resolvingCaseId) { notifyWorkflowChanged(); return; }
-      const [runResult, playbookResult] = await Promise.all([
-        getRun(response.data.runId),
-        getPlaybooks(),
-      ]);
+      const playbookResult = authMode === 'supabase'
+        ? await getPlaybooksPage({ sourceCaseId: resolvingCaseId, limit: 20 })
+        : await getPlaybooks();
       if (!activeQueue.current) return;
       if (selectedCaseRef.current !== resolvingCaseId) { notifyWorkflowChanged(); return; }
-      setRun(runResult.data);
-      setPlaybooks(playbookResult.data);
+      await loadRunHistory(resolvingCaseId, response.data.runId, selectedCase.customerId);
+      if (!activeQueue.current || selectedCaseRef.current !== resolvingCaseId) { notifyWorkflowChanged(); return; }
+      setPlaybooks('items' in playbookResult.data ? playbookResult.data.items : playbookResult.data);
       setReviewing(false);
       setFilter('all');
       notifyWorkflowChanged();
@@ -213,9 +351,15 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
     }
   }
 
-  const visibleCases = filterCases(cases, filter);
-  const openCount = cases.filter((item) => item.state !== 'resolved').length;
-  const attempted = run?.events.filter((event) => event.type === 'tool_called' || event.type === 'tool_failed') ?? [];
+  const customerNames = new Map(customers.map(item => [item.id, item.name]));
+  const productNames = new Map(products.map(item => [item.id, item.name]));
+  const matchingCases = authMode === 'supabase' ? cases : filterCases(cases, filter).filter(item => [item.id, item.summary, item.failureCode, customerNames.get(item.customerId) ?? item.customerId].join(' ').toLowerCase().includes(search.toLowerCase()));
+  const page = authMode === 'supabase' ? caseCursorStack.length : Math.min(casePage, Math.max(0, Math.ceil(matchingCases.length / 20) - 1));
+  const visibleCases = authMode === 'supabase' ? matchingCases : matchingCases.slice(page * 20, page * 20 + 20);
+  const openCount = authMode === 'supabase' ? openTotal : cases.filter((item) => item.state !== 'resolved').length;
+  const resolvedCount = authMode === 'supabase' ? resolvedTotal : cases.length - openCount;
+  const displayedTotal = authMode === 'supabase' ? (filter === 'all' ? allTotal : filter === 'resolved' ? resolvedTotal : openTotal) : matchingCases.length;
+  const attempted = runEvents.filter((event) => event.type === 'tool_called' || event.type === 'tool_failed');
   const canResolve = dataMode === 'live_demo';
   const canComplete = canResolve && approvalReadiness?.caseId === selectedCase?.id && approvalReadiness?.ready === true;
 
@@ -226,15 +370,16 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
         title="Exception inbox"
         description="Review blocked orders, complete fulfillment, and save evidence for manager review."
       />
-      {!persona && <div className="notice" role="status">Choose Operator under Role to load the case queue.</div>}
-      {persona && persona !== 'operator_demo' && <div className="notice" role="status">Choose Operator under Role to resolve a case.</div>}
+      {!persona && <div className="notice" role="status">Choose Operator or Manager under Role to load the case queue.</div>}
       {error && <div className="error-banner" role="alert">{error}</div>}
       {targetNotice && <p className="notice" role="status">{targetNotice}</p>}
-      {persona === 'operator_demo' && (
+      {isStaffPersona(persona) && (
         <>
+          <div className="operations-path" aria-label="Exception resolution process"><span>01 · Investigate</span><ArrowRight size={13} /><span>02 · Record evidence</span><ArrowRight size={13} /><Link href="/approvals">03 · Approve procedure</Link><ArrowRight size={13} /><Link href="/intelligence">04 · Inspect reuse</Link></div>
           <div className="data-toolbar">
+            <button type="button" className="button button-secondary" disabled={loading || submitting} onClick={() => void refreshQueue()}>Refresh inbox</button>
             <span className={canResolve ? 'source-badge live' : 'source-badge'}>
-              {canResolve ? 'Operator queue' : dataMode === 'seeded' ? 'Seeded sample queue · resolution disabled' : 'Data source not reported'}
+              {canResolve ? persona === 'manager_demo' ? 'Manager review queue' : 'Operator queue' : dataMode === 'seeded' ? 'Seeded sample queue · resolution disabled' : 'Data source not reported'}
             </span>
           </div>
           {loading && !cases.length ? <div className="panel loading-state" role="status">Loading cases and customer context…</div> : !cases.length ? (
@@ -245,10 +390,12 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
                 <div className="eyebrow">Cases</div>
                 <h2 id="inbox-title">Operator inbox</h2>
                 <div className="segmented" role="group" aria-label="Filter cases">
-                  {([['open', `Open · ${openCount}`], ['resolved', `Resolved · ${cases.length - openCount}`], ['all', `All · ${cases.length}`]] as const).map(([value, label]) => (
-                    <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>
+                  {([['open', `Open · ${openCount}`], ['resolved', `Resolved · ${resolvedCount}`], ['all', `All · ${authMode === 'supabase' ? allTotal : cases.length}`]] as const).map(([value, label]) => (
+                    <button key={value} type="button" aria-pressed={filter === value} onClick={() => { requestedTarget.current = null; setFilter(value); setCasePage(0); setCaseCursor(undefined); setCaseCursorStack([]); setCaseNextCursor(null); }}>{label}</button>
                   ))}
                 </div>
+                <label className="queue-search">Search cases<input type="search" value={search} placeholder={authMode === 'supabase' ? 'Issue or case ID' : 'Customer, issue, or case ID'} onChange={event => { requestedTarget.current = null; setSearch(event.target.value); setCasePage(0); setCaseCursor(undefined); setCaseCursorStack([]); setCaseNextCursor(null); }} /></label>
+                <div className="queue-pagination"><span>{displayedTotal} matching cases</span><button type="button" disabled={loading || submitting || page === 0} onClick={() => { requestedTarget.current = null; if (authMode === 'supabase') { const previous = caseCursorStack.at(-1); setCaseCursorStack(caseCursorStack.slice(0, -1)); setCaseCursor(previous); } else setCasePage(page - 1); }}>Previous</button><span>{page + 1} / {authMode === 'supabase' ? (caseNextCursor ? '…' : Math.max(1, page + 1)) : Math.max(1, Math.ceil(matchingCases.length / 20))}</span><button type="button" disabled={loading || submitting || (authMode === 'supabase' ? !caseNextCursor : (page + 1) * 20 >= matchingCases.length)} onClick={() => { requestedTarget.current = null; if (authMode === 'supabase' && caseNextCursor) { setCaseCursorStack([...caseCursorStack, caseCursor]); setCaseCursor(caseNextCursor); } else setCasePage(page + 1); }}>Next</button></div>
                 {visibleCases.length ? (
                   <div className="case-list">
                     {visibleCases.map((item) => (
@@ -257,12 +404,12 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
                         type="button"
                         key={item.id}
                         aria-pressed={selectedCaseId === item.id}
-                        onClick={() => { requestedHandled.current = true; setTargetNotice(null); setSelectedCaseId(item.id); }}
+                        onClick={() => { requestedHandled.current = true; requestedTarget.current = null; setTargetNotice(null); setSelectedCaseId(item.id); }}
                       >
                         <span className={`case-dot case-dot-${item.state}`} aria-hidden="true" />
                         <span>
                           <strong>{formatCode(item.failureCode)}</strong>
-                          <small>{customers.find((entry) => entry.id === item.customerId)?.name ?? item.customerId} · {products.find((entry) => entry.id === item.productId)?.name ?? item.productId}</small>
+                          <small>{customerNames.get(item.customerId) ?? item.customerId} · {productNames.get(item.productId) ?? item.productId}</small>
                           <span className={`status-tag status-${item.state}`}>{item.state.replace('_', ' ')}</span>
                         </span>
                       </button>
@@ -285,32 +432,20 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
                     <div><small>Suggested location</small><strong>{product?.beauty && selectedCase.locationSuggestion === 'SF-STORE' ? 'Reserve location' : selectedCase.locationSuggestion ?? 'Not provided'}</strong><em>{product?.beauty && selectedCase.locationSuggestion === 'SF-STORE' ? 'SF-STORE · server recommendation' : 'Suggested by the server'}</em></div>
                   </div>
                   {selectedCase.state !== 'resolved' && <CasePurchaseApproval key={selectedCase.id} caseId={selectedCase.id} customerId={selectedCase.customerId} onReady={approvalChanged} onClosed={approvalCaseClosed} />}
+                  <CaseWorkPanel key={'work-' + selectedCase.id + ':' + selectedCase.state} caseId={selectedCase.id} caseState={selectedCase.state} />
                   {detailLoading && <p className="muted-small" role="status">Loading persisted run trace…</p>}
-                  {detailError && <p className="error-text" role="alert">{detailError}</p>}
+                  {detailError && !runSummary && <p className="error-text" role="alert">{detailError}</p>}
                   {dataMode === 'seeded' && <div className="notice">This case is sample data. It has no persisted run or resolution, and write actions are disabled.</div>}
-                  {run && (
-                    <details className="trace-panel operator-action-history">
-                      <summary>Action history <small>{run.events.length} events · {attempted.length} tool attempts · {run.state.replace('_', ' ')}</small></summary>
-                      <ol className="event-list event-timeline">
-                        {run.events.map((event) => (
-                          <li key={event.id} className={'tone-' + eventTone(event.type)}>
-                            <span>{event.type.replaceAll('_', ' ')} · {event.actor.replace('_', ' ')}</span>
-                            <strong>{event.summary}</strong>
-                            <small>{new Date(event.timestamp).toLocaleString()}</small>
-                          </li>
-                        ))}
-                      </ol>
-                    </details>
-                  )}
+                  {runSummary && <RunEventTimeline className="trace-panel operator-action-history" title={'Action history · ' + attempted.length + ' loaded tool attempts'} runId={runSummary.id} events={runEvents} total={runEventTotal} nextCursor={runEventNextCursor} loading={runEventsLoading} error={detailError ?? undefined} onLoadMore={runEventNextCursor ? loadMoreRunHistory : undefined} />}
                   {selectedCase.state === 'resolved' ? (
                     <div className="success-panel" role="status">
                       <strong>Fulfillment completed.</strong>
                       <p>{selectedCase.resolution}</p>
                       <p>Evidence: {selectedCase.evidence}</p>
-                      {run?.receiptId && <p>Receipt ID: <code>{run.receiptId}</code></p>}
+                      {runSummary?.receiptId && <p>Receipt ID: <code>{runSummary.receiptId}</code></p>}
                       {selectedCase.operatorMinutes !== undefined && <small className="muted-small">Database RPC elapsed estimate: {selectedCase.operatorMinutes} minute(s); this is not measured operator UI time.</small>}
                     </div>
-                  ) : (
+                  ) : persona === 'operator_demo' ? (
                     <form className="resolution-form" onSubmit={submitResolution}>
                       <div className="eyebrow">Complete fulfillment</div>
                       {!reviewing && <button className="button button-secondary" type="button" onClick={() => {
@@ -357,6 +492,8 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
                         </div>
                       )}
                     </form>
+                  ) : (
+                    <div className="notice" role="status">Fulfillment resolution is available to Operators. Use Case work to assign, triage, or record internal notes.</div>
                   )}
                   {casePlaybooks.map((item) => (
                     <div className="playbook-summary" key={item.id}>
@@ -371,8 +508,8 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
                         <div><dt>Store stock at least</dt><dd>{item.constraints.storeStockGte}</dd></div>
                         <div><dt>Customer consent</dt><dd>{item.constraints.customerConsentRequired ? 'Required' : 'Not required'}</dd></div>
                       </dl>
-                      {item.status === 'proposed' && <p className="muted-small">Operators cannot approve playbooks. A manager reviews this scope in Intelligence.</p>}
-                      <Link className="inline-link" href="/intelligence">Manager review in Intelligence <ArrowRight size={14} aria-hidden="true" /></Link>
+                      {item.status === 'proposed' && <p className="muted-small">A manager must review this proposal in Approvals before it can be reused.</p>}
+                      <Link className="inline-link" href="/approvals">Review procedure in Approvals <ArrowRight size={14} aria-hidden="true" /></Link>
                     </div>
                   ))}
                 </section>

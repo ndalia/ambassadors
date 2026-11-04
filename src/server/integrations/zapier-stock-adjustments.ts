@@ -4,6 +4,7 @@ import type { StockLocation, ZapierStockAdjustmentReceipt, ZapierStockRevision, 
 import type { Principal } from '../auth';
 import { isDbConfigured, ORG_ID, rpc } from '../db';
 import { AppError } from '../errors';
+import { encodeStockSourceCursor, type ParsedStockSourcePage } from '../source-pages';
 import { id } from '../validation';
 
 const location = z.enum(['ONLINE', 'SF-STORE']);
@@ -20,6 +21,14 @@ const receipt = z.object({ id: z.uuid(), eventId, productId: id, locationId: loc
   occurredAt: timestamp, receivedAt: timestamp, appliedAt: timestamp.nullable() });
 const source = z.object({ rows: z.array(revision.extend({ productName: z.string().min(1).max(300), lastSourceAt: timestamp.nullable() })).max(400),
   total: z.number().int().nonnegative().safe(), limit: z.literal(400), receipts: z.array(receipt).max(20) });
+const sourcePageRow = revision.extend({ productName: z.string().min(1).max(300), lastSourceAt: timestamp.nullable() });
+const sourcePage = z.object({
+  rows: z.array(sourcePageRow).max(50),
+  total: z.number().int().nonnegative().safe(),
+  limit: z.number().int().min(1).max(50),
+  nextCursor: z.object({ name: z.string().min(1).max(300), productId: id, locationId: location }).strict().nullable(),
+  receipts: z.array(receipt).max(20),
+});
 function verify<T>(schema: z.ZodType<T>, value: unknown): T {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new AppError('INTERNAL_ERROR', 'The stock source could not be verified.');
@@ -59,4 +68,48 @@ export async function getZapierStockSource(principal: Principal): Promise<Zapier
   const token = hosted ? undefined : process.env.AMBASSADORS_ZAPIER_TOKEN;
   return { ...result, enabled: !hosted && process.env.AMBASSADORS_ZAPIER_STOCK_ADJUSTMENTS_ENABLED === 'true', configured: Boolean(token && token.length >= 32 && token.trim() === token),
     endpoint: '/api/integrations/zapier/stock-adjustments', revisionEndpointTemplate: '/api/integrations/zapier/stock/{productId}/{locationId}/revision' };
+}
+
+export async function getZapierStockSourcePage(principal: Principal, page: ParsedStockSourcePage) {
+  if (!operationalRuntimeEnabled() || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'The stock source requires the local workspace.');
+  if (!principal || principal.orgId !== ORG_ID || !['operator', 'manager'].includes(principal.role)) throw new AppError('UNAUTHORIZED', 'Staff access is required.');
+  const result = verifyPage(await rpc<unknown>('ambassadors_local_zapier_stock_source_page', {
+    p_org: ORG_ID,
+    p_actor: principal.actorId,
+    p_q: page.q || null,
+    p_location: page.location === 'all' ? null : page.location,
+    p_out_of_stock: page.outOfStock,
+    p_after_name: page.after?.name ?? null,
+    p_after_product_id: page.after?.productId ?? null,
+    p_after_location: page.after?.locationId ?? null,
+    p_limit: page.limit,
+  }));
+  if (result.limit !== page.limit || result.rows.length > page.limit || result.rows.length > result.total
+    || new Set(result.rows.map(row => JSON.stringify([row.productId, row.locationId]))).size !== result.rows.length
+    || (result.nextCursor !== null && (result.rows.length !== page.limit
+      || result.nextCursor.name !== result.rows[result.rows.length - 1]?.productName
+      || result.nextCursor.productId !== result.rows[result.rows.length - 1]?.productId
+      || result.nextCursor.locationId !== result.rows[result.rows.length - 1]?.locationId))) {
+    throw new AppError('INTERNAL_ERROR', 'The stock source page could not be verified.');
+  }
+  result.receipts.forEach(verifyReceipt);
+  const hosted = hostedPilotEnabled();
+  const token = hosted ? undefined : process.env.AMBASSADORS_ZAPIER_TOKEN;
+  return {
+    rows: result.rows,
+    total: result.total,
+    limit: result.limit,
+    nextCursor: result.nextCursor ? encodeStockSourceCursor(page.scope, result.nextCursor) : null,
+    receipts: result.receipts,
+    enabled: !hosted && process.env.AMBASSADORS_ZAPIER_STOCK_ADJUSTMENTS_ENABLED === 'true',
+    configured: Boolean(token && token.length >= 32 && token.trim() === token),
+    endpoint: '/api/integrations/zapier/stock-adjustments',
+    revisionEndpointTemplate: '/api/integrations/zapier/stock/{productId}/{locationId}/revision',
+  };
+}
+
+function verifyPage(value: unknown): z.infer<typeof sourcePage> {
+  const parsed = sourcePage.safeParse(value);
+  if (!parsed.success) throw new AppError('INTERNAL_ERROR', 'The stock source page could not be verified.');
+  return parsed.data;
 }

@@ -1,7 +1,7 @@
 import type { CustomerOutreachDraft } from '../../contracts';
 import type { Principal } from '../auth';
 import { AppError } from '../errors';
-import { getCatalogWithStock, getCustomer } from '../repositories/reads';
+import { getCatalogWithStockByIds, getCustomer } from '../repositories/reads';
 import { getBrain, getTask } from './customer-agent';
 import { effectiveRecommendationPreferences } from './recommendation-personalization';
 import { getOptionalTaskReasoning } from './task-reasoning';
@@ -14,7 +14,7 @@ export async function getCustomerOutreach(principal: Principal, taskId: string):
   }
   const proposal = task.checkpoint.proposals?.proposals[0];
   if (!proposal) throw new AppError('NOT_FOUND', 'No eligible recommendation is available for an outreach draft.');
-  const [customer, catalog] = await Promise.all([getCustomer(task.customerId), getCatalogWithStock()]);
+  const [customer, catalog] = await Promise.all([getCustomer(task.customerId), getCatalogWithStockByIds([proposal.productId])]);
   if (!customer?.consented) throw new AppError('UNAUTHORIZED', 'The customer profile is unavailable.');
   const selected = catalog.find(item => item.product.id === proposal.productId);
   if (!selected || selected.product.priceCents !== proposal.priceCents || selected.product.priceCents > customer.budgetCents

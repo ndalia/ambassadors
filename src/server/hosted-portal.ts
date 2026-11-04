@@ -6,7 +6,7 @@ import { getCustomer, getCatalog } from './repositories/reads';
 import { getCustomerContext, customerMessagingInput, setCustomerMessagingPreference } from './agents/customer-context';
 import { getRecommendationFeedback, recommendationFeedbackInput, setRecommendationFeedback } from './agents/recommendation-feedback';
 import { getPortalRecoveryOffers, createRecoveryOfferConsent, recoveryConsentInput } from './agents/recovery-offers';
-import { getPortalOrderHistory } from './portal-order-history';
+import { getPortalOrderHistory, getPortalOrderHistoryPage, parsePortalOrderHistoryPage } from './portal-order-history';
 import { getPortalOrderOutcome, closePortalOrderRequest } from './portal-order-outcomes';
 import { getPortalCatalogAvailability } from './portal-catalog-availability';
 import { fulfillmentApprovalInput, listFulfillmentApprovals, reapproveFulfillment } from './agents/fulfillment-approvals';
@@ -32,7 +32,7 @@ export async function hostedPortal(request: Request, path: string[]) {
     const own = (expected: string | undefined) => { if (expected !== undefined && expected !== customerId) throw new AppError('UNAUTHORIZED', 'The requested action belongs to another customer.'); };
     const route = path.join('/');
     const isGet = request.method === 'GET';
-    const allowedQuery = route === 'order-requests' ? ['customerId', 'productId', 'orderKey'] : route === 'workflow-jobs' ? ['customerId', 'orderId'] : ['customerId'];
+    const allowedQuery = route === 'order-requests' ? ['customerId', 'productId', 'orderKey'] : route === 'workflow-jobs' ? ['customerId', 'orderId'] : route === 'order-history/page' ? ['customerId', 'limit', 'cursor'] : ['customerId'];
     if ([...query.keys()].some(key => !allowedQuery.includes(key)) || (!isGet && query.size)) throw new AppError('INVALID_INPUT', 'Unexpected storefront query fields.');
     if (isGet) {
       switch (route) {
@@ -42,6 +42,7 @@ export async function hostedPortal(request: Request, path: string[]) {
         case 'catalog': return getCatalog();
         case 'catalog-availability': return getPortalCatalogAvailability(principal);
         case 'order-history': return getPortalOrderHistory(principal);
+        case 'order-history/page': return getPortalOrderHistoryPage(principal, parsePortalOrderHistoryPage(request));
         case 'recommendation-feedback': return getRecommendationFeedback(principal, customerId);
         case 'fulfillment-approvals': return listFulfillmentApprovals(principal, customerId);
         case 'recovery-offers': return getPortalRecoveryOffers(principal, customerId);

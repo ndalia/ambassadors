@@ -46,8 +46,11 @@ function credentialReplayDetails(value: unknown): { reason: 'CREDENTIAL_ALREADY_
   return { reason: 'CREDENTIAL_ALREADY_ISSUED', receipt };
 }
 
-export async function rpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
-  const { data, error } = await getDb().rpc(name, args);
+export type RpcOptions = { get?: boolean };
+
+export async function rpc<T>(name: string, args: Record<string, unknown>, options?: RpcOptions): Promise<T> {
+  const result = options === undefined ? await getDb().rpc(name, args) : await getDb().rpc(name, args, options);
+  const { data, error } = result;
   if (error) {
     if (error.message === 'CONFLICT') {
       const credentialReplay = credentialReplayDetails(error.details);

@@ -4,11 +4,12 @@ import { readFileSync } from 'node:fs';
 import { plan, main, executionTarget, TARGET } from '../../scripts/verify-sms-candidate.mjs';
 
 const sql = readFileSync(new URL('../../supabase/proposed_migrations/sms_notification_outbox.sql', import.meta.url), 'utf8');
+const managed = readFileSync(new URL('../../supabase/migrations/20261103233945_sms_notification_outbox.sql', import.meta.url), 'utf8');
 const fixture = readFileSync(new URL('./fixtures/sms-outbox-regression.sql', import.meta.url), 'utf8');
 describe('SMS candidate source review and execution gates (no SQL execution)', () => {
   it('prints only source hashes by default without starting a process', () => {
     const run = vi.fn(); const result = main([], { NODE_ENV: 'test' }, run); expect(run).not.toHaveBeenCalled();
-    expect(result.status).toBe('PREPARED_NOT_APPLIED_OR_EXECUTED'); expect(result.files).toHaveLength(4);
+    expect(result.status).toBe('PREPARED_NOT_APPLIED_OR_EXECUTED'); expect(result.files).toHaveLength(5);
     expect(result.files.every((f: any) => /^[a-f0-9]{64}$/.test(f.sha256))).toBe(true); expect(plan().target).toBe(TARGET);
   });
   it.each([undefined, 'postgresql://neha@127.0.0.1:54329/ambassadors_a2a_worker_queue_test',
@@ -33,6 +34,14 @@ describe('SMS candidate source review and execution gates (no SQL execution)', (
   });
   it('keeps tables private/RLS and functions invoker with explicit PUBLIC revoke before backend grant', () => {
     expect(sql).toMatch(/begin;[\s\S]*create schema ambassadors_sms_private;/); expect(sql.trim()).toMatch(/commit;$/);
+    expect(managed).not.toMatch(/^\s*(?:begin|commit|rollback)\s*;/im); expect(managed).toContain('create schema if not exists ambassadors_sms_private;');
+    expect(managed).not.toMatch(/CANDIDATE ONLY:\s*NOT APPLIED/i);
+    expect(managed).toContain('create table if not exists ambassadors_sms_private.contacts');
+    expect(managed).toContain('create unique index if not exists sms_one_current_consent');
+    expect(managed).toContain('create index if not exists sms_outbox_due');
+    expect(managed).toContain('create or replace function ambassadors_sms_private.immutable_outbox()');
+    expect(managed).toContain('drop trigger if exists sms_immutable_outbox on ambassadors_sms_private.outbox;');
+    expect(managed).toContain("pg_catalog.pg_policies where schemaname='ambassadors_sms_private'");
     expect(sql).not.toMatch(/security\s+definer/i); expect(sql).not.toMatch(/create table public\./i);
     for (const table of ['contacts', 'consents', 'outbox', 'callbacks']) expect(sql).toContain(`alter table ambassadors_sms_private.${table} enable row level security;`);
     expect(sql).toMatch(/revoke all on function %s from public,anon,authenticated[\s\S]*grant execute on function %s to service_role/);

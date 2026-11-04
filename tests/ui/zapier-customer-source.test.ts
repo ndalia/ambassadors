@@ -7,7 +7,7 @@ import CustomersPage from '../../src/app/(workspace)/customers/page';
 import { getZapierCustomerSource } from '../../src/lib/api-client';
 import type { Customer, CustomerContextView, ZapierCustomerSource as Source } from '../../src/contracts';
 
-const session = vi.hoisted(() => ({ persona: 'manager_demo' as string | null, selectedCustomerId: 'maya', customers: [] as Customer[], selectCustomer: vi.fn(), refreshCustomers: vi.fn() }));
+const session = vi.hoisted(() => ({ authMode: 'local-demo', persona: 'manager_demo' as string | null, selectedCustomerId: 'maya', customers: [] as Customer[], selectCustomer: vi.fn(), refreshCustomers: vi.fn() }));
 vi.mock('../../src/components/DemoSessionProvider', () => ({ useDemoSession: () => session }));
 vi.mock('next/link', () => ({ default: (props: Record<string, unknown>) => createElement('a', props) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -82,7 +82,7 @@ it('handles unavailable and failed reads without inventing a configured connecti
 
 it('updates only its receipt panel when new events arrive and preserves an unsaved customer form', async () => {
   vi.useFakeTimers(); let liveSource = { ...source, revision: 3, receipts: [] as Source['receipts'] };
-  const fetchMock = vi.fn().mockImplementation(async (path: string) => path === '/api/v1/catalog' ? ok([]) : path.includes('/context') ? ok(context) : path.startsWith('/api/v1/integrations/zapier?') ? ok(liveSource) : Promise.reject(new Error('Unexpected ' + path))); vi.stubGlobal('fetch', fetchMock);
+  const fetchMock = vi.fn().mockImplementation(async (path: string) => path === '/api/v1/catalog' ? ok([]) : path.startsWith('/api/v1/customers/page?') ? ok({ items: [customer], total: 1, nextCursor: null, limit: 20 }) : path.includes('/context') ? ok(context) : path.startsWith('/api/v1/integrations/zapier?') ? ok(liveSource) : Promise.reject(new Error('Unexpected ' + path))); vi.stubGlobal('fetch', fetchMock);
   await act(async () => root.render(createElement(CustomersPage)));
   await act(async () => { const area = container.querySelector('textarea')!; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, 'Unsaved operator observation'); area.dispatchEvent(new Event('input', { bubbles: true })); });
   liveSource = source; await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
@@ -91,7 +91,7 @@ it('updates only its receipt panel when new events arrive and preserves an unsav
 });
 
 it('hides the source panel while creating a new customer with no mapping', async () => {
-  const fetchMock = vi.fn().mockImplementation(async (path: string) => path === '/api/v1/catalog' ? ok([]) : path.includes('/context') ? ok(context) : ok(source)); vi.stubGlobal('fetch', fetchMock);
+  const fetchMock = vi.fn().mockImplementation(async (path: string) => path === '/api/v1/catalog' ? ok([]) : path.startsWith('/api/v1/customers/page?') ? ok({ items: [customer], total: 1, nextCursor: null, limit: 20 }) : path.includes('/context') ? ok(context) : ok(source)); vi.stubGlobal('fetch', fetchMock);
   await act(async () => root.render(createElement(CustomersPage))); expect(container.querySelector('[aria-label="Zapier customer source"]')).not.toBeNull();
   await click('Add customer'); expect(container.querySelector('[aria-label="Zapier customer source"]')).toBeNull();
 });
@@ -100,6 +100,7 @@ it('preserves a conflicted draft until explicit reload, then saves using the new
   let savedContext = context;
   let writes = 0;
   const fetchMock = vi.fn().mockImplementation(async (path: string, init: RequestInit) => {
+    if (path.startsWith('/api/v1/customers/page?')) return ok({ items: [customer], total: 1, nextCursor: null, limit: 20 });
     if (init.method === 'PUT') {
       const payload = JSON.parse(init.body as string);
       if (++writes === 1) { savedContext = { ...context, revision: 4, notes: 'Newer saved source context' }; return fail('CONFLICT', 'CONFLICT'); }
@@ -128,6 +129,7 @@ it.each(['customer', 'persona'] as const)('ignores a deferred save result after 
   let finishSave: (value: Response) => void = () => {};
   const alex = { ...customer, id: 'alex', name: 'Alex Rivera' };
   const fetchMock = vi.fn().mockImplementation(async (path: string, init: RequestInit) => {
+    if (path.startsWith('/api/v1/customers/page?')) return ok({ items: [customer], total: 1, nextCursor: null, limit: 20 });
     if (init.method === 'PUT') return new Promise<Response>((resolve) => { finishSave = resolve; });
     if (path === '/api/v1/catalog') return ok([]);
     if (path.includes('/context')) return ok(path.includes('/alex/') ? { ...context, customer: alex, notes: 'Alex saved context' } : context);
@@ -144,7 +146,7 @@ it.each(['customer', 'persona'] as const)('ignores a deferred save result after 
 
 it('labels recommendation cards with the loaded profile revision instead of claiming they are current', async () => {
   const withMatches: CustomerContextView = { ...context, recommendations: [{ product: { id: 'test-top', name: 'Loaded profile top', category: 'tops', color: 'cream', tags: ['minimal'], priceCents: 5500, isSale: false, imageHint: 'cream top' }, score: 10, reason: 'Matches the loaded cream preference.', factors: { style: 1, color: 1, budget: 1, sale: 0, stock: 1, feedback: 0 } }] };
-  vi.stubGlobal('fetch', vi.fn().mockImplementation(async (path: string) => path === '/api/v1/catalog' ? ok([]) : path.includes('/context') ? ok(withMatches) : ok(source)));
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(async (path: string) => path === '/api/v1/catalog' ? ok([]) : path.startsWith('/api/v1/customers/page?') ? ok({ items: [customer], total: 1, nextCursor: null, limit: 20 }) : path.includes('/context') ? ok(withMatches) : ok(source)));
   await act(async () => root.render(createElement(CustomersPage)));
   const matches = container.querySelector('.context-matches')!; expect(matches.textContent).toContain('Matches from loaded profile'); expect(matches.textContent).toContain('Context revision 3'); expect(container.textContent).toContain('Current context revision 4');
 });
