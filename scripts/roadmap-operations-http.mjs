@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { verifyRecoveryWorkflowHttp } from './roadmap-recovery-http.mjs';
 
 /** Runs only inside verify-roadmap-http's newly created fictional database. */
 export async function verifyOperationsHttp({ origin, jsonRequest, dataOf, staffHeaders, sql, quoteLiteral }) {
@@ -141,6 +142,7 @@ export async function verifyOperationsHttp({ origin, jsonRequest, dataOf, staffH
   const cancelLaunch = dataOf(await mutate(cancelPath + '/launch', { expectedVersion: cancelAudience.version, contentDigest: cancelAudience.contentDigest, recipientCount: 1, idempotencyKey: 'cancel-launch-' + campaignKey, expectedActorId: 'manager_demo' }, managerHeaders), 'cancellation launch');
   const cancelled = dataOf(await mutate(cancelPath + '/cancel', { expectedVersion: cancelLaunch.version, idempotencyKey: 'cancel-action-' + campaignKey, expectedActorId: 'manager_demo' }, managerHeaders), 'campaign cancellation');
   check(cancelled.state === 'cancelled' && cancelled.affectedRecipients === 1, 'Campaign cancellation did not preserve unstarted work as cancelled.');
+  const recoveryWorkflow = await verifyRecoveryWorkflowHttp({ origin, jsonRequest, dataOf, staffHeaders, managerHeaders, customerHeaders, sql, quoteLiteral });
   check(sql(commerceSql) === commerceBefore, 'Case work, history or synthetic campaigns changed commerce, consent or inventory.');
 
   return {
@@ -150,6 +152,7 @@ export async function verifyOperationsHttp({ origin, jsonRequest, dataOf, staffH
     portalHistory: { traversedOrders: historyIds.length, exactOrderAndNoDuplicates: true, foreignCustomerStatus: foreignHistory.response.status },
     runHistory: { boundedSummary: true, totalEvents: firstEvents.total, firstPage: firstEvents.items.length, secondPage: secondEvents.items.length, exactMicrosecondTies: true, customerReviewEvidenceRedacted: true, foreignCustomerStatus: foreignEvents.response.status },
     syntheticCampaign: { recipients: 3, acceptedFakeReceipts: 3, exactLaunchAndTickReplay: true, operatorLaunchStatus: deniedLaunch.response.status, unknownCustomerStatus: unknownMember.response.status, unstartedCancellation: true, liveDelivery: false },
+    recoveryWorkflow,
     commerceUnchanged: true,
   };
 }

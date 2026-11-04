@@ -57,6 +57,12 @@ export function createReleaseManifest(root) {
   assert.equal(operations.syntheticCampaign.operatorLaunchStatus, 403, 'The campaign approval denial was not verified.');
   assert.equal(operations.syntheticCampaign.unstartedCancellation, true, 'The campaign cancellation proof is missing.');
   assert.equal(operations.syntheticCampaign.liveDelivery, false, 'The synthetic rehearsal must not claim live delivery.');
+  assert.equal(operations.recoveryWorkflow?.status, 'PASS_RECOVERY_WORKFLOW_HTTP', 'The recovery workflow proof is missing.');
+  for (const field of ['executionDisabled', 'privacyRedacted', 'readsDoNotMutate']) assert.equal(operations.recoveryWorkflow[field], true, 'Recovery workflow historical-read proof is incomplete.');
+  assert.equal(operations.recoveryWorkflow.providerSend, false, 'The recovery workflow rehearsal must not send to a provider.');
+  assert.equal(operations.recoveryWorkflow.ownership?.customerStatus, 403, 'Recovery workflow staff privacy was not verified.');
+  assert.equal(operations.recoveryWorkflow.ownership?.foreignJobStatus, 404, 'Recovery workflow job binding was not verified.');
+  assert.equal(operations.recoveryWorkflow.ownership?.foreignTenantDenied, true, 'Recovery workflow tenant binding was not verified.');
   assert.equal(operations.commerceUnchanged, true, 'Case work unexpectedly changed commercial state.');
   const workingTreeClean = git(['status', '--porcelain']).length === 0;
   return { schemaVersion: 1, createdAt: new Date().toISOString(), commit,

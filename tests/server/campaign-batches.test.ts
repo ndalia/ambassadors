@@ -74,6 +74,14 @@ describe('synthetic campaign worker guard', () => {
     const env = { NODE_ENV: 'test' as const, PATH: process.env.PATH ?? '/usr/bin:/bin', SUPABASE_URL: 'http://127.0.0.1:49876', AMBASSADORS_AUTH_MODE: 'local', AMBASSADORS_LOCAL_DEMO: 'true', AMBASSADORS_CAMPAIGN_FAKE_TRANSPORT: 'true', PGHOST: '127.0.0.1', PGPORT: '54329', PGUSER: 'nobody' };
     expect(() => execFileSync(process.execPath, [workerScript], { env, stdio: 'pipe', timeout: 5000 })).toThrow(/explicit disposable PGDATABASE/);
   });
+  it.each([
+    { PGPORT: '54328', PGDATABASE: 'ordinary-database', AMBASSADORS_CAMPAIGN_REHEARSAL_DATABASE: 'ordinary-database' },
+    { PGPORT: '54328', PGDATABASE: 'ambassadors_roadmap_http_123_456_abcdef', AMBASSADORS_CAMPAIGN_REHEARSAL_DATABASE: 'ambassadors_roadmap_http_123_456_123456' },
+    { PGPORT: '65536', PGDATABASE: 'ambassadors_roadmap_http_123_456_abcdef', AMBASSADORS_CAMPAIGN_REHEARSAL_DATABASE: 'ambassadors_roadmap_http_123_456_abcdef' },
+  ])('rejects an unowned or malformed alternate database target before connecting: %o', target => {
+    const env = { NODE_ENV: 'test' as const, PATH: process.env.PATH ?? '/usr/bin:/bin', SUPABASE_URL: 'http://127.0.0.1:49876', AMBASSADORS_AUTH_MODE: 'local', AMBASSADORS_LOCAL_DEMO: 'true', AMBASSADORS_CAMPAIGN_FAKE_TRANSPORT: 'true', PGHOST: '127.0.0.1', ...target };
+    expect(() => execFileSync(process.execPath, [workerScript], { env, stdio: 'pipe', timeout: 5000 })).toThrow(/explicitly owned loopback HTTP rehearsal/);
+  });
 });
 
 describe('synthetic campaign draft route', () => {

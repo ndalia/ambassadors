@@ -77,6 +77,22 @@ it('keeps disabled recovery sections hidden and stops background reads', async (
   expect(container.textContent).toBe(''); expect(fetchMock).toHaveBeenCalledTimes(count); expect(availability).toHaveBeenCalledWith(false);
 });
 
+it('retries recovery reads when a workspace first mounts in a hidden tab', async () => {
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  const fetchMock = vi.fn().mockImplementation(async (path: string) => {
+    if (path === '/api/v1/recovery-cases') return okResponse({ cases: [] });
+    if (path === '/api/v1/recovery-cases?customerId=maya') return okResponse({ cases: [] });
+    if (path.endsWith('/customers/maya/context')) return okResponse({ customer: { id: 'maya' }, purchaseHistory: [] });
+    throw new Error('Unexpected request ' + path);
+  }); vi.stubGlobal('fetch', fetchMock);
+  await act(async () => root.render(createElement('div', null, createElement(RecoveryApprovalQueue), createElement(RecoveryCasePanel))));
+  expect(fetchMock).not.toHaveBeenCalled();
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  expect(fetchMock.mock.calls.some(([path]) => path === '/api/v1/recovery-cases')).toBe(true);
+  expect(fetchMock.mock.calls.some(([path]) => path === '/api/v1/recovery-cases?customerId=maya')).toBe(true);
+});
+
 it('shows recovery evidence read-only for an operator and never submits manager decisions', async () => {
   session.persona = 'operator_demo'; session.workspaceRole = 'operator'; const fetchMock = vi.fn().mockImplementation(async () => okResponse({ cases: [recoveryDetail.recoveryCase] })); vi.stubGlobal('fetch', fetchMock);
   await act(async () => root.render(createElement(RecoveryApprovalQueue)));

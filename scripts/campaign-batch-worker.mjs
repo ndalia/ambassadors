@@ -17,9 +17,13 @@ if (url.protocol !== 'http:' || !loopbackHosts.has(url.hostname)
 }
 const host = process.env.PGHOST ?? '127.0.0.1';
 const port = process.env.PGPORT ?? '54329';
-if (host !== '127.0.0.1' || port !== '54329') throw new Error('The campaign worker requires the disposable loopback PostgreSQL port 54329.');
 const database = process.env.PGDATABASE;
 if (!database) throw new Error('The campaign worker requires an explicit disposable PGDATABASE.');
+const isolatedRehearsal = process.env.AMBASSADORS_CAMPAIGN_REHEARSAL_DATABASE === database
+  && /^ambassadors_roadmap_http_\d+_\d+_[0-9a-f]{6}$/.test(database);
+if (host !== '127.0.0.1' || !/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535 || (port !== '54329' && !isolatedRehearsal)) {
+  throw new Error('The campaign worker requires port 54329 or an explicitly owned loopback HTTP rehearsal database.');
+}
 const batchArgument = process.argv[2] ?? null;
 if (batchArgument !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(batchArgument)) throw new Error('The campaign worker batch ID is invalid.');
 const max = Number(process.env.AMBASSADORS_CAMPAIGN_WORKER_MAX ?? '10000');
@@ -60,6 +64,7 @@ function queuedCount() {
 let processed = 0;
 let idle = 0;
 try {
+  if (isolatedRehearsal) assert.equal(sql(`select current_database()=${quote(database)} and inet_server_addr()='127.0.0.1'::inet and inet_server_port()=${Number(port)};`), 't', 'The campaign worker target is not its owned rehearsal database.');
   while (processed < max) {
     const next = claim();
     if (!next.value) {

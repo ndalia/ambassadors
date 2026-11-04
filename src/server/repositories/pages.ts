@@ -1,7 +1,7 @@
 import type { Customer, HumanCase, Playbook } from '../../contracts';
 import type { Page } from '../../contracts/pagination';
 import { customers, sampleCases, samplePlaybooks } from '../../fixtures/demo-data';
-import { getDb, isDbConfigured, ORG_ID } from '../db';
+import { getDb, isDbConfigured, ORG_ID, rpc } from '../db';
 import { AppError } from '../errors';
 import { mapCase, mapCustomer, mapPlaybook } from './reads';
 
@@ -82,6 +82,59 @@ async function readPage<T extends { id: string }>(collection: Collection, page: 
   return { items, total, nextCursor, limit: page.limit };
 }
 
-export const getCustomerPage = (page: ParsedPage): Promise<Page<Customer>> => readPage('customers', page, customers, mapCustomer, item => item.name.toLowerCase().startsWith(page.q.toLowerCase()));
+type CustomerPageRaw = {
+  items: Record<string, unknown>[];
+  total: number;
+  nextCursor: string | null;
+  limit: number;
+};
+
+const customerPageFailure = (): never => { throw new AppError('INTERNAL_ERROR', 'Could not load this page.'); };
+
+function checkedCustomerPage(raw: unknown, page: ParsedPage): CustomerPageRaw {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return customerPageFailure();
+  const value = raw as Record<string, unknown>;
+  const items = value.items;
+  const total = value.total;
+  const nextCursor = value.nextCursor;
+  if (!Array.isArray(items) || typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0 || value.limit !== page.limit
+    || (nextCursor !== null && (typeof nextCursor !== 'string' || !nextCursor || nextCursor.length > 200))) {
+    return customerPageFailure();
+  }
+  if (items.length > page.limit || total < items.length) return customerPageFailure();
+  const rows = items.map(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const row = item as Record<string, unknown>;
+    if (typeof row.id !== 'string' || !row.id || row.id.length > 200) return null;
+    return row;
+  });
+  if (rows.some(row => row === null)) return customerPageFailure();
+  const checkedRows = rows as Record<string, unknown>[];
+  for (let index = 1; index < checkedRows.length; index += 1) {
+    if (String(checkedRows[index - 1].id) >= String(checkedRows[index].id)) return customerPageFailure();
+  }
+  if (nextCursor !== null && (checkedRows.length !== page.limit || nextCursor !== checkedRows[checkedRows.length - 1]?.id)) return customerPageFailure();
+  return { items: checkedRows, total, nextCursor, limit: page.limit };
+}
+
+async function readCustomerPage(page: ParsedPage): Promise<Page<Customer>> {
+  if (!isDbConfigured()) {
+    return readPage('customers', page, customers, mapCustomer, item => item.name.toLowerCase().startsWith(page.q.toLowerCase()));
+  }
+  const raw = await rpc<unknown>('ambassadors_local_customer_page', {
+    p_org: ORG_ID,
+    p_q: page.q || null,
+    p_limit: page.limit,
+    p_after: page.after,
+  });
+  const result = checkedCustomerPage(raw, page);
+  const items = result.items.map(row => mapCustomer(row));
+  const nextCursor = result.nextCursor === null
+    ? null
+    : Buffer.from(JSON.stringify({ v: 1, scope: page.scope, after: result.nextCursor }), 'utf8').toString('base64url');
+  return { items, total: result.total, nextCursor, limit: result.limit };
+}
+
+export const getCustomerPage = (page: ParsedPage): Promise<Page<Customer>> => readCustomerPage(page);
 export const getCasePage = (page: ParsedPage): Promise<Page<HumanCase>> => readPage('cases', page, sampleCases, mapCase, item => (!page.status || (page.status === 'open' ? item.state !== 'resolved' : item.state === page.status)) && (!page.customerId || item.customerId === page.customerId) && (!page.id || item.id === page.id) && (!page.q || [item.id, item.summary, item.failureCode].some(value => value.toLowerCase().includes(page.q.toLowerCase()))));
 export const getPlaybookPage = (page: ParsedPage): Promise<Page<Playbook>> => readPage('playbooks', page, samplePlaybooks, mapPlaybook, item => (!page.status || item.status === page.status) && (!page.sourceCaseId || item.sourceCaseId === page.sourceCaseId));

@@ -24,6 +24,8 @@ const suites = [
   ['case-work-sql', 'AMBASSADORS_CASE_WORK_EVALUATION'],
   ['case-triage-sql', 'AMBASSADORS_CASE_TRIAGE_EVALUATION'],
   ['portal-order-history-page-sql', 'AMBASSADORS_PORTAL_ORDER_HISTORY_PAGE_SQL'],
+  ['recovery-workflow-sql', 'AMBASSADORS_RECOVERY_WORKFLOW_SQL'],
+  ['customer-page-sql', 'AMBASSADORS_CUSTOMER_PAGE_EVALUATION'],
   ['campaign-batches-sql', 'AMBASSADORS_CAMPAIGN_BATCH_EVALUATION'],
 ];
 const env = { PATH: process.env.PATH, NODE_ENV: 'test',

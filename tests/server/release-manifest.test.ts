@@ -26,7 +26,7 @@ function fixture() {
   stampTestReport(root, 'output/release/integration-tests.json', evidence);
   write('.next/ambassadors-source.json', JSON.stringify({ ...evidence, buildId: 'fixture-build' }));
   const http = { status: 'PASS_PROVIDER_FREE_HTTP_REHEARSAL', sourceCommit: commit, sourceEvidence: evidence, buildId: 'fixture-build', postgresVersion: '17.10', postgrest: 'PostgREST 16.5', recoveryDrill: { apiRecovered: true, fixtureCountsAndReceiptPreserved: true },
-    operations: { triageQueue: { persistedFilters: true, auditNotesExcluded: true, customerStatus: 403 }, portalHistory: { traversedOrders: 2, exactOrderAndNoDuplicates: true, foreignCustomerStatus: 403 }, simulatedPurchaseRace: { attempts: 10, distinctRuns: 1, distinctOrders: 1, distinctCases: 1, foreignCustomerStatus: 403 }, caseWork: { claimPersisted: true, handoffPersisted: true, triagePersisted: true, exactReceiptReplay: true, staleVersionStatus: 409, customerAuditStatus: 403 }, runHistory: { boundedSummary: true, exactMicrosecondTies: true, customerReviewEvidenceRedacted: true, foreignCustomerStatus: 403 }, syntheticCampaign: { acceptedFakeReceipts: 3, exactLaunchAndTickReplay: true, operatorLaunchStatus: 403, unstartedCancellation: true, liveDelivery: false }, commerceUnchanged: true } };
+    operations: { recoveryWorkflow: { status: 'PASS_RECOVERY_WORKFLOW_HTTP', executionDisabled: true, privacyRedacted: true, readsDoNotMutate: true, providerSend: false, ownership: { customerStatus: 403, foreignJobStatus: 404, foreignTenantDenied: true } }, triageQueue: { persistedFilters: true, auditNotesExcluded: true, customerStatus: 403 }, portalHistory: { traversedOrders: 2, exactOrderAndNoDuplicates: true, foreignCustomerStatus: 403 }, simulatedPurchaseRace: { attempts: 10, distinctRuns: 1, distinctOrders: 1, distinctCases: 1, foreignCustomerStatus: 403 }, caseWork: { claimPersisted: true, handoffPersisted: true, triagePersisted: true, exactReceiptReplay: true, staleVersionStatus: 409, customerAuditStatus: 403 }, runHistory: { boundedSummary: true, exactMicrosecondTies: true, customerReviewEvidenceRedacted: true, foreignCustomerStatus: 403 }, syntheticCampaign: { acceptedFakeReceipts: 3, exactLaunchAndTickReplay: true, operatorLaunchStatus: 403, unstartedCancellation: true, liveDelivery: false }, commerceUnchanged: true } };
   write('output/release/roadmap-http-rehearsal.json', JSON.stringify(http));
   return { root, write, report: { ...report, ambassadorsEvidence: evidence }, http };
 }
@@ -47,7 +47,7 @@ it.each([{ sourceCommit: '0'.repeat(40) }, { buildId: 'stale-build' }, { recover
   expect(() => createReleaseManifest(f.root)).toThrow();
 });
 
-it.each(['triageQueue', 'portalHistory'] as const)('requires the %s HTTP proof', field => {
+it.each(['triageQueue', 'portalHistory', 'recoveryWorkflow'] as const)('requires the %s HTTP proof', field => {
   const f = fixture();
   f.write('output/release/roadmap-http-rehearsal.json', JSON.stringify({ ...f.http, operations: { ...f.http.operations, [field]: undefined } }));
   expect(() => createReleaseManifest(f.root)).toThrow();

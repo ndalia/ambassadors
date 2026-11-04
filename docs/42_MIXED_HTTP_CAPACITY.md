@@ -1,0 +1,140 @@
+# Mixed HTTP capacity harness
+
+Status: implementation harness; not a production-capacity claim.
+
+`scripts/roadmap-capacity-http.mjs` is the provider-free Phase 1 workload
+module. The existing HTTP rehearsal owns the disposable database, app,
+PostgREST/proxy processes, staff-session setup, baseline proof and final
+artifact persistence. It calls this module only after those checks pass. The
+module never chooses a hosted URL, starts the shared `54329` cluster, or reads
+provider credentials.
+
+## Workload and fixture
+
+The module seeds one deterministic fixture under the `capacity-http-v1` marker:
+
+- 10,000 customers, 10,000 runs and 10,000 simulated orders;
+- 2,500 human cases with persisted case-work state;
+- 50,000 retained agent events; and
+- one synthetic product and stock row needed by approval reads.
+
+All generated UUIDs set RFC 4122 version/variant bits. IDs, names, timestamps,
+order keys and event rows are deterministic. The fixture uses only the exact
+random database supplied by the caller. The module refuses to seed if its
+marker is already present and reports `cleanupOwner: parent-http-harness`; the
+parent drops that exact database (including on interruption) after this module
+and all cooperative callbacks settle.
+
+The caller passes the exact random `ownedDatabase` created by the HTTP
+rehearsal (`ambassadors_roadmap_http_<timestamp>_<pid>_<six-hex>`), and the
+module verifies `current_database()` before preflight. It also
+refuses to seed when any marker row already exists. The caller passes
+`fixtureProvenance.sourceHash` (for example, the source hash of the fixture and
+migration inputs). The report also includes a SHA-256 hash of that provenance
+plus the generated SQL, so a result can be tied to the exact workload source.
+
+## Interface
+
+```js
+const report = await runRoadmapCapacityHttp({
+  origin,
+  sql, // owned disposable-DB callback; returns `t` for module preflight checks
+  ownedDatabase,
+  staffSessions: [
+    { actor: 'operator_demo', cookie: signedOperatorCookie0 },
+    // 99 more distinct signed cookies; two fictional actors may be alternated.
+  ],
+  fixtureProvenance: { sourceHash, ...provenance },
+  fetchImpl, // defaults to global fetch
+  durationMs: 30 * 60_000,
+  requestTimeoutMs: 5_000,
+  signal,
+  observeConnections,
+  resourceProfile,
+  runAdjoin,
+});
+```
+
+`origin` must be loopback. The caller supplies 100 distinct signed cookie
+sessions, using exactly the two fictional actors `operator_demo` and
+`manager_demo`. The steady workload runs 50 of those sessions. During that
+steady load, each of two waves adds the other 50 sessions for a sustained
+window, so the active-session peak is 100 rather than 50 reused cookies. In
+full mode each window is 60 seconds; short smoke scales each window to
+`durationMs / 6` and reports requested and observed window durations. The workload mixes
+bounded customer search/detail, case triage, run summary/events and approval
+reads.
+
+`runAdjoin` is the one optional callback supplied by the existing operations
+helper. It receives `{ signal }` and runs during steady load. Its exact result
+must prove `simulatedPurchaseRace.attempts === 10`, distinct run/order/case
+counts of one, `competingStock.attempts === 2` with one completion, zero
+remaining stock and `noOversell === true`,
+`syntheticCampaign.recipients === 10000`, 10,000 accepted and
+distinct fake receipts, zero queued/running/attention work, and
+`databaseRestart.safeCheckpointWorkerRestart`, `.apiRecovered` and
+`.persistedCountsPreserved` all true with `.realMoney` and `.liveDelivery` both
+false. A smaller or incomplete result remains `FAILED_CONTRACT`; it cannot be
+presented as either the campaign or restart gate. In full 30-minute mode the
+callback must settle during the steady window. Short smoke may omit it and
+reports both gates as unmeasured.
+
+## Report and gates
+
+The report contains exact request/error/cancellation counts, per-operation and
+search/detail p50/p95/p99 latency, payload-size distributions, peak active
+clients, requested/observed burst-window durations, bounded raw samples, fixture
+provenance/hash and cleanup status. The
+latency and payload gates use fixed bounded histograms that count every
+observation; the raw 200-entry deterministic rolling reservoir is debug context
+only. An optional asynchronous connection observer is retained with the same
+bound. CPU, RAM and cost are never inferred:
+`osResourceProfile` requires actual Linux `/proc` samples from owned processes;
+Mac runs remain unmeasured for CPU/RSS. Sampled RSS can double-count shared
+mappings, and observed CPU excludes intervals that cannot be reconciled across
+process restarts. Cloud cost remains unmeasured. Database connections are
+`UNMEASURED` when no observer is supplied. Histogram percentiles are conservative
+bucket upper bounds; unlike the exact maximum, they are not individual samples.
+
+Acceptance targets are search/detail p95 <= 500 ms, p99 <= 1,500 ms and
+unexpected request errors < 0.1%. A 30-minute run reports duration separately
+from these targets. A short smoke run is explicitly `SHORT_SMOKE_ONLY` and
+reports the 30-minute gate as unmeasured. Browser usability is always
+`UNMEASURED_CUA_REQUIRED` until a separate CUA/browser measurement is attached.
+Every report carries `claim: NOT_PRODUCTION_CAPACITY`; failed or incomplete
+runs retain their metrics and never become a production-readiness claim.
+
+## Safety and verification
+
+The module fails closed for public origins, inherited hosted Supabase URLs and
+common provider credentials. Each request uses `fetch` with an `AbortSignal`
+and a bounded timeout. Optional observer/adjoin callbacks receive the same
+signal and are awaited to settlement before the parent drops the fixture; they
+must cooperatively stop outstanding work when cancelled. The module owns no process
+restart; a restart drill must remain inside the disposable-cluster closure
+owned by the caller and must never target local PostgreSQL `54329` shared by
+other work. HTTP 200 is accepted only when the JSON `Result.ok` envelope and
+the endpoint-specific bounded identity/shape checks pass.
+
+`tests/server/roadmap-capacity-http.test.ts` covers loopback/provider guards,
+fixture markers and RFC-valid UUID generation, mixed reads and latency/error
+metrics, bounded samples, adjoin proof handling and cancellation. Tests use a
+short injected-fetch smoke only; they do not claim or simulate the 30-minute
+acceptance run.
+
+The standard CI rehearsal runs a 15-second smoke. A pull request carrying the
+`capacity-acceptance` label additionally runs the full 1,800-second component
+workload, including simulated purchase races, a 10,000-recipient fake campaign,
+safe worker checkpoint/restart and an owned database restart. This requires
+measured Linux CPU/RSS and connection samples. Browser/network usability and
+cloud cost still require separate evidence, even when every component gate passes.
+
+## Customer-page comparison (local short smoke)
+
+On the same local 15-second mixed profile with 100 signed sessions at peak, the
+recorded baseline completed 3,927 requests with zero errors and search/detail
+p95/p99 upper bounds of 750/1,250 ms. The single-RPC customer-page candidate
+completed 21,443 requests with zero errors and bounds of 125/250 ms. These are
+separate short local observations, not a controlled causal estimate or the
+30-minute acceptance result. Raw artifacts are retained under
+`output/capacity-http/{baseline-before-customer-rpc,after-customer-rpc}-capacity-http.json`.

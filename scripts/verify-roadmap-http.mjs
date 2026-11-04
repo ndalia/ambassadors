@@ -5,14 +5,20 @@ import { readFile, readdir } from 'node:fs/promises';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { tmpdir, userInfo } from 'node:os';
+import { cpus, totalmem, tmpdir, userInfo } from 'node:os';
 import { verifyOperationsHttp } from './roadmap-operations-http.mjs';
+import { runRoadmapCapacityHttp } from './roadmap-capacity-http.mjs';
+import { verifyCapacityOperations } from './roadmap-capacity-operations.mjs';
+import { awaitOwnedChild, terminateOwnedChild } from './owned-process.mjs';
 import { assertBuildEvidence } from './source-evidence.mjs';
 
 /* Provider-free HTTP rehearsal. Never inherit caller provider settings. */
 const root = dirname(fileURLToPath(import.meta.url));
 const projectRoot = dirname(root);
-const args = new Set(process.argv.slice(2));
+const rawArgs = process.argv.slice(2);
+const args = new Set(rawArgs);
+const capacityArguments = rawArgs.filter(value => value.startsWith('--capacity-seconds='));
+const capacitySeconds = capacityArguments.length ? Number(capacityArguments[0].slice('--capacity-seconds='.length)) : null;
 const nodeMajor = Number(process.versions.node.split('.')[0]);
 let pgPort = '54329';
 const pgUser = userInfo().username;
@@ -38,6 +44,16 @@ const ports = {};
 let stopRequested = false;
 let cleanupPromise;
 let releaseHold;
+let activeCapacityController;
+let activeCapacityRun;
+const capacityResourceProfile = {
+  platform: process.platform, logicalCpus: cpus().length, cpuModel: cpus()[0]?.model ?? null,
+  hostMemoryBytes: totalmem(), status: 'UNMEASURED', samples: 0,
+  peakProcessRssBytes: 0, peakSumProcessRssBytes: 0, peakPostgresCpuPercentOneCore: 0,
+  postgresCpuSecondsObserved: 0, rssIncludesSharedMappings: true, cloudCost: 'UNMEASURED',
+};
+let resourceUnits;
+let previousPostgresCpu;
 
 function assert(condition, message) { if (!condition) throw new Error(message); }
 function quoteIdentifier(value) { assert(/^[a-z][a-z0-9_]{0,62}$/.test(value), 'Refusing an invalid disposable database identifier.'); return `"${value}"`; }
@@ -94,9 +110,10 @@ async function freePort() {
     });
   });
 }
-function launch(command, commandArgs, env, label) {
+function launch(command, commandArgs, env, label, ownedProcessGroup = false) {
   assert(!stopRequested, 'The HTTP rehearsal was interrupted.');
-  const child = spawn(command, commandArgs, { cwd: projectRoot, env, stdio: ['ignore', 'ignore', 'pipe'] });
+  const child = spawn(command, commandArgs, { cwd: projectRoot, env, detached: ownedProcessGroup, stdio: ['ignore', 'ignore', 'pipe'] });
+  child.__ownedProcessGroup = ownedProcessGroup;
   let stderr = '';
   child.stderr?.on('data', chunk => { stderr = `${stderr}${chunk}`.slice(-4_000); });
   child.__label = label;
@@ -108,9 +125,77 @@ function launch(command, commandArgs, env, label) {
 async function stopChildren() {
   const running = children.filter(child => child.exitCode === null && child.signalCode === null && !child.__spawnError);
   const stopped = running.map(child => new Promise(resolve => child.once('close', resolve)));
-  for (const child of running) child.kill('SIGTERM');
-  const force = setTimeout(() => { for (const child of running) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 1000);
+  for (const child of running) terminateOwnedChild(child, 'SIGTERM');
+  const force = setTimeout(() => { for (const child of running) terminateOwnedChild(child, 'SIGKILL'); }, 1000);
   try { await Promise.all(stopped); } finally { clearTimeout(force); }
+}
+async function observeOwnedConnections(signal) {
+  assert(createdDatabase && !stopRequested, 'The capacity observer requires its owned database.');
+  const input = `select jsonb_build_object('connections',count(*),'active',count(*) filter(where state='active'),'backendPids',coalesce(jsonb_agg(pid),'[]'::jsonb),'databaseBytes',pg_database_size(current_database())) from pg_stat_activity where datname=current_database();`;
+  const child = spawn(pgBin('psql'), ['-X', '-qAt', '-w', '-v', 'ON_ERROR_STOP=1'], { cwd: projectRoot, env: pgEnvironment(database), stdio: ['pipe', 'pipe', 'pipe'] });
+  child.__label = 'capacity connection observer';
+  children.push(child);
+  let output = '';
+  child.stdout.on('data', chunk => { output = (output + chunk).slice(-16_000); });
+  child.stderr.on('data', () => {});
+  child.stdin.end(input);
+  try {
+    await awaitOwnedChild(child, signal, 2_000);
+    const result = JSON.parse(output.trim());
+    result.processResources = await observeCapacityProcesses(result.backendPids);
+    delete result.backendPids;
+    return result;
+  }
+  finally { const index = children.indexOf(child); if (index >= 0) children.splice(index, 1); }
+}
+async function observeCapacityProcesses(backendPids) {
+  if (process.platform !== 'linux') {
+    capacityResourceProfile.status = 'UNMEASURED_NON_LINUX';
+    return { status: 'UNMEASURED_NON_LINUX' };
+  }
+  resourceUnits ??= ['CLK_TCK', 'PAGESIZE'].map(name => Number(spawnSync('getconf', [name], { env: baseEnv(), encoding: 'utf8', timeout: 1_000 }).stdout));
+  if (!resourceUnits.every(value => Number.isFinite(value) && value > 0)) return { status: 'UNMEASURED_SYSTEM_UNITS' };
+  const labels = new Map([[process.pid, 'load-generator']]);
+  for (const child of children) if (child.pid && child.exitCode === null && child.signalCode === null) labels.set(child.pid, child.__label);
+  for (const pid of backendPids) if (Number.isSafeInteger(pid) && pid > 0) labels.set(pid, 'postgres-backend');
+  let postmaster;
+  const postgresPids = new Set();
+  if (createdCluster) {
+    try {
+      postmaster = Number((await readFile(join(clusterPath, 'postmaster.pid'), 'utf8')).split('\n')[0]);
+      assert(Number.isSafeInteger(postmaster) && postmaster > 0, 'Invalid owned postmaster PID.');
+      const descendants = (await readFile(`/proc/${postmaster}/task/${postmaster}/children`, 'utf8')).trim().split(/\s+/).map(Number).filter(pid => Number.isSafeInteger(pid) && pid > 0);
+      labels.set(postmaster, 'owned-postgres-postmaster');
+      postgresPids.add(postmaster);
+      for (const pid of descendants) { labels.set(pid, 'owned-postgres-process'); postgresPids.add(pid); }
+    } catch { postmaster = undefined; }
+  }
+  const processes = [];
+  for (const [pid, label] of labels) {
+    try {
+      const text = await readFile(`/proc/${pid}/stat`, 'utf8');
+      const fields = text.slice(text.lastIndexOf(')') + 2).trim().split(/\s+/);
+      const cpuSeconds = (Number(fields[11]) + Number(fields[12])) / resourceUnits[0];
+      const reapedChildCpuSeconds = (Number(fields[13]) + Number(fields[14])) / resourceUnits[0];
+      const rssBytes = Number(fields[21]) * resourceUnits[1];
+      if ([cpuSeconds, reapedChildCpuSeconds, rssBytes].every(Number.isFinite)) processes.push({ pid, label, cpuSeconds, reapedChildCpuSeconds, rssBytes });
+    } catch { /* Short-lived owned workers/backends can exit between samples. */ }
+  }
+  capacityResourceProfile.samples += 1;
+  capacityResourceProfile.status = 'MEASURED_LINUX_PROC_SAMPLES';
+  capacityResourceProfile.peakProcessRssBytes = Math.max(capacityResourceProfile.peakProcessRssBytes, ...processes.map(item => item.rssBytes));
+  capacityResourceProfile.peakSumProcessRssBytes = Math.max(capacityResourceProfile.peakSumProcessRssBytes, processes.reduce((sum, item) => sum + item.rssBytes, 0));
+  if (postmaster && processes.some(item => item.pid === postmaster)) {
+    const seconds = processes.filter(item => postgresPids.has(item.pid)).reduce((sum, item) => sum + item.cpuSeconds + (item.pid === postmaster ? item.reapedChildCpuSeconds : 0), 0);
+    const at = performance.now();
+    if (previousPostgresCpu?.postmaster === postmaster && seconds >= previousPostgresCpu.seconds) {
+      const delta = seconds - previousPostgresCpu.seconds;
+      capacityResourceProfile.postgresCpuSecondsObserved += delta;
+      capacityResourceProfile.peakPostgresCpuPercentOneCore = Math.max(capacityResourceProfile.peakPostgresCpuPercentOneCore, delta * 100_000 / Math.max(1, at - previousPostgresCpu.at));
+    }
+    previousPostgresCpu = { postmaster, seconds, at };
+  }
+  return { status: 'MEASURED_LINUX_PROC_SAMPLES', processes };
 }
 function cleanup() {
   cleanupPromise ??= cleanupOwnedResources();
@@ -127,6 +212,17 @@ function dropOwnedDatabase(name) {
 }
 async function cleanupOwnedResources() {
   await stopChildren();
+  if (createdCluster) {
+    const status = spawnSync(pgBin('pg_ctl'), ['-D', clusterPath, 'status'], { env: pgEnvironment('postgres'), encoding: 'utf8' });
+    if (status.status === 3) {
+      try {
+        rmSync(clusterPath, { recursive: true, force: true });
+        createdCluster = false;
+        createdDatabase = false;
+        createdRestoreDatabase = false;
+      } catch { process.exitCode = 1; console.error('The stopped owned cluster could not be removed; its temporary files were retained.'); return; }
+    }
+  }
   if (createdRestoreDatabase && dropOwnedDatabase(restoreDatabase)) createdRestoreDatabase = false;
   if (createdDatabase && dropOwnedDatabase(database)) createdDatabase = false;
   if (createdCluster) {
@@ -140,22 +236,24 @@ async function cleanupOwnedResources() {
 function removeTemporaryFiles() {
   if (!createdCluster) try { rmSync(tempHome, { recursive: true, force: true }); } catch { /* owned temporary directory */ }
 }
-async function waitFor(url, headers = {}, timeoutMs = 30_000) {
+async function waitFor(url, headers = {}, timeoutMs = 30_000, signal) {
   const deadline = Date.now() + timeoutMs;
   let lastError = 'not ready';
   while (Date.now() < deadline) {
+    signal?.throwIfAborted();
     try {
-      const response = await fetch(url, { headers });
+      const response = await fetch(url, { headers, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(1_000)]) : AbortSignal.timeout(1_000) });
       if (response.ok) return response;
       lastError = `HTTP ${response.status}`;
     } catch (error) { lastError = error instanceof Error ? error.message : 'request failed'; }
     await new Promise(resolve => setTimeout(resolve, 150));
   }
+  signal?.throwIfAborted();
   throw new Error(`Timed out waiting for ${url} (${lastError}).`);
 }
 async function jsonRequest(url, options = {}) {
   const headers = { accept: 'application/json', ...(options.json === undefined ? {} : { 'content-type': 'application/json' }), ...(options.headers || {}) };
-  const response = await fetch(url, { method: options.method || 'GET', headers, body: options.json === undefined ? undefined : JSON.stringify(options.json) });
+  const response = await fetch(url, { method: options.method || 'GET', headers, signal: options.signal ?? AbortSignal.timeout(30_000), body: options.json === undefined ? undefined : JSON.stringify(options.json) });
   const text = await response.text();
   let body;
   try { body = JSON.parse(text); } catch { throw new Error(`Expected JSON from ${url}, received HTTP ${response.status}.`); }
@@ -176,7 +274,9 @@ function createFixtureSql() {
 
 async function main() {
   assert(nodeMajor === 24, 'Use Node.js 24 for the HTTP rehearsal.');
-  assert([...args].every(value => value === '--hold' || value === '--restart-drill'), 'Usage: node scripts/verify-roadmap-http.mjs [--hold] [--restart-drill]');
+  assert(capacityArguments.length <= 1 && [...args].every(value => value === '--hold' || value === '--restart-drill' || /^--capacity-seconds=[1-9]\d{0,3}$/.test(value)), 'Usage: node scripts/verify-roadmap-http.mjs [--hold] [--restart-drill] [--capacity-seconds=1..1800]');
+  assert(capacitySeconds === null || (Number.isInteger(capacitySeconds) && capacitySeconds >= 1 && capacitySeconds <= 1800), 'Capacity duration must be 1..1800 seconds.');
+  assert(capacitySeconds !== 1800 || restartDrill, 'The 30-minute capacity component run requires --restart-drill for its isolated database.');
   assert(/^\d{1,5}$/.test(pgPort) && Number(pgPort) >= 1 && Number(pgPort) <= 65535, 'AMBASSADORS_HTTP_PGPORT must be a numeric loopback PostgreSQL port.');
   assert(existsSync(postgrestBin), `BLOCKED: PostgREST is unavailable at ${postgrestBin}; no binary was installed by this rehearsal.`);
   mkdirSync(tempHome, { recursive: true, mode: 0o700 });
@@ -284,6 +384,75 @@ async function main() {
   assert(casesData.total === 0, 'The seeded cases page was not empty.');
   assert(playbooksData.total === 0, 'The seeded playbooks page was not empty.');
   const operations = await verifyOperationsHttp({ origin, jsonRequest, dataOf, staffHeaders, sql, quoteLiteral });
+  let capacity = null;
+  let capacitySessionIssues = 0;
+  if (capacitySeconds !== null) {
+    const staffSessions = [];
+    const seenCookies = new Set();
+    for (let attempt = 0; staffSessions.length < 100 && attempt < 300; attempt += 1) {
+      const actor = staffSessions.length % 2 ? 'manager_demo' : 'operator_demo';
+      const session = await jsonRequest(`${origin}/api/v1/demo/session`, { method: 'POST', headers: { origin }, json: { persona: actor } });
+      const principal = dataOf(session, 'capacity staff session');
+      capacitySessionIssues += 1;
+      const cookie = session.response.headers.get('set-cookie')?.split(';', 1)[0];
+      assert(principal.actorId === actor && cookie?.startsWith('ambassadors_demo_session='), 'A capacity staff session could not be verified.');
+      if (!seenCookies.has(cookie)) { seenCookies.add(cookie); staffSessions.push({ actor, cookie }); }
+      else await new Promise(resolve => setTimeout(resolve, 2));
+    }
+    assert(staffSessions.length === 100, 'The capacity workload did not obtain 100 distinct signed staff sessions.');
+    const runWorker = async (batchId, maximum, signal) => {
+      assert(createdDatabase && !stopRequested, 'The capacity worker requires its newly owned database.');
+      const worker = launch(process.execPath, ['scripts/campaign-batch-worker.mjs', batchId], baseEnv({
+        PGHOST: '127.0.0.1', PGPORT: pgPort, PGUSER: pgUser, PGDATABASE: database,
+        SUPABASE_URL: proxyOrigin, AMBASSADORS_AUTH_MODE: 'local', AMBASSADORS_LOCAL_DEMO: 'true',
+        AMBASSADORS_CAMPAIGN_FAKE_TRANSPORT: 'true', AMBASSADORS_CAMPAIGN_REHEARSAL_DATABASE: database,
+        AMBASSADORS_CAMPAIGN_WORKER_MAX: String(maximum),
+      }), 'capacity campaign worker', true);
+      await awaitOwnedChild(worker, signal, 20 * 60_000);
+    };
+    const restartDatabase = async signal => {
+      assert(restartDrill && createdCluster && createdDatabase, 'Capacity may only restart its own isolated cluster.');
+      const fingerprintSql = `select jsonb_build_object('customers',(select count(*) from public.customers),'orders',(select count(*) from public.orders),'events',(select count(*) from public.agent_events),'recipients',(select count(*) from ambassadors_local_campaign_batches.recipients),'accepted',(select count(*) from ambassadors_local_campaign_batches.recipients where state='accepted'));`;
+      const before = sql(fingerprintSql);
+      const started = Date.now();
+      const stop = launch(pgBin('pg_ctl'), ['-w', '-D', clusterPath, '-m', 'immediate', 'stop'], pgEnvironment('postgres'), 'capacity database stop');
+      await awaitOwnedChild(stop, signal);
+      const start = launch(pgBin('pg_ctl'), ['-w', '-D', clusterPath, '-l', join(tempHome, 'postgres.log'), '-o', `-h 127.0.0.1 -p ${pgPort} -k ${tempHome}`, 'start'], pgEnvironment('postgres'), 'capacity database restart');
+      await awaitOwnedChild(start, signal);
+      await waitFor(`${postgrestOrigin}/organizations?select=id`, { authorization: `Bearer ${serviceToken}` }, 30_000, signal);
+      assert(sql(fingerprintSql) === before, 'Capacity restart changed persisted fixture counts.');
+      const recovered = await jsonRequest(`${origin}/api/v1/customers/page?limit=1`, { headers: staffHeaders, signal });
+      assert(dataOf(recovered, 'capacity recovered staff API').total === 10012, 'The capacity staff API did not recover its complete customer count.');
+      return { apiRecovered: true, recoveryMs: Date.now() - started, mode: 'immediate', realMoney: false, liveDelivery: false };
+    };
+    const controller = new AbortController();
+    activeCapacityController = controller;
+    const deadline = setTimeout(() => controller.abort(), (capacitySeconds + 60) * 1000);
+    try {
+      activeCapacityRun = runRoadmapCapacityHttp({ origin, sql, ownedDatabase: database, staffSessions,
+        fixtureProvenance: { sourceHash: buildEvidence.trackedFilesSha256, sourceCommit: buildEvidence.sourceCommit, migrationVersion: migrations.at(-1) },
+        durationMs: capacitySeconds * 1000, signal: controller.signal,
+        resourceProfile: capacityResourceProfile,
+        observeConnections: ({ signal }) => observeOwnedConnections(signal),
+        ...(capacitySeconds === 1800 ? { runAdjoin: ({ signal }) => verifyCapacityOperations({ origin, jsonRequest, dataOf, sql, quoteLiteral, staffSessions, runWorker, restartDatabase, signal }) } : {}),
+      });
+      capacity = await activeCapacityRun;
+      mkdirSync(join(projectRoot, 'output', 'release'), { recursive: true });
+      const capacityArchive = join(projectRoot, 'output', 'release', 'capacity-http');
+      mkdirSync(capacityArchive, { recursive: true });
+      writeFileSync(join(capacityArchive, `${database}.json`), `${JSON.stringify(capacity, null, 2)}\n`, { mode: 0o600 });
+      writeFileSync(join(projectRoot, 'output', 'release', 'capacity-http.json'), `${JSON.stringify(capacity, null, 2)}\n`, { mode: 0o600 });
+      assert(!capacity.failure && capacity.status !== 'CANCELLED', 'The capacity workload failed; see retained capacity-http.json.');
+      if (capacitySeconds < 1800) assert(capacity.requests.total > 0 && capacity.requests.errors === 0, 'The capacity HTTP smoke had unexpected failures; see retained report.');
+      if (capacitySeconds === 1800) {
+        assert(capacity.gates.steadyThirtyMinutes === 'MEASURED_DURATION_ONLY', 'The full HTTP component run did not sustain the required 30-minute steady duration.');
+        for (const key of ['searchDetailLatency', 'unexpectedErrorRate']) assert(capacity.gates[key] === 'PASS', `Capacity ${key} missed its target; see retained report.`);
+        assert(capacity.adjoin.status === 'MEASURED' && capacity.restart.status === 'MEASURED', 'The full HTTP component run did not verify its transactional and restart proof.');
+        assert(capacity.activeClients.peak === 100 && capacity.burst.roundsCompleted === 2 && capacity.burst.windows.every(window => window.completed && window.observedMs >= 60_000), 'The full HTTP component run missed its sustained burst target.');
+        assert(capacity.gates.databaseConnections === 'MEASURED' && capacity.gates.osResourceProfile === 'MEASURED_LINUX_PROC_SAMPLES', 'The full HTTP component run requires measured owned-database connections and Linux process resource samples.');
+      }
+    } finally { clearTimeout(deadline); controller.abort(); activeCapacityController = undefined; activeCapacityRun = undefined; }
+  }
   const smsOutboxRows = Number(sql('select count(*) from ambassadors_sms_private.outbox;'));
   assert(smsOutboxRows === 0, 'The operations rehearsal unexpectedly admitted SMS work.');
 
@@ -297,7 +466,7 @@ async function main() {
     await waitFor(`${postgrestOrigin}/organizations?select=id`, { authorization: `Bearer ${serviceToken}` });
     assert(sql(fingerprintSql) === beforeRestart, 'The owned database restart changed persisted fixture facts.');
     const recoveredPage = await jsonRequest(`${origin}/api/v1/customers/page?limit=2`, { headers: staffHeaders });
-    assert(recoveredPage.response.status === 200 && dataOf(recoveredPage, 'recovered customer page').total === 12, 'The staff API did not recover after the owned database restart.');
+    assert(recoveredPage.response.status === 200 && dataOf(recoveredPage, 'recovered customer page').total === (capacity ? 10012 : 12), 'The staff API did not recover after the owned database restart.');
     const recoveredOrder = await jsonRequest(`${origin}/api/integrations/mock/order-events`, { method: 'POST', headers: integrationHeaders, json: event });
     assert(JSON.stringify(dataOf(recoveredOrder, 'recovered mock replay')) === JSON.stringify(firstReceipt), 'A restart changed the idempotent mock-order receipt.');
     const restartRecoveryMs = Date.now() - recoveredAt;
@@ -320,13 +489,14 @@ async function main() {
     status: 'PASS_PROVIDER_FREE_HTTP_REHEARSAL', scenario: 'dew-edit-skincare', database, postgresVersion, postgrest: String(postgrestVersion.stdout).trim(), ports, builtNext: true,
     sourceCommit: buildEvidence.sourceCommit, sourceEvidence: buildEvidence,
     buildId: buildEvidence.buildId,
-    authFixture: { databaseUsers: fixtureUsers.length, databaseSessionRows: fixtureUsers.length, localPersonaSessionsCreated: 4, sessionNotAfter: 'future fixture timestamps' },
+    authFixture: { databaseUsers: fixtureUsers.length, databaseSessionRows: fixtureUsers.length, localPersonaSessionsCreated: 4 + capacitySessionIssues + (capacitySeconds === 1800 ? 1 : 0), distinctCapacityStaffSessions: capacity ? 100 : 0, sessionNotAfter: 'future fixture timestamps' },
     mockOrderReplay: { first: firstReceipt.status, second: secondReceipt.status, onePurchaseFact: true, samePurchaseFactId: true, exactReplayIsIdempotent: true },
     databaseInvariants: { baseline, afterEvent, eventState },
     pagedStaffApis: { unauthorizedStatus: unauthorizedCustomers.response.status, customers: { firstCount: firstPageData.items.length, secondCount: secondPageData.items.length, total: firstPageData.total, cursorAdvanced: true }, casesTotal: casesData.total, playbooksTotal: playbooksData.total },
     providerProof: { mockCapabilitiesEnabled: sharedEnv.AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED === 'true' ? ['zapier_order_events'] : [], liveProviderFlagsEnabled, liveProviderTransportConfigured, smsOutboxRows, liveOutboundCallsIndependentlyInstrumented: false, note: 'The mock Zapier boundary uses a random local token. Live SMS, Telegram and model flags/credentials are disabled in the sanitized child environment; this is configuration/outbox evidence, not an independent network-call counter.' },
     recoveryDrill,
     operations,
+    capacity,
   };
   mkdirSync(join(projectRoot, 'output', 'release'), { recursive: true });
   writeFileSync(artifactPath, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
@@ -342,7 +512,8 @@ for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) process.on(sig
   stopRequested = true;
   const held = Boolean(releaseHold);
   releaseHold?.();
-  void cleanup().then(() => {
+  activeCapacityController?.abort();
+  void Promise.resolve(activeCapacityRun).catch(() => {}).then(() => cleanup()).then(() => {
     removeTemporaryFiles();
     process.exit(process.exitCode || (held ? 0 : code));
   }).catch(() => { process.exit(1); });

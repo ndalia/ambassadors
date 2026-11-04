@@ -1,6 +1,6 @@
 # Roadmap execution status
 
-Updated 2026-11-03. This is a delivery ledger, not a production-readiness declaration.
+Updated 2026-11-04. This is a delivery ledger, not a production-readiness declaration.
 
 Agreed pilot: the existing Dew Edit skincare workspace, US customers, Zapier integration, mock orders, SMS notifications linking to authenticated A2UI web cards. Commerce remains simulated. No paid account upgrade or live SMS send is part of the verification recorded here.
 
@@ -9,7 +9,7 @@ Agreed pilot: the existing Dew Edit skincare workspace, US customers, Zapier int
 | Phase 0 — release integrity | Node 24 selection/enforcement and verified Vercel runtime; explicit provider-free database CI gate; source-fingerprinted build/test/HTTP evidence; isolated database restart/restore and interruption cleanup rehearsal; rollback runbook | Exact merged-commit CI, separate hosted staging/production, deployment association, hosted staging rollback and restore rehearsal |
 | Phase 1 — bounded data path | Paged customer/case/playbook APIs and consuming screens; bounded run summaries/event history in operator/approvals with customer evidence redaction; customer-owned historical order cursors; filtered counts/cursors; bounded skincare comparisons; managed measured read indexes | Remaining purchase/catalog/outcome reads; asynchronous projections; hosted index application/plans; complete mixed HTTP/UI workload and realistic retention |
 | Phase 2 — reliable integration execution | Default-off official Twilio binding, signed status/STOP routes, authenticated A2UI task links, safe mock Zapier ingress; synthetic campaign admission in 100-member chunks up to 10,000, exact Manager launch, fake quota/concurrency, ordering, leases/fences, failure replay and cancellation | Real SMS bulk-consent model, hosted workers/provider quotas and delivery reconciliation; full mixed-workload/burst/restart acceptance; production integration onboarding |
-| Phase 3 — daily operations | Search/paging and guarded source navigation; persisted fictional-staff ownership/handoff, internal notes, due/severity fields, optimistic revisions and immutable audit; organization-wide triage with owner/severity/due filters and browser-scoped saved views | Full workflow detail, shared team views, real team provisioning and usability sessions |
+| Phase 3 — daily operations | Search/paging and guarded source navigation; persisted fictional-staff ownership/handoff, internal notes, due/severity fields, optimistic revisions and immutable audit; organization-wide triage with owner/severity/due filters and browser-scoped saved views; source-bound recovery workflow detail with paged jobs/events | Remaining workflow details, shared team views, real team provisioning and usability sessions |
 | Phase 4 — change management | Existing governed source-case/playbook decisions remain intact | Versioned evaluation sets, staged rollout/pause/rollback and outcome attribution by executable version |
 | Phase 5 — administration/trust | Existing single-business hosted roles remain; release and SMS setup procedures documented | Tenant provisioning/isolation throughout execution, full team administration, retention/export/deletion, backup/restore drills, alerts with owners and operational service plans |
 | Phase 6 — measured growth | No new capacity claim | Requires the 10,000-customer milestone, followed by separately measured 100,000/million-record workloads |
@@ -62,3 +62,15 @@ Previously verified foundation at `892bc64` (the following counts precede the tr
 The implementation is prepared for review on `codex/business-roadmap-sms-foundation`. It is not a completed Phase 0/1 exit or a production-capacity release: hosted environment separation, deployment association, rollback/restore and full acceptance workload remain open.
 
 The next daily-operations/history extension is described in [its verification guide](41_DAILY_OPERATIONS_AND_HISTORY.md). Its two disposable SQL suites and built HTTP proofs are required by the updated release gate; current PR CI is the authority for the combined source revision. A mixed HTTP acceptance harness is being implemented separately; no full capacity result is claimed.
+
+The recovery/performance extension adds [read-only recovery evidence](43_RECOVERY_WORKFLOW_EVIDENCE.md)
+and the [mixed HTTP capacity harness](42_MIXED_HTTP_CAPACITY.md). Recovery SQL
+and built HTTP proof passed locally, including flag-off history and foreign
+ownership rejection. The complete required SQL suites recorded 43 successful
+checks with no skips; a source-bound final report is still required after
+parallel edits settle. The optimized customer page uses one bounded RPC and
+reuses its existing index. Its 15-second local comparison improved the observed
+search/detail p95 bound from 750 to 125 ms with no request errors. This does not
+complete the 30-minute capacity gate. The labelled CI component job measures
+that duration, purchase/stock races, fake 10k campaign, restart and owned Linux
+resources; browser/network usability and hosted cost remain separate gates.

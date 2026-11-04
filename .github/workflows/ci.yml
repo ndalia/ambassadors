@@ -15,7 +15,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 65
     env:
       AMBASSADORS_TEST_POSTGRES_IMAGE: postgres:17@sha256:3b0cda93be7c8dba2ed484d19393d93845dc3dafb88973e248ba8e6d99d784e1
     steps:
@@ -70,8 +70,14 @@ jobs:
           chmod 0755 "$install_dir/postgrest"
           export AMBASSADORS_POSTGREST_BIN="$install_dir/postgrest"
           export AMBASSADORS_POSTGRES_BIN_DIR=/usr/lib/postgresql/17/bin
-          node scripts/verify-roadmap-http.mjs --restart-drill
+          node scripts/verify-roadmap-http.mjs --restart-drill --capacity-seconds=15
           node scripts/verify-roadmap-interruption.mjs > output/release/interruption.json
+      - name: Full provider-free mixed HTTP capacity component run
+        if: contains(github.event.pull_request.labels.*.name, 'capacity-acceptance')
+        env:
+          AMBASSADORS_POSTGREST_BIN: ${{ runner.temp }}/postgrest-v16.5/postgrest
+          AMBASSADORS_POSTGRES_BIN_DIR: /usr/lib/postgresql/17/bin
+        run: node scripts/verify-roadmap-http.mjs --restart-drill --capacity-seconds=1800
       - name: Associate source, migrations, checks and build
         run: npm run release:manifest
       - name: Retain release evidence
