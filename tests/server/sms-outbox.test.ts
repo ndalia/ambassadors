@@ -22,6 +22,11 @@ describe('manual SMS outbox policy: mocked provider/storage contracts', () => {
     f.state.task.version++; await expect(s.enqueue(request, f.enqueue)).rejects.toMatchObject({ code: 'CONFLICT' });
     expect(f.provider.send).not.toHaveBeenCalled();
   });
+  it('rejects a replaced consent when the caller pins the reviewed grant', async () => {
+    const f = fixture(); f.state.contact.consentId = uuid(6);
+    await expect(f.service().enqueue(request, { ...f.enqueue, expectedConsentId: uuid(3) })).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(f.store.enqueue).not.toHaveBeenCalled(); expect(f.provider.send).not.toHaveBeenCalled();
+  });
   it('performs one bounded send to a current verified contact after beginSend, with a login-required link', async () => {
     const f = fixture(); const s = f.service(); await s.enqueue(request, f.enqueue);
     const result = await s.dispatch(request, f.dispatch); expect(result.state).toBe('accepted');

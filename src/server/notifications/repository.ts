@@ -46,6 +46,7 @@ const smsGrantInput = z.object({ contactId: z.uuid(), expiresInSeconds: z.number
 const smsGrantReceipt = z.object({ id: z.uuid(), contactId: z.uuid(), purpose: z.literal('demo_notification'), expiresAtMs: z.number().int().positive().safe() }).strict();
 const smsRevokeInput = z.object({ consentId: z.uuid(), idempotencyKey }).strict();
 const smsRevokeReceipt = z.object({ id: z.uuid(), revoked: z.literal(true) }).strict();
+const smsEnqueueReplayInput = z.object({ taskId: z.uuid(), idempotencyKey, expectedConsentId: z.uuid().optional() }).strict();
 export type SmsRpc = (name: string, args: Record<string, unknown>) => Promise<unknown>;
 export type SmsDeliveryScope = { accountSid: string; messagingServiceSid: string };
 const smsDeliveryScope = z.object({
@@ -62,6 +63,35 @@ function transport(rpc: SmsRpc): SmsRpc {
     if (error instanceof AppError && ['UNAUTHORIZED', 'INVALID_INPUT', 'CONFLICT', 'NOT_FOUND', 'CONSENT_REQUIRED', 'NOT_CONFIGURED'].includes(error.code)) throw error;
     throw new AppError('INTERNAL_ERROR', 'The SMS database action could not be completed.');
   } };
+}
+
+/**
+ * Read-only exact replay for a previously persisted admission. It deliberately
+ * does not require the current SMS configuration, contact, or consent state.
+ */
+export function createSmsEnqueueReplayRepository(options: { rpc: SmsRpc }) {
+  const call = transport(options.rpc);
+  return {
+    async lookup(principal: Principal, input: unknown) {
+      const now = Date.now();
+      if (!Number.isSafeInteger(now) || now < 0 || principal.orgId !== 'northline' || principal.role !== 'customer'
+        || principal.actorId !== principal.customerId || !customer.safeParse(principal.customerId).success
+        || !Number.isSafeInteger(principal.expiresAt) || principal.expiresAt <= now) denied();
+      const parsed = smsEnqueueReplayInput.safeParse(input);
+      if (!parsed.success) invalid();
+      const value = await call('ambassadors_sms_enqueue_replay', {
+        p_org: principal.orgId,
+        p_actor: principal.actorId,
+        p_task: parsed.data.taskId,
+        p_key: parsed.data.idempotencyKey,
+        p_expected_consent: parsed.data.expectedConsentId ?? null,
+      });
+      if (value === null) return null;
+      const row = decode(smsReceiptSchema, value);
+      if (row.taskId !== parsed.data.taskId) throw new AppError('INTERNAL_ERROR', 'The persisted SMS replay binding is invalid.');
+      return row;
+    },
+  };
 }
 
 /** Real RPC mapping. Explicit transport/session; production additionally requires the server notification opt-in. */
