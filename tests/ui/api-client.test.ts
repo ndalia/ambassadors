@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, getShipmentRecoveryPreview, enqueueCustomerExperience, getWorkflowWorkspace, updateWorkflowDefinition, createCustomerContext, updateCustomerContext, getCustomerBrain, advanceCustomerAgentTask, createCustomerAgentTask, getCustomerOutreachDraft, getCustomerTaskReasoning, generateCustomerTaskReasoning, sendTelegramOutreach, createConsent, getCampaignRecommendations, getDashboard, isSentCampaignConflict, launchCampaign, selectDemoPersona } from '../../src/lib/api-client';
+import { getRunEventsPage } from '../../src/lib/client/run-history';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -113,6 +114,13 @@ describe('workspace API client', () => {
     expect(isSentCampaignConflict(new ApiError('CONFLICT', 'Draft conflict.', { campaignStatus: 'draft', campaignId: 'fall-edit' }), 'fall-edit')).toBe(false);
     expect(isSentCampaignConflict(new ApiError('CONFLICT', 'Different campaign.', { campaignStatus: 'sent', campaignId: 'other' }), 'fall-edit')).toBe(false);
     expect(isSentCampaignConflict(new ApiError('UNAUTHORIZED', 'Not allowed.', details), 'fall-edit')).toBe(false);
+  });
+
+  it('rejects a paged run response containing an event from another run', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, data: {
+      items: [{ id: 'event-1', runId: 'other-run', type: 'tool_called', actor: 'brand_agent', summary: 'foreign', timestamp: '2026-11-03T00:00:00.000Z' }], total: 1, nextCursor: null, limit: 20,
+    } }))));
+    await expect(getRunEventsPage('run-1')).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
   });
 });
 

@@ -17,13 +17,31 @@ const first: HumanCase = { id: 'case-first', runId: 'run-first', customerId: 'ma
 const target: HumanCase = { ...first, id: 'case-target', runId: 'run-target', customerId: 'jordan', state: 'in_progress', summary: 'Targeted Jordan fulfillment case' };
 const resolved: HumanCase = { ...first, id: 'case-resolved', runId: 'run-resolved', state: 'resolved', summary: 'Resolved fulfillment case', resolution: 'Completed within policy.', evidence: 'Checked stock and consent.' };
 const cases = [first, target, resolved];
+const caseWork = {
+  asOf: '2026-11-03T20:00:00.000Z',
+  caseId: target.id,
+  state: 'in_progress',
+  revision: 3,
+  severity: 'normal',
+  dueAt: null,
+  assignee: { actorId: 'operator_demo', role: 'operator' },
+  staff: [{ actorId: 'operator_demo', role: 'operator' }, { actorId: 'manager_demo', role: 'manager' }],
+  audit: [],
+  auditCount: 0,
+  nextCursor: null,
+};
 const ok = (data: unknown) => new Response(JSON.stringify({ ok: true, data }), { headers: { 'Content-Type': 'application/json', 'x-data-mode': 'live_demo' } });
 function responseFor(path: string) {
   if (path === '/api/v1/cases') return ok(cases);
   if (path === '/api/v1/customers') return ok([maya, jordan]);
   if (path === '/api/v1/catalog') return ok([product]);
   if (path === '/api/v1/playbooks') return ok([]);
-  if (path.startsWith('/api/v1/runs/')) return ok({ id: path.split('/').at(-1), customerId: 'jordan', state: 'needs_human', task: 'Purchase requested item', events: [] });
+  if (path === '/api/v1/cases/case-target/work?limit=20') return ok(caseWork);
+  if (path.endsWith('/summary')) {
+    const runId = path.split('/').at(-2)!;
+    return ok({ id: runId, customerId: runId === target.runId ? 'jordan' : 'maya', state: 'needs_human', task: 'Purchase requested item' });
+  }
+  if (path.includes('/events/page?')) return ok({ items: [], total: 0, nextCursor: null, limit: 20 });
   throw new Error('Unexpected request ' + path);
 }
 let root: Root;
@@ -37,12 +55,28 @@ it('opens the exact persisted fulfillment case and its actual customer and trace
   navigation.query = 'caseId=case-target'; const fetchMock = vi.fn().mockImplementation(async (path: string) => responseFor(path)); vi.stubGlobal('fetch', fetchMock);
   await act(async () => root.render(createElement(Operator)));
   expect(detail()?.textContent).toContain(target.summary); expect(detail()?.textContent).toContain('Jordan Lee'); expect(detail()?.textContent).toContain('in progress'); expect(detail()?.textContent).not.toContain(first.summary);
-  expect(fetchMock.mock.calls.some((call) => call[0] === '/api/v1/runs/run-target')).toBe(true); expect(fetchMock.mock.calls.some((call) => call[0] === '/api/v1/runs/run-first')).toBe(false); expect(fetchMock.mock.calls.every((call) => call[1].method === 'GET')).toBe(true);
+  expect(fetchMock.mock.calls.some((call) => call[0] === '/api/v1/runs/run-target/summary')).toBe(true); expect(fetchMock.mock.calls.some((call) => call[0] === '/api/v1/runs/run-target/events/page?limit=20')).toBe(true); expect(fetchMock.mock.calls.some((call) => call[0] === '/api/v1/runs/run-first/summary')).toBe(false); expect(fetchMock.mock.calls.every((call) => call[1].method === 'GET')).toBe(true);
 });
 
 it('uses the returned case state for a resolved deep link', async () => {
   navigation.query = 'caseId=case-resolved'; vi.stubGlobal('fetch', vi.fn().mockImplementation(async (path: string) => responseFor(path)));
   await act(async () => root.render(createElement(Operator))); expect(detail()?.textContent).toContain(resolved.summary); expect(detail()?.textContent).toContain('Fulfillment completed.'); expect(container.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.textContent).toBe('Resolved · 1');
+});
+
+it('lets a Manager inspect ownership and unassign without exposing fulfillment resolution', async () => {
+  session.persona = 'manager_demo'; navigation.query = 'caseId=case-target';
+  const fetchMock = vi.fn().mockImplementation(async (path: string) => responseFor(path)); vi.stubGlobal('fetch', fetchMock);
+  await act(async () => { root.render(createElement(Operator)); await new Promise(resolve => setTimeout(resolve, 20)); });
+
+  const work = container.querySelector<HTMLElement>('[aria-label="Case work"]');
+  expect(work?.textContent).toContain('operator_demo');
+  const handoff = work?.querySelector<HTMLSelectElement>('select[aria-label="Handoff target"]');
+  expect(handoff).not.toBeNull();
+  expect(handoff?.disabled).toBe(false);
+  expect(handoff?.querySelector<HTMLOptionElement>('option[value=""]')?.disabled).toBe(false);
+  expect(container.querySelector('.resolution-form')).toBeNull();
+  expect(container.querySelector('form')).toBeNull();
+  expect(fetchMock.mock.calls.some(([path, init]) => path.endsWith('/resolve') && init?.method === 'POST')).toBe(false);
 });
 
 it('does not open the first case when a targeted case is absent and allows explicit manual selection', async () => {

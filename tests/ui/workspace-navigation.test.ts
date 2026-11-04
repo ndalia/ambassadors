@@ -15,7 +15,7 @@ it('makes reviewed knowledge reachable for Operators while preserving Manager-on
     const link = host.querySelector<HTMLAnchorElement>('a[href="/intelligence"]'); expect(link?.textContent).toBe('Intelligence & playbooks'); expect(link?.getAttribute('aria-current')).toBe('page'); expect(host.querySelector('a[href="/operator"]')).not.toBeNull(); expect(host.querySelector('a[href="/approvals"]')).toBeNull();
     session.role = 'manager'; await act(async () => root.render(createElement(WorkspaceNav)));
     expect(host.querySelector('nav a')?.getAttribute('href')).toBe('/workflows');
-    expect(host.querySelectorAll('a[href="/intelligence"]')).toHaveLength(1); expect(host.querySelector('a[href="/approvals"]')).not.toBeNull(); expect(host.querySelector('a[href="/operator"]')).toBeNull();
+    expect(host.querySelectorAll('a[href="/intelligence"]')).toHaveLength(1); expect(host.querySelector('a[href="/approvals"]')).not.toBeNull(); expect(host.querySelector('a[href="/operator"]')?.textContent).toBe('Exception inbox');
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });
 

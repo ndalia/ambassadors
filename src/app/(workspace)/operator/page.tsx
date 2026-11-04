@@ -6,11 +6,15 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowRight, ClipboardCheck, Pencil } from 'lucide-react';
 import { PageTitle } from '@/components/PageTitle';
 import { useDemoSession } from '@/components/DemoSessionProvider';
-import { ApiError, createIdempotencyKey, errorMessage, getCasePurchaseApproval, getCatalog, getCases, getCasesPage, getCustomer, getCustomers, getPlaybooks, getPlaybooksPage, getRun, isStaffPersona, notifyWorkflowChanged, resolveCase, type DataMode } from '@/lib/api-client';
-import { eventTone, filterCases, type CaseFilter } from '@/lib/client/operator-view';
+import { ApiError, createIdempotencyKey, errorMessage, getCasePurchaseApproval, getCatalog, getCases, getCasesPage, getCustomer, getCustomers, getPlaybooks, getPlaybooksPage, isStaffPersona, notifyWorkflowChanged, resolveCase, type DataMode } from '@/lib/api-client';
+import { getRunEventsPage, getRunSummary } from '@/lib/client/run-history';
+import { filterCases, type CaseFilter } from '@/lib/client/operator-view';
 import { formatCode } from '@/lib/client/dashboard-format';
 import { fulfillmentBlockedReason } from '@/lib/client/fulfillment-approval';
-import type { AgentRun, Customer, FulfillmentApproval, HumanCase, Playbook, Product } from '@/contracts';
+import type { AgentEvent, Customer, FulfillmentApproval, HumanCase, Playbook, Product } from '@/contracts';
+import type { RunSummary } from '@/contracts/run-history';
+import { RunEventTimeline } from '@/components/RunEventTimeline';
+import { CaseWorkPanel } from '@/components/CaseWorkPanel';
 
 function CasePurchaseApproval({ caseId, customerId, onReady, onClosed }: { caseId: string; customerId: string; onReady: (caseId: string, ready: boolean) => void; onClosed: (caseId: string) => void }) {
   const { authMode } = useDemoSession();
@@ -78,7 +82,11 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [playbooks, setPlaybooks] = useState<Playbook[]>([]);
   const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
-  const [run, setRun] = useState<AgentRun | null>(null);
+  const [runSummary, setRunSummary] = useState<RunSummary | null>(null);
+  const [runEvents, setRunEvents] = useState<AgentEvent[]>([]);
+  const [runEventTotal, setRunEventTotal] = useState(0);
+  const [runEventNextCursor, setRunEventNextCursor] = useState<string | null>(null);
+  const [runEventsLoading, setRunEventsLoading] = useState(false);
   const [dataMode, setDataMode] = useState<DataMode>('unknown');
   const [loading, setLoading] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -105,15 +113,21 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
   const requestedTarget = useRef<HumanCase | null>(null);
   const activeQueue = useRef(false);
   const queueSequence = useRef(0);
+  const runHistorySequence = useRef(0);
+  const runHistoryController = useRef<AbortController | null>(null);
   const resolutionKeys = useRef(new Map<string, { signature: string; key: string }>());
 
   const refreshQueue = useCallback(async () => {
-    if (persona !== 'operator_demo') {
+    if (!isStaffPersona(persona)) {
       setCases([]);
       setCustomers([]);
       setProducts([]);
       setPlaybooks([]);
-      setRun(null);
+      setRunSummary(null);
+      setRunEvents([]);
+      setRunEventTotal(0);
+      setRunEventNextCursor(null);
+      setRunEventsLoading(false);
       setLoading(false);
       return;
     }
@@ -223,21 +237,74 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
     return () => { active = false; controller.abort(); };
   }, [authMode, selectedCase?.customerId, selectedCase?.id]);
 
+  const loadRunHistory = useCallback(async (caseId: string, runId: string, customerId: string, cursor?: string) => {
+    runHistoryController.current?.abort();
+    const controller = new AbortController();
+    runHistoryController.current = controller;
+    const request = ++runHistorySequence.current;
+    const append = Boolean(cursor);
+    if (append) setRunEventsLoading(true);
+    else {
+      setDetailLoading(true);
+      setDetailError(null);
+      setRunSummary(null);
+      setRunEvents([]);
+      setRunEventTotal(0);
+      setRunEventNextCursor(null);
+    }
+    const current = () => activeQueue.current && selectedCaseRef.current === caseId && request === runHistorySequence.current && !controller.signal.aborted;
+    try {
+      if (append) {
+        const page = await getRunEventsPage(runId, { cursor, limit: 20 }, controller.signal);
+        if (!current()) return;
+        setRunEvents(events => [...events, ...page.data.items]);
+        setRunEventTotal(page.data.total);
+        setRunEventNextCursor(page.data.nextCursor);
+      } else {
+        const [summary, page] = await Promise.all([getRunSummary(runId, controller.signal), getRunEventsPage(runId, { limit: 20 }, controller.signal)]);
+        if (summary.data.customerId !== customerId) throw new ApiError('INVALID_RESPONSE', 'The run summary did not match this customer.');
+        if (!current()) return;
+        setRunSummary(summary.data);
+        setRunEvents(page.data.items);
+        setRunEventTotal(page.data.total);
+        setRunEventNextCursor(page.data.nextCursor);
+      }
+      if (current()) setDetailError(null);
+    } catch (reason) {
+      if (current()) setDetailError(errorMessage(reason));
+    } finally {
+      if (runHistoryController.current === controller) runHistoryController.current = null;
+      if (current()) {
+        if (append) setRunEventsLoading(false);
+        else setDetailLoading(false);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     setResolution('');
     setEvidence('');
     setReviewing(false);
     setDetailError(null);
-    setRun(null);
-    if (!selectedCase || dataMode !== 'live_demo') return;
-    let active = true;
-    setDetailLoading(true);
-    getRun(selectedCase.runId)
-      .then((response) => { if (active) setRun(response.data); })
-      .catch((reason) => { if (active) setDetailError(errorMessage(reason)); })
-      .finally(() => { if (active) setDetailLoading(false); });
-    return () => { active = false; };
-  }, [selectedCaseId, selectedCase?.runId, selectedCase?.state, dataMode]);
+    runHistoryController.current?.abort();
+    runHistorySequence.current++;
+    setRunSummary(null);
+    setRunEvents([]);
+    setRunEventTotal(0);
+    setRunEventNextCursor(null);
+    setRunEventsLoading(false);
+    if (!selectedCase || dataMode !== 'live_demo') {
+      setDetailLoading(false);
+      return;
+    }
+    void loadRunHistory(selectedCase.id, selectedCase.runId, selectedCase.customerId);
+    return () => { runHistoryController.current?.abort(); runHistorySequence.current++; };
+  }, [dataMode, loadRunHistory, selectedCase?.id, selectedCase?.runId, selectedCase?.state]);
+
+  const loadMoreRunHistory = useCallback(() => {
+    if (!selectedCase || !runSummary || !runEventNextCursor || runEventsLoading) return;
+    void loadRunHistory(selectedCase.id, runSummary.id, selectedCase.customerId, runEventNextCursor);
+  }, [loadRunHistory, runEventNextCursor, runEventsLoading, runSummary, selectedCase]);
 
   async function submitResolution(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -265,13 +332,13 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
       if (!activeQueue.current) return;
       setCases((current) => current.map((item) => item.id === response.data.id ? response.data : item));
       if (selectedCaseRef.current !== resolvingCaseId) { notifyWorkflowChanged(); return; }
-      const runResult = await getRun(response.data.runId);
       const playbookResult = authMode === 'supabase'
         ? await getPlaybooksPage({ sourceCaseId: resolvingCaseId, limit: 20 })
         : await getPlaybooks();
       if (!activeQueue.current) return;
       if (selectedCaseRef.current !== resolvingCaseId) { notifyWorkflowChanged(); return; }
-      setRun(runResult.data);
+      await loadRunHistory(resolvingCaseId, response.data.runId, selectedCase.customerId);
+      if (!activeQueue.current || selectedCaseRef.current !== resolvingCaseId) { notifyWorkflowChanged(); return; }
       setPlaybooks('items' in playbookResult.data ? playbookResult.data.items : playbookResult.data);
       setReviewing(false);
       setFilter('all');
@@ -292,7 +359,7 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
   const openCount = authMode === 'supabase' ? openTotal : cases.filter((item) => item.state !== 'resolved').length;
   const resolvedCount = authMode === 'supabase' ? resolvedTotal : cases.length - openCount;
   const displayedTotal = authMode === 'supabase' ? (filter === 'all' ? allTotal : filter === 'resolved' ? resolvedTotal : openTotal) : matchingCases.length;
-  const attempted = run?.events.filter((event) => event.type === 'tool_called' || event.type === 'tool_failed') ?? [];
+  const attempted = runEvents.filter((event) => event.type === 'tool_called' || event.type === 'tool_failed');
   const canResolve = dataMode === 'live_demo';
   const canComplete = canResolve && approvalReadiness?.caseId === selectedCase?.id && approvalReadiness?.ready === true;
 
@@ -303,17 +370,16 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
         title="Exception inbox"
         description="Review blocked orders, complete fulfillment, and save evidence for manager review."
       />
-      {!persona && <div className="notice" role="status">Choose Operator under Role to load the case queue.</div>}
-      {persona && persona !== 'operator_demo' && <div className="notice" role="status">Choose Operator under Role to resolve a case.</div>}
+      {!persona && <div className="notice" role="status">Choose Operator or Manager under Role to load the case queue.</div>}
       {error && <div className="error-banner" role="alert">{error}</div>}
       {targetNotice && <p className="notice" role="status">{targetNotice}</p>}
-      {persona === 'operator_demo' && (
+      {isStaffPersona(persona) && (
         <>
           <div className="operations-path" aria-label="Exception resolution process"><span>01 · Investigate</span><ArrowRight size={13} /><span>02 · Record evidence</span><ArrowRight size={13} /><Link href="/approvals">03 · Approve procedure</Link><ArrowRight size={13} /><Link href="/intelligence">04 · Inspect reuse</Link></div>
           <div className="data-toolbar">
             <button type="button" className="button button-secondary" disabled={loading || submitting} onClick={() => void refreshQueue()}>Refresh inbox</button>
             <span className={canResolve ? 'source-badge live' : 'source-badge'}>
-              {canResolve ? 'Operator queue' : dataMode === 'seeded' ? 'Seeded sample queue · resolution disabled' : 'Data source not reported'}
+              {canResolve ? persona === 'manager_demo' ? 'Manager review queue' : 'Operator queue' : dataMode === 'seeded' ? 'Seeded sample queue · resolution disabled' : 'Data source not reported'}
             </span>
           </div>
           {loading && !cases.length ? <div className="panel loading-state" role="status">Loading cases and customer context…</div> : !cases.length ? (
@@ -366,32 +432,20 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
                     <div><small>Suggested location</small><strong>{product?.beauty && selectedCase.locationSuggestion === 'SF-STORE' ? 'Reserve location' : selectedCase.locationSuggestion ?? 'Not provided'}</strong><em>{product?.beauty && selectedCase.locationSuggestion === 'SF-STORE' ? 'SF-STORE · server recommendation' : 'Suggested by the server'}</em></div>
                   </div>
                   {selectedCase.state !== 'resolved' && <CasePurchaseApproval key={selectedCase.id} caseId={selectedCase.id} customerId={selectedCase.customerId} onReady={approvalChanged} onClosed={approvalCaseClosed} />}
+                  <CaseWorkPanel key={'work-' + selectedCase.id + ':' + selectedCase.state} caseId={selectedCase.id} caseState={selectedCase.state} />
                   {detailLoading && <p className="muted-small" role="status">Loading persisted run trace…</p>}
-                  {detailError && <p className="error-text" role="alert">{detailError}</p>}
+                  {detailError && !runSummary && <p className="error-text" role="alert">{detailError}</p>}
                   {dataMode === 'seeded' && <div className="notice">This case is sample data. It has no persisted run or resolution, and write actions are disabled.</div>}
-                  {run && (
-                    <details className="trace-panel operator-action-history">
-                      <summary>Action history <small>{run.events.length} events · {attempted.length} tool attempts · {run.state.replace('_', ' ')}</small></summary>
-                      <ol className="event-list event-timeline">
-                        {run.events.map((event) => (
-                          <li key={event.id} className={'tone-' + eventTone(event.type)}>
-                            <span>{event.type.replaceAll('_', ' ')} · {event.actor.replace('_', ' ')}</span>
-                            <strong>{event.summary}</strong>
-                            <small>{new Date(event.timestamp).toLocaleString()}</small>
-                          </li>
-                        ))}
-                      </ol>
-                    </details>
-                  )}
+                  {runSummary && <RunEventTimeline className="trace-panel operator-action-history" title={'Action history · ' + attempted.length + ' loaded tool attempts'} runId={runSummary.id} events={runEvents} total={runEventTotal} nextCursor={runEventNextCursor} loading={runEventsLoading} error={detailError ?? undefined} onLoadMore={runEventNextCursor ? loadMoreRunHistory : undefined} />}
                   {selectedCase.state === 'resolved' ? (
                     <div className="success-panel" role="status">
                       <strong>Fulfillment completed.</strong>
                       <p>{selectedCase.resolution}</p>
                       <p>Evidence: {selectedCase.evidence}</p>
-                      {run?.receiptId && <p>Receipt ID: <code>{run.receiptId}</code></p>}
+                      {runSummary?.receiptId && <p>Receipt ID: <code>{runSummary.receiptId}</code></p>}
                       {selectedCase.operatorMinutes !== undefined && <small className="muted-small">Database RPC elapsed estimate: {selectedCase.operatorMinutes} minute(s); this is not measured operator UI time.</small>}
                     </div>
-                  ) : (
+                  ) : persona === 'operator_demo' ? (
                     <form className="resolution-form" onSubmit={submitResolution}>
                       <div className="eyebrow">Complete fulfillment</div>
                       {!reviewing && <button className="button button-secondary" type="button" onClick={() => {
@@ -438,6 +492,8 @@ function OperatorQueue({ requestedCaseId }: { requestedCaseId?: string }) {
                         </div>
                       )}
                     </form>
+                  ) : (
+                    <div className="notice" role="status">Fulfillment resolution is available to Operators. Use Case work to assign, triage, or record internal notes.</div>
                   )}
                   {casePlaybooks.map((item) => (
                     <div className="playbook-summary" key={item.id}>

@@ -52,7 +52,7 @@ const seedSql = `
     analyze customers; analyze agent_runs; analyze orders; analyze human_cases; analyze playbooks; analyze agent_events;
 `;
 function seed() { sql(seedSql); }
-function addBenchmarkIndexes() { sql(`begin;
+function applyReadIndexMigration() { sql(`begin;
     ${readFileSync(`${root}/supabase/migrations/${readIndexMigration}`, 'utf8')}
     analyze customers; analyze agent_runs; analyze orders; analyze human_cases; analyze playbooks; analyze agent_events;
   commit;`);
@@ -104,7 +104,9 @@ try {
   assert.equal(sql("select count(*)=3 from pg_roles where rolname in('anon','authenticated','service_role');",'postgres'),'t','Requires local fixture roles.');
   assert.equal(exists(),false,`Refusing to overwrite pre-existing ${database}.`);
   sql(`create database ${database};`,'postgres'); created=true; sql(`begin;${fixtureSql}commit;`); seed();
-  const before=stats(); const baselineQueryPlans=plans(); addBenchmarkIndexes(); const queryPlans=plans(); const [observed,...workers]=await Promise.all([runObserver(),...Array.from({length:concurrency},(_,i)=>runWorker(i+1))]); const after=stats();
-  const report={status:'MEASURED_SYNTHETIC_DATABASE_ONLY',startedAt,finishedAt:new Date().toISOString(),database,customers:10000,concurrency,durationSeconds:duration,fixtureHash:hash(seedSql),benchmarkSourceHash:hash(readFileSync(new URL(import.meta.url))),migrationHash:hash(migrationSql),before,after,observed,workerSamples:workers.reduce((sum,item)=>sum+item.samples,0),workers,baselineQueryPlans,queryPlans,gates:{providerFree:true,realHttp:false,realProviders:false,restartRecovery:false,duplicatePurchaseRaces:false,tenantIsolation:false,backupRestore:false,productionCapacity:false}};
+  const before=stats(); const baselineQueryPlans=plans(); applyReadIndexMigration();
+  assert.equal(sql("select count(*) from pg_index i join pg_class c on c.oid=i.indexrelid join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relname in ('idx_bounded_customers_name_trgm','idx_bounded_customers_org_id','idx_bounded_cases_org_state_id','idx_bounded_playbooks_org_status_id','idx_bounded_orders_customer_created','idx_bounded_events_run_created') and i.indisvalid and i.indisready;"),'6','All managed read indexes must be valid and ready.');
+  const queryPlans=plans(); const [observed,...workers]=await Promise.all([runObserver(),...Array.from({length:concurrency},(_,i)=>runWorker(i+1))]); const after=stats();
+  const report={status:'MEASURED_SYNTHETIC_DATABASE_ONLY',startedAt,finishedAt:new Date().toISOString(),database,customers:10000,concurrency,durationSeconds:duration,fixtureHash:hash(seedSql),benchmarkSourceHash:hash(readFileSync(new URL(import.meta.url))),migrationHash:hash(migrationSql),readIndexMigration,before,after,observed,workerSamples:workers.reduce((sum,item)=>sum+item.samples,0),workers,baselineQueryPlans,queryPlans,gates:{providerFree:true,realHttp:false,realProviders:false,restartRecovery:false,duplicatePurchaseRaces:false,tenantIsolation:false,backupRestore:false,productionCapacity:false}};
   const directory=`${root}/output/capacity/${startedAt.replaceAll(/[:.]/g,'-')}`; mkdirSync(directory,{recursive:true}); writeFileSync(`${directory}/benchmark.json`,JSON.stringify(report,null,2)+'\n'); writeFileSync(`${directory}/query-plans.json`,JSON.stringify({before:baselineQueryPlans,after:queryPlans},null,2)+'\n'); console.log(JSON.stringify({...report,artifactDirectory:directory}));
 } finally { if(created){try{sql(`drop database ${database} with(force);`,'postgres')}catch(error){console.error(`Cleanup failed for ${database}: ${error.message}`);process.exitCode=1}} }

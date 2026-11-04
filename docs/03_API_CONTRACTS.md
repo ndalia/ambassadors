@@ -3249,3 +3249,15 @@ select up to three distinct IDs; `includePreviews=false` omits profile reads and
 recommendation computation. Staff authorization and no-store responses remain.
 See `34_BOUNDED_SKINCARE_OVERVIEW.md` for concurrent-read semantics and remaining
 receipt-history/capacity gates.
+
+### Additive ADRs — synthetic campaigns and case work (2026-11-03)
+
+Integrator-approved new route families and types are specified in
+[synthetic campaign batches](ADR_CAMPAIGN_BATCHES.md) and
+[case ownership and handoff](ADR_CASE_WORK.md). Existing campaign, HumanCase,
+resolution and commerce DTOs remain unchanged. Both additions require persisted
+idempotency receipts and explicit optimistic revisions; neither grants live
+messaging or new commercial authority.
+
+The additive [bounded run history ADR](ADR_RUN_HISTORY.md) introduces summary
+and cursor-paged event reads while preserving the existing `AgentRun` route.

@@ -1,0 +1,15 @@
+.timeline { margin-top: 24px; padding-top: 22px; border-top: 1px solid #e8dfce; }
+.timeline summary { display: flex; justify-content: space-between; gap: 12px; cursor: pointer; color: #343a40; font-size: 12px; font-weight: 600; }
+.timeline summary small { color: #8a8476; font-size: 10px; font-weight: 400; text-align: right; overflow-wrap: anywhere; }
+.events { list-style: none; margin: 16px 0 0; padding: 0; }
+.events li { margin: 12px 0; padding: 0 0 0 14px; border-left: 2px solid #d9c9aa; font-size: 11px; line-height: 1.8; overflow-wrap: anywhere; }
+.events li span { display: block; color: #776d5b; text-transform: capitalize; }
+.events li strong { display: block; font-weight: 600; }
+.events li time { display: block; color: #8a8476; font-size: 10px; }
+.tone-failure { border-left-color: #b65d51 !important; }
+.tone-human { border-left-color: #8e759d !important; }
+.tone-success { border-left-color: #6d9070 !important; }
+.empty, .loading, .error { color: #827760; font-size: 12px; line-height: 1.7; }
+.error { color: #a14b3d; }
+.more { margin-top: 12px; border: 1px solid #d7cdbb; border-radius: 7px; padding: 8px 11px; background: #fffefa; color: #6e5b3e; font: inherit; font-size: 11px; cursor: pointer; }
+.more:disabled { cursor: wait; opacity: .6; }

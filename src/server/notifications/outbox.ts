@@ -91,7 +91,7 @@ export function createSmsOutbox(options: { enabled?: boolean; now: () => number;
       const sendOwner = await owner(request);
       if (sendOwner.customerId !== principal.customerId) throw new AppError('UNAUTHORIZED', 'The customer session changed.');
       const link = new URL(`/shop/${principal.customerId}`, origin); link.searchParams.set('taskId', claim.taskId);
-      const body = `Northline demo: ${names[principal.customerId]}, review your task: ${link.href} Reply STOP to opt out.`;
+      const body = `Dew Edit demo: ${names[principal.customerId]}, review your task: ${link.href} Reply STOP to opt out.`;
       // No phone, body, auth, private memory or link parameters are logged. SDK ambiguity must not trigger a second send.
       let result: ProviderResult;
       try { result = await options.provider.send({ to: current.contact.phone, body, notificationId: claim.id, attemptId: claim.attemptId,

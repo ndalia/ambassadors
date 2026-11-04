@@ -19,12 +19,13 @@ export function WorkspaceNav() {
   const growth = { href: '/growth', label: 'Promotions', icon: Megaphone };
   const analytics = { href: '/analytics', label: 'Analytics', icon: ChartNoAxesCombined };
   const demoLoop = { href: '/demo-loop', label: 'Customer journey', icon: ShoppingBag };
+  const exceptionInbox = { href: '/operator', label: 'Exception inbox', icon: LifeBuoy };
   const growthLinks = audience?.some(customer => customer.beauty) ? [growth] : [];
   const roleLinks = workspaceRole === 'manager' ? [
     analytics, ...(growthLinks.length ? [demoLoop] : []), ...growthLinks, { href: '/approvals', label: 'Approvals', icon: CheckCheck }, workflows,
-    intelligence,
+    exceptionInbox, intelligence,
     outcomes, campaigns, customers, catalog, conversations, replies,
-  ] : [analytics, ...(growthLinks.length ? [demoLoop] : []), ...growthLinks, conversations, replies, customers, campaigns, { href: '/operator', label: 'Exception inbox', icon: LifeBuoy }, workflows, intelligence, catalog, outcomes];
+  ] : [analytics, ...(growthLinks.length ? [demoLoop] : []), ...growthLinks, conversations, replies, customers, campaigns, exceptionInbox, workflows, intelligence, catalog, outcomes];
   const links = authMode === 'supabase' ? roleLinks.filter(link => !['/agent-lab', '/campaigns/queued'].includes(link.href)) : roleLinks;
   const groups = [
     { label: 'Operations', paths: ['/workflows', '/operator', '/customer-replies', '/approvals'] },

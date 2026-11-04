@@ -4,16 +4,19 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertBuildEvidence, assertSourceEvidence, readSourceEvidence } from './source-evidence.mjs';
 
 const sha256 = content => createHash('sha256').update(content).digest('hex');
 
 export function createReleaseManifest(root) {
   const read = path => readFileSync(resolve(root, path));
   const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  const sourceEvidence = readSourceEvidence(root);
   const tests = {};
   for (const name of ['unit', 'integration']) {
     const content = read(`output/release/${name}-tests.json`);
     const result = JSON.parse(content);
+    assertSourceEvidence(root, result.ambassadorsEvidence);
     assert.equal(result.success, true, `${name} checks did not pass.`);
     assert.equal(result.numFailedTests, 0, `${name} checks include failures.`);
     assert.ok(result.numPassedTests > 0, `${name} checks ran no passing tests.`);
@@ -26,12 +29,37 @@ export function createReleaseManifest(root) {
   assert.ok(migrations.length > 0, 'No migration evidence found.');
   const buildId = read('.next/BUILD_ID').toString().trim();
   assert.ok(buildId.length > 0, 'No production build ID found.');
+  assertBuildEvidence(root, buildId);
+  const commit = git(['rev-parse', 'HEAD']);
+  const httpContent = read('output/release/roadmap-http-rehearsal.json');
+  const http = JSON.parse(httpContent);
+  assert.equal(http.status, 'PASS_PROVIDER_FREE_HTTP_REHEARSAL', 'The required HTTP rehearsal did not pass.');
+  assert.equal(http.sourceCommit, commit, 'HTTP evidence belongs to another commit.');
+  assertSourceEvidence(root, http.sourceEvidence);
+  assert.equal(http.buildId, buildId, 'HTTP evidence belongs to another production build.');
+  assert.equal(http.recoveryDrill?.apiRecovered, true, 'The owned database restart was not verified.');
+  assert.equal(http.recoveryDrill?.fixtureCountsAndReceiptPreserved, true, 'The fictional backup restore was not verified.');
+  const operations = http.operations;
+  assert.equal(operations?.simulatedPurchaseRace?.attempts, 10, 'The parallel purchase proof is missing.');
+  for (const field of ['distinctRuns', 'distinctOrders', 'distinctCases']) assert.equal(operations.simulatedPurchaseRace[field], 1, 'The purchase proof includes duplicate effects.');
+  assert.equal(operations.simulatedPurchaseRace.foreignCustomerStatus, 403, 'The purchase ownership denial was not verified.');
+  for (const field of ['claimPersisted', 'handoffPersisted', 'triagePersisted', 'exactReceiptReplay']) assert.equal(operations.caseWork?.[field], true, 'The case-work proof is incomplete.');
+  assert.equal(operations.caseWork.staleVersionStatus, 409, 'The stale case-work denial was not verified.');
+  assert.equal(operations.caseWork.customerAuditStatus, 403, 'The internal audit privacy denial was not verified.');
+  for (const field of ['boundedSummary', 'exactMicrosecondTies', 'customerReviewEvidenceRedacted']) assert.equal(operations.runHistory?.[field], true, 'The bounded run-history proof is incomplete.');
+  assert.equal(operations.runHistory.foreignCustomerStatus, 403, 'The run-history ownership denial was not verified.');
+  assert.equal(operations.syntheticCampaign?.acceptedFakeReceipts, 3, 'The synthetic campaign proof is missing.');
+  assert.equal(operations.syntheticCampaign.exactLaunchAndTickReplay, true, 'The campaign replay proof is missing.');
+  assert.equal(operations.syntheticCampaign.operatorLaunchStatus, 403, 'The campaign approval denial was not verified.');
+  assert.equal(operations.syntheticCampaign.unstartedCancellation, true, 'The campaign cancellation proof is missing.');
+  assert.equal(operations.syntheticCampaign.liveDelivery, false, 'The synthetic rehearsal must not claim live delivery.');
+  assert.equal(operations.commerceUnchanged, true, 'Case work unexpectedly changed commercial state.');
   const workingTreeClean = git(['status', '--porcelain']).length === 0;
-  return { schemaVersion: 1, createdAt: new Date().toISOString(), commit: git(['rev-parse', 'HEAD']),
-    workingTreeClean, releasable: workingTreeClean, node: process.version, buildId,
+  return { schemaVersion: 1, createdAt: new Date().toISOString(), commit,
+    workingTreeClean, releasable: workingTreeClean, node: process.version, buildId, sourceEvidence,
     integrationDatabaseImage: process.env.AMBASSADORS_TEST_POSTGRES_IMAGE ?? null,
     lockfileSha256: sha256(read('package-lock.json')), migrationVersion: migrations.at(-1).name.split('_')[0],
-    migrations, tests, ciRunUrl: process.env.GITHUB_ACTIONS === 'true'
+    migrations, tests, http: { reportSha256: sha256(httpContent), postgresVersion: http.postgresVersion, postgrestVersion: http.postgrest, restartAndRestoreVerified: true }, ciRunUrl: process.env.GITHUB_ACTIONS === 'true'
       ? `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : null };
 }
 

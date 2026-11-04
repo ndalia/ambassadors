@@ -2,15 +2,33 @@
 
 Updated 2026-11-03. Recommendation, not evidence that accounts are subscribed or connected. Prices USD before tax; confirm billing cadence, quota and checkout price before purchase. Assumptions: one business, 10,000 customer profiles, one developer, simulated orders, Zapier merchant ingress, and SMS linking to authenticated A2UI web cards. Customer count does not determine traffic or capacity.
 
+The user selected the existing **Dew Edit** skincare workspace for this pilot.
+Its catalog and customer data remain fictional; a registered sending entity and
+public business website have not been verified for live SMS registration.
+
 ## Current account check
 
 On 2026-11-03, a read-only SDK lookup of the project-configured Twilio account returned `type: Trial`, `status: active`. The SMS provider adapter requires an active Full account for this custom-link flow. Upgrade the existing account when activating live SMS; no billing change or message send was performed. Sender registration, Messaging Service and recipient consent remain separate setup gates.
+
+Read-only project inventory also showed one Ambassadors Vercel project and one
+Ambassadors Supabase project; a separate Ambassadors staging project was not
+present. The connectors did not expose the current billing plans, so this is
+not an audit of existing invoices. The Supabase organization also has another
+active project: if it shares the paid organization, its compute is additional
+to the two-project Ambassadors example below. One extra Micro adds about
+$10/month; the organization's compute credit is shared, not granted per project.
+
+The repository is private and owned by a personal GitHub account. A read-only
+branch-protection API check returned HTTP 403 with GitHub's explicit upgrade-to-Pro
+message. Enforced private-branch release checks therefore remain an account-plan
+gate; no visibility or protection setting was changed.
 
 ## Recommended stack
 
 | Service | Decision | Published starting price / planning allowance | What it does |
 | --- | --- | --- | --- |
 | Vercel Pro | Keep the existing hosting platform | $20/month starting price, usage overages and additional paid developer seats extra | Next.js app/API and preview deployments. Staff using Ambassadors are not Vercel developer seats. |
+| GitHub Pro | Needed to enforce required CI on this private personal repository | $4/month | Protected branches and required review/check controls; Actions usage beyond included compute is extra. |
 | Supabase Pro | Use for the production pilot, separate staging DB | $25/month organization plan, $10 monthly compute credit; Micro about $10/project/month | Database, Auth and persisted queues. Production + staging Micro projects total about $35/month before overages. This is a cost example, not a compute sizing result. |
 | Twilio Programmable Messaging | Required for live SMS | $0.0083 per US outbound/inbound SMS segment plus carrier fees; local number $1.15/month | Send a short notification and HTTPS link to customer task cards; signed delivery callbacks and opt-out handling. Use a paid account and approved registered sender. |
 | Zapier Professional | Use for merchant integration as requested | Advertised from $19.99/month; task tier and billing cadence change price | Webhook-based customer/catalog/order/stock events. Keep commercial authorization, deduplication and durable execution inside Ambassadors. |
@@ -20,20 +38,34 @@ On 2026-11-03, a read-only SDK lookup of the project-configured Twilio account r
 | OpenAI API | Optional bounded planning | Reserve $10–30/month initially, with application budgets; estimate | Optional explanations/planning. Existing deterministic ranking and policy checks remain primary. A ChatGPT subscription is not the API usage budget. |
 
 Sources checked: [Vercel pricing](https://vercel.com/pricing), [Supabase pricing](https://supabase.com/pricing), [Supabase compute billing](https://supabase.com/docs/guides/platform/manage-your-usage/compute), [Twilio US SMS pricing](https://www.twilio.com/en-us/sms/pricing/us), [Twilio registration fees](https://help.twilio.com/articles/1260803965530-What-pricing-and-fees-are-associated-with-the-A2P-10DLC-service), [Zapier pricing](https://zapier.com/pricing), [Render pricing](https://render.com/pricing), [Resend pricing](https://resend.com/pricing.md), [Supabase Cron](https://supabase.com/docs/guides/cron).
+GitHub sources: [plan features](https://docs.github.com/en/get-started/learning-about-github/githubs-plans), [Pro price](https://docs.github.com/en/get-started/learning-about-github/faq-about-changes-to-githubs-plans).
 
 ## Monthly budget examples
 
-The four core paid plans (Vercel, two Micro Supabase projects, entry-tier Zapier and Resend Pro) total about **$95/month**, before messaging, domain, overages and optional monitoring/worker hosting. A sensible fixed operating allowance is **$120–230/month**, plus SMS, optional model API usage and merchant-integration task overages. This combines the core service allowances above (excluding the optional OpenAI allocation) and is not a guaranteed invoice or proof of capacity. Add tax, backup/PITR requirements, extra developer seats and higher database/worker compute when measured needs justify them.
+For the current **local mock-order rehearsal**, no new paid subscription is
+needed. Keep live providers disabled. For a small invited live pilot, defer
+Zapier until a merchant is connected and use existing SMTP or Resend Free while
+invitations stay within its limits. Vercel Pro + GitHub Pro + two Micro Supabase
+projects + Twilio number/campaign recurring fees would start around **$62–70/month plus
+SMS**, before taxes, overages and other projects' compute. Adding entry-tier
+Zapier brings that example to about **$82–90/month plus SMS**. This is a small
+pilot budget, not the 10,000-person onboarding/traffic budget.
+
+The five core paid plans (Vercel, GitHub Pro, two Micro Supabase projects, entry-tier Zapier and Resend Pro) total about **$99/month**, before messaging, domain, overages and optional monitoring/worker hosting. A sensible fixed operating allowance is **$120–230/month**, plus SMS, optional model API usage and merchant-integration task overages. This combines the core service allowances above (excluding the optional OpenAI allocation) and is not a guaranteed invoice or proof of capacity. Add tax, backup/PITR requirements, extra developer seats and higher database/worker compute when measured needs justify them.
 
 Twilio publishes example outbound carrier surcharges of $0.0035 (AT&T) and $0.0045 (T-Mobile). Using those examples gives $0.0118–0.0128 per outbound segment. Actual carrier mix and fee schedule may differ.
 
 | Example traffic | Twilio base only | Base + example carrier surcharge | Fixed allowance + example SMS usage |
 | --- | --- | --- | --- |
 | 1 message to each of 10,000 customers, one segment each | $83 | $118–128 | $238–358/month |
+| Same one-message campaign, two segments each | $166 | $236–256 | $356–486/month |
 | 4 messages/customer/month, 10,000 customers, one segment each | $332 | $472–512 | $592–742/month |
 | Same four messages, two segments each | $664 | $944–1,024 | $1,064–1,254/month |
 
 These examples exclude inbound replies, number rental, campaign fees, failed-message fees, tax and any Zapier task overage. A long URL, Unicode character or long copy can increase segments. Calculate the actual encoded body before approving a campaign; provider acceptance does not prove delivery.
+For planning, allow two segments when task links include longer customer IDs.
+The one-segment copy test covers the three short seeded IDs and a short origin;
+it is not a guarantee for arbitrary customer names/IDs, Unicode or production URLs.
 
 For a low-volume standard brand, Twilio's current help article lists $4.50 one-time brand registration and $15 campaign vetting. Its overview advertises campaign recurring fees of $1.50–10/month; other brand types and review options differ. Budget **$20–70 one-time setup** as an allowance and verify the selected brand/use-case quote. A 10,000-recipient campaign may need throttling over multiple days depending on approved carrier throughput; customer count does not grant throughput. [Registration overview](https://www.twilio.com/en-us/phone-numbers/a2p-10dlc), [registration guide](https://www.twilio.com/docs/messaging/compliance/a2p-10dlc/direct-standard-onboarding).
 

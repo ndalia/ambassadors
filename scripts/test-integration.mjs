@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { userInfo } from 'node:os';
+import { assertSourceEvidence, readSourceEvidence, stampTestReport } from './source-evidence.mjs';
 import './check-runtime.mjs';
+
+const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
 // These suites create and remove their own allowlisted databases. They never use
 // a hosted URL or the retained demo databases, and all providers are mocked.
@@ -16,6 +21,8 @@ const suites = [
   ['relationship-knowledge-evaluation', 'AMBASSADORS_RELATIONSHIP_KNOWLEDGE_EVALUATION'],
   ['relationship-execution-evaluation', 'AMBASSADORS_RELATIONSHIP_EXECUTION_EVALUATION'],
   ['sms-managed-migration', 'AMBASSADORS_SMS_MANAGED_MIGRATION_EVALUATION'],
+  ['case-work-sql', 'AMBASSADORS_CASE_WORK_EVALUATION'],
+  ['campaign-batches-sql', 'AMBASSADORS_CAMPAIGN_BATCH_EVALUATION'],
 ];
 const env = { PATH: process.env.PATH, NODE_ENV: 'test',
   PGHOST: '127.0.0.1', PGPORT: '54329', PGUSER: userInfo().username,
@@ -25,8 +32,11 @@ const ready = execFileSync('psql', ['-X', '-qAt', '-w', '-v', 'ON_ERROR_STOP=1',
   "select current_database()='postgres' and inet_server_addr()='127.0.0.1'::inet and inet_server_port()=54329 and (select count(*)=3 from pg_roles where rolname in ('anon','authenticated','service_role'));"],
 { env, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 assert.equal(ready, 't', 'Integration gate requires isolated loopback PostgreSQL:54329 and anon/authenticated/service_role fixture roles.');
-mkdirSync('output/release', { recursive: true });
+mkdirSync(join(projectRoot, 'output/release'), { recursive: true });
+const sourceEvidence = readSourceEvidence(projectRoot);
 execFileSync(process.execPath, ['node_modules/vitest/vitest.mjs', 'run',
   ...suites.map(([name]) => `tests/server/${name}.test.ts`), '--no-file-parallelism',
   '--reporter=default', '--reporter=json', '--outputFile=output/release/integration-tests.json'],
-{ env, stdio: 'inherit', timeout: 1200000 });
+{ cwd: projectRoot, env, stdio: 'inherit', timeout: 1200000 });
+assertSourceEvidence(projectRoot, sourceEvidence);
+stampTestReport(projectRoot, 'output/release/integration-tests.json', sourceEvidence);

@@ -30,7 +30,7 @@ describe('manual SMS outbox policy: mocked provider/storage contracts', () => {
     const sent = f.provider.send.mock.calls[0][0] as any;
     expect(sent).toMatchObject({ to: '+12025550123', notificationId: uuid(4), attemptId: uuid(5), validitySeconds: 89 });
     expect(sent.body).toContain(`https://demo.example/shop/maya?taskId=${uuid(1)}`);
-    expect(sent.body).toContain('Maya'); expect(sent.body).toContain('Reply STOP');
+    expect(sent.body).toContain('Dew Edit demo: Maya'); expect(sent.body).toContain('Reply STOP');
     expect(sent.body.length).toBeLessThanOrEqual(160); // Short ASCII task copy fits one segment on the fixture's short origin.
     expect(sent.body).not.toMatch(/token|consentId|delegation|grant|authorization|purchase/i);
     await expect(s.dispatch(request, f.dispatch)).rejects.toMatchObject({ code: 'CONFLICT' }); expect(f.provider.send).toHaveBeenCalledTimes(1);

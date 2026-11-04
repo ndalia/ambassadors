@@ -86,7 +86,7 @@ const eventTypes = new Set<AgentEvent['type']>([
   'playbook_proposed', 'playbook_approved', 'completed', 'failed', 'checkout_request_closed',
 ]);
 
-function mapEvent(row: Record<string, unknown>): AgentEvent {
+export function mapEvent(row: Record<string, unknown>): AgentEvent {
   const rawType = String(row.event_type);
   const type = eventTypes.has(rawType as AgentEvent['type'])
     ? rawType as AgentEvent['type']

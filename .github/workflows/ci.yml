@@ -68,7 +68,10 @@ jobs:
           mkdir -p "$install_dir"
           tar -xJf "$archive" -C "$install_dir"
           chmod 0755 "$install_dir/postgrest"
-          AMBASSADORS_POSTGREST_BIN="$install_dir/postgrest" AMBASSADORS_POSTGRES_BIN_DIR=/usr/lib/postgresql/17/bin node scripts/verify-roadmap-http.mjs --restart-drill
+          export AMBASSADORS_POSTGREST_BIN="$install_dir/postgrest"
+          export AMBASSADORS_POSTGRES_BIN_DIR=/usr/lib/postgresql/17/bin
+          node scripts/verify-roadmap-http.mjs --restart-drill
+          node scripts/verify-roadmap-interruption.mjs > output/release/interruption.json
       - name: Associate source, migrations, checks and build
         run: npm run release:manifest
       - name: Retain release evidence

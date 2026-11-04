@@ -2,14 +2,14 @@
 
 Updated 2026-11-03. This is a delivery ledger, not a production-readiness declaration.
 
-Agreed pilot: one US business, Zapier integration, mock orders, SMS notifications linking to authenticated A2UI web cards. Commerce remains simulated. No paid account upgrade or live SMS send is part of the verification recorded here.
+Agreed pilot: the existing Dew Edit skincare workspace, US customers, Zapier integration, mock orders, SMS notifications linking to authenticated A2UI web cards. Commerce remains simulated. No paid account upgrade or live SMS send is part of the verification recorded here.
 
 | Roadmap area | Implemented in this change | Exit gates still open |
 | --- | --- | --- |
-| Phase 0 — release integrity | Node 24 selection/enforcement, explicit provider-free database CI gate, release evidence manifest, rollback runbook, repaired disposable fixture installers | Exact merged-commit CI, separate hosted staging/production, deployment association, staging rollback and restore rehearsal |
-| Phase 1 — bounded data path | Additive paged customer/case/playbook APIs; filtered counts and filter-bound cursors; hosted customer directory, exception inbox, approval queue and playbook ledger consume bounded pages; at most three skincare comparisons; analytics skips recommendation fan-out | Remaining history/catalog/outcome reads; database projections; measured deployable indexes; complete HTTP/UI/mutation/campaign workload and realistic retention |
-| Phase 2 — reliable integration execution | Official pinned Twilio SDK, explicit default-off server binding, signed status/STOP routes, authenticated customer task-link renderer; mock Zapier ingress tooling | Full audience batching, ordering/fairness/provider quotas, dead-letter replay UX, production SMS consent/onboarding and verified live provider/worker setup |
-| Phase 3 — daily operations | Server search/paging, accurate filtered totals and guarded exact source-case navigation | Persisted ownership/handoff, due/severity triage, saved filters, full workflow detail and usability sessions |
+| Phase 0 — release integrity | Node 24 selection/enforcement and verified Vercel runtime; explicit provider-free database CI gate; source-fingerprinted build/test/HTTP evidence; isolated database restart/restore and interruption cleanup rehearsal; rollback runbook | Exact merged-commit CI, separate hosted staging/production, deployment association, hosted staging rollback and restore rehearsal |
+| Phase 1 — bounded data path | Paged customer/case/playbook APIs and consuming screens; bounded run summaries/event history in operator/approvals with customer evidence redaction; filtered counts/cursors; bounded skincare comparisons; managed measured read indexes | Remaining purchase/catalog/outcome reads; asynchronous projections; hosted index application/plans; complete mixed HTTP/UI workload and realistic retention |
+| Phase 2 — reliable integration execution | Default-off official Twilio binding, signed status/STOP routes, authenticated A2UI task links, safe mock Zapier ingress; synthetic campaign admission in 100-member chunks up to 10,000, exact Manager launch, fake quota/concurrency, ordering, leases/fences, failure replay and cancellation | Real SMS bulk-consent model, hosted workers/provider quotas and delivery reconciliation; full mixed-workload/burst/restart acceptance; production integration onboarding |
+| Phase 3 — daily operations | Search/paging and guarded source navigation; persisted fictional-staff ownership/handoff, internal notes, due/severity fields, optimistic revisions and immutable audit in case detail | Unified triage/assignment filters, saved filters, full workflow detail, real team provisioning and usability sessions |
 | Phase 4 — change management | Existing governed source-case/playbook decisions remain intact | Versioned evaluation sets, staged rollout/pause/rollback and outcome attribution by executable version |
 | Phase 5 — administration/trust | Existing single-business hosted roles remain; release and SMS setup procedures documented | Tenant provisioning/isolation throughout execution, full team administration, retention/export/deletion, backup/restore drills, alerts with owners and operational service plans |
 | Phase 6 — measured growth | No new capacity claim | Requires the 10,000-customer milestone, followed by separately measured 100,000/million-record workloads |
@@ -18,7 +18,13 @@ Agreed pilot: one US business, Zapier integration, mock orders, SMS notification
 
 The isolated benchmark seeds 10,000 synthetic customer profiles, 10,000 runs/orders, 2,500 cases, 1,000 playbooks and 50,000 events. A 30-second run with 50 simultaneous database workers recorded 50 peak worker connections. Reports retain per-worker/per-query latency statistics, statement plans before/after benchmark-only indexes, database size, and source/fixture/migration hashes.
 
-The run is a server-side SQL microbenchmark: it excludes HTTP, authorization/session overhead, JSON payload transfer, page rendering and real queue/provider effects. It does not meet the roadmap's 30-minute mixed-workload, 2x burst, restart and no-duplicate-effects acceptance requirements. Benchmark-only indexes have not been installed in the hosted database. Commands and caveats are in [capacity notes](32_PRODUCT_REFINEMENT_AND_CAPACITY.md).
+The run is a server-side SQL microbenchmark: it excludes HTTP, authorization/session overhead, JSON payload transfer, page rendering and real queue/provider effects. It does not meet the roadmap's 30-minute mixed-workload, 2x burst, restart and no-duplicate-effects acceptance requirements. The six measured indexes are now a managed migration; no hosted installation is claimed. Commands and caveats are in [capacity notes](32_PRODUCT_REFINEMENT_AND_CAPACITY.md) and the [core read inventory](40_CORE_READ_INVENTORY.md).
+
+The separate synthetic campaign SQL rehearsal admitted and drained 10,000 saved
+fictional customer recipients in about 42 seconds, retaining 10,000 unique fake
+acceptance receipts and no commercial effects. This measures fake queue
+execution with the configured synthetic quota, not real SMS throughput or the
+full capacity acceptance workload.
 
 ## SMS activation boundary
 
@@ -39,10 +45,11 @@ See [release integrity](34_RELEASE_INTEGRITY.md), [paged API contract](ADR_PAGED
 Final local checks for this implementation:
 
 - Node 24 typecheck and production build passed.
-- Unit/UI suite: 2,725 passed; 120 optional environment-dependent checks explicitly skipped.
-- Required database gate: 35 passed across nine suites; zero skips. Includes SMS fresh install, populated-state reinstall, 54 rollback assertions, private ACL/RLS audit and canonical reset.
-- Production Next + PostgREST + disposable PostgreSQL rehearsal passed: exact mock event replay, unchanged commerce/consent/inventory, one merchant fact, two skipped notifications, zero accepted notifications and zero SMS outbox rows; staff cursor traversal and unauthorized denial passed.
+- Unit/UI suite: 2,775 passed; 123 optional environment-dependent checks explicitly skipped.
+- Required database gate: 39 passed across eleven suites; zero skips. Includes SMS install/reinstall/reset and 54 rollback assertions; case-work concurrency/audit; synthetic campaign drain for 10,000 recipients, ordering, quota, cancellation and retry/fence checks.
+- Production Next + PostgREST + disposable PostgreSQL Dew Edit rehearsal passed: all 12 profiles paged; exact mock event replay without commercial changes; ten parallel purchase replays yielding one simulated order/case; handoff/triage receipts; private microsecond-precise run history; synthetic campaign launch/tick replay, three unique fake acceptances and cancellation. Zero SMS outbox rows were admitted.
 - Final 30-second database microbenchmark completed with 50 worker connections against the current migration set. Raw JSON/query plans are retained locally under `output/capacity/` and CI retains the same smoke's artifacts with release evidence.
 - The configured Twilio account was checked read-only and is active Trial. No account upgrade, hosted migration, real SMS or real commerce occurred.
+- The connected Vercel project was verified on Node.js 24.x. GitHub's private-branch protection is blocked by the current account plan and needs Pro; no repository visibility/settings change was made.
 
 The implementation is prepared for review on `codex/business-roadmap-sms-foundation`. It is not a completed Phase 0/1 exit or a production-capacity release: hosted environment separation, deployment association, rollback/restore and full acceptance workload remain open.

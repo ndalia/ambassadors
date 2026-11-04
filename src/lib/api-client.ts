@@ -67,7 +67,7 @@ export const advanceBrowserSessionRevision = () => ++browserSessionRevision;
 let demoSessionGeneration = 0;
 const localSessionErrors = new Set(['Select a local demo persona first.', 'Invalid demo session.', 'Invalid or expired demo session.']);
 
-async function request<T>(path: string, input?: unknown, method?: 'POST' | 'PUT', signal?: AbortSignal): Promise<ApiResponse<T>> {
+export async function request<T>(path: string, input?: unknown, method?: 'POST' | 'PUT', signal?: AbortSignal): Promise<ApiResponse<T>> {
   const sessionGeneration = demoSessionGeneration;
   const hostedRevision = browserSessionRevision;
   let response: Response;

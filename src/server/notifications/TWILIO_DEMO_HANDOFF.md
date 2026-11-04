@@ -75,7 +75,7 @@ A small demonstrable path after activation approvals:
    version 1 (`running` / `profile_loaded`), prepared through existing backend
    task endpoints. A separate current SMS consent covers the verified contact.
 2. Enqueue one notification, manually dispatch the approved attempt, and record
-   the provider acceptance SID. The fixed copy says: `Northline demo: Maya,
+   the provider acceptance SID. The fixed copy says: `Dew Edit demo: Maya,
    review your task: <link> Reply STOP to opt out.`
 3. The recipient logs in as the matching customer. Viraj fetches the current
    task and formal A2UI surface. The backend offers the existing `resume_task`

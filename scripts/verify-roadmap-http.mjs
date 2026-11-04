@@ -6,6 +6,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { tmpdir, userInfo } from 'node:os';
+import { verifyOperationsHttp } from './roadmap-operations-http.mjs';
+import { assertBuildEvidence } from './source-evidence.mjs';
 
 /* Provider-free HTTP rehearsal. Never inherit caller provider settings. */
 const root = dirname(fileURLToPath(import.meta.url));
@@ -33,6 +35,9 @@ const postgresBinDir = process.env.AMBASSADORS_POSTGRES_BIN_DIR;
 const pgBin = name => postgresBinDir ? join(postgresBinDir, name) : name;
 const children = [];
 const ports = {};
+let stopRequested = false;
+let cleanupPromise;
+let releaseHold;
 
 function assert(condition, message) { if (!condition) throw new Error(message); }
 function quoteIdentifier(value) { assert(/^[a-z][a-z0-9_]{0,62}$/.test(value), 'Refusing an invalid disposable database identifier.'); return `"${value}"`; }
@@ -43,7 +48,8 @@ function baseEnv(extra = {}) {
 function pgEnvironment(target) {
   return baseEnv({ PGHOST: '127.0.0.1', PGPORT: pgPort, PGUSER: pgUser, PGDATABASE: target, PGPASSFILE: '/dev/null', PGCONNECT_TIMEOUT: '5' });
 }
-function sql(input, target = database) {
+function sql(input, target = database, duringCleanup = false) {
+  assert(!stopRequested || duringCleanup, 'The HTTP rehearsal was interrupted.');
   const result = spawnSync(pgBin('psql'), ['-X', '-qAt', '-v', 'ON_ERROR_STOP=1'], { cwd: projectRoot, env: pgEnvironment(target), input, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
   if (result.error || result.status !== 0) {
     const detail = String(result.stderr || result.error?.message || 'PostgreSQL command failed').trim().split('\n').slice(-1)[0];
@@ -51,7 +57,8 @@ function sql(input, target = database) {
   }
   return String(result.stdout || '').trim();
 }
-function clusterCommand(name, commandArgs, target = 'postgres') {
+function clusterCommand(name, commandArgs, target = 'postgres', duringCleanup = false) {
+  assert(!stopRequested || duringCleanup, 'The HTTP rehearsal was interrupted.');
   const result = spawnSync(pgBin(name), commandArgs, { cwd: projectRoot, env: pgEnvironment(target), encoding: 'utf8', timeout: 120_000, maxBuffer: 2 * 1024 * 1024 });
   const diagnostic = String(result.stderr || result.error?.message || '').trim();
   const detail = diagnostic.split('\n').filter(line => /error:|fatal:|detail:|failed/i.test(line)).slice(0, 3).join(' ') || diagnostic.split('\n').at(-1);
@@ -88,6 +95,7 @@ async function freePort() {
   });
 }
 function launch(command, commandArgs, env, label) {
+  assert(!stopRequested, 'The HTTP rehearsal was interrupted.');
   const child = spawn(command, commandArgs, { cwd: projectRoot, env, stdio: ['ignore', 'ignore', 'pipe'] });
   let stderr = '';
   child.stderr?.on('data', chunk => { stderr = `${stderr}${chunk}`.slice(-4_000); });
@@ -104,25 +112,33 @@ async function stopChildren() {
   const force = setTimeout(() => { for (const child of running) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 1000);
   try { await Promise.all(stopped); } finally { clearTimeout(force); }
 }
-async function cleanup() {
+function cleanup() {
+  cleanupPromise ??= cleanupOwnedResources();
+  return cleanupPromise;
+}
+function dropOwnedDatabase(name) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try { sql(`drop database if exists ${quoteIdentifier(name)} with (force);`, 'postgres', true); return true; }
+    catch { /* Retry only this exact owned target once. */ }
+  }
+  process.exitCode = 1;
+  console.error(`Cleanup could not drop the owned database ${name}; inspect this exact target before reuse.`);
+  return false;
+}
+async function cleanupOwnedResources() {
   await stopChildren();
-  if (createdRestoreDatabase) {
-    try { sql(`drop database ${quoteIdentifier(restoreDatabase)} with (force);`, 'postgres'); }
-    catch { process.exitCode = 1; console.error('Cleanup failed for the owned restore database.'); }
-    createdRestoreDatabase = false;
-  }
-  if (createdDatabase) {
-    try { sql(`drop database ${quoteIdentifier(database)} with (force);`, 'postgres'); }
-    catch (error) { process.exitCode = 1; console.error(`Cleanup failed: ${error instanceof Error ? error.message : 'could not drop owned disposable database'}`); }
-    createdDatabase = false;
-  }
+  if (createdRestoreDatabase && dropOwnedDatabase(restoreDatabase)) createdRestoreDatabase = false;
+  if (createdDatabase && dropOwnedDatabase(database)) createdDatabase = false;
   if (createdCluster) {
     try {
       const status = spawnSync(pgBin('pg_ctl'), ['-D', clusterPath, 'status'], { env: pgEnvironment('postgres'), encoding: 'utf8' });
-      if (status.status !== 3) clusterCommand('pg_ctl', ['-w', '-D', clusterPath, '-m', 'immediate', 'stop']);
+      if (status.status !== 3) clusterCommand('pg_ctl', ['-w', '-D', clusterPath, '-m', 'immediate', 'stop'], 'postgres', true);
       createdCluster = false;
     } catch { process.exitCode = 1; console.error(`Cleanup failed for the owned PostgreSQL cluster; temporary files retained at ${clusterPath}.`); }
   }
+}
+function removeTemporaryFiles() {
+  if (!createdCluster) try { rmSync(tempHome, { recursive: true, force: true }); } catch { /* owned temporary directory */ }
 }
 async function waitFor(url, headers = {}, timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs;
@@ -145,7 +161,7 @@ async function jsonRequest(url, options = {}) {
   try { body = JSON.parse(text); } catch { throw new Error(`Expected JSON from ${url}, received HTTP ${response.status}.`); }
   return { response, body };
 }
-function dataOf(result, label) { assert(result.body?.ok === true, `${label} did not return an ok envelope.`); return result.body.data; }
+function dataOf(result, label) { assert(result.body?.ok === true, `${label} returned HTTP ${result.response.status} (${typeof result.body?.error?.code === 'string' ? result.body.error.code : 'INVALID_RESPONSE'}).`); return result.body.data; }
 function createServiceToken(secret) {
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
   const payload = Buffer.from(JSON.stringify({ role: 'service_role', exp: Math.floor(Date.now() / 1000) + 3_600 })).toString('base64url');
@@ -168,6 +184,7 @@ async function main() {
   assert(postgrestVersion.status === 0, 'BLOCKED: PostgREST executable could not run; no binary was installed by this rehearsal.');
   if (restartDrill) verifyRestartTools();
   assert(existsSync(join(projectRoot, '.next', 'BUILD_ID')), 'BLOCKED: current .next production build is missing. Run npm run build first.');
+  const buildEvidence = assertBuildEvidence(projectRoot);
   if (restartDrill) await createOwnedCluster();
   const [postgrestPort, proxyPort, appPort] = await Promise.all([freePort(), freePort(), freePort()]);
   ports.postgrest = postgrestPort; ports.proxy = proxyPort; ports.app = appPort;
@@ -183,12 +200,17 @@ async function main() {
   assert(sql("select count(*)=3 from pg_roles where rolname in ('anon','authenticated','service_role');", 'postgres') === 't', 'Prepare the isolated fixture database roles before running the rehearsal.');
   sql(`create database ${quoteIdentifier(database)};`, 'postgres');
   createdDatabase = true;
+  console.log(JSON.stringify({ rehearsalOwnedDatabase: database, temporaryDirectory: tempHome }));
+  const postgresVersion = sql('show server_version;', 'postgres');
 
   // Each managed migration is installed in its own explicit transaction.
   sql(`begin; ${createFixtureSql()} commit;`);
   const migrations = (await readdir(migrationDir)).filter(name => name.endsWith('.sql')).sort();
   for (const name of migrations) sql(`begin;\n${await readFile(join(migrationDir, name), 'utf8')}\ncommit;`);
   sql(await readFile(join(projectRoot, 'scripts', 'seed.sql'), 'utf8'));
+  const skincareSeed = await readFile(join(projectRoot, 'scripts', 'seed-skincare.sql'), 'utf8');
+  assert(createdDatabase && skincareSeed.includes("current_database()<>'ambassadors_skincare_demo'") && skincareSeed.includes('inet_server_port() is distinct from 54329'), 'The Dew Edit fixture ownership guard changed.');
+  sql(skincareSeed.replace("current_database()<>'ambassadors_skincare_demo'", `current_database()<>${quoteLiteral(database)}`).replace('inet_server_port() is distinct from 54329', `inet_server_port() is distinct from ${Number(pgPort)}`));
   const baseline = JSON.parse(sql(`select jsonb_build_object('orders',(select count(*) from public.orders),'consents',(select count(*) from public.demo_consents),'inventoryFingerprint',md5(coalesce((select string_agg(id||':'||qty::text,'|' order by id) from public.inventory),'')));`));
 
   const sharedEnv = baseEnv({
@@ -198,9 +220,12 @@ async function main() {
     AMBASSADORS_ZAPIER_CUSTOMER_UPDATES_ENABLED: 'false', AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED: 'false', AMBASSADORS_ZAPIER_STOCK_ADJUSTMENTS_ENABLED: 'false', AMBASSADORS_ZAPIER_SHIPMENT_DELAYS_ENABLED: 'false',
     AMBASSADORS_LOCAL_TELEGRAM_ENABLED: 'false', AMBASSADORS_DURABLE_WORKFLOWS_ENABLED: 'false', AMBASSADORS_SMS_NOTIFICATIONS_ENABLED: 'false',
     AMBASSADORS_HOSTED_PILOT_ENABLED: 'false', AMBASSADORS_HOSTED_TELEGRAM_ENABLED: 'false', AMBASSADORS_RELATIONSHIP_AGENT_ENABLED: 'false', AMBASSADORS_RELATIONSHIP_EXECUTION_ENABLED: 'false', AMBASSADORS_RELATIONSHIP_PLANNER_ENABLED: 'false', AMBASSADORS_RECOVERY_OFFERS_ENABLED: 'false', AMBASSADORS_CUSTOMER_REPLIES_ENABLED: 'false', AMBASSADORS_OPERATOR_REPLIES_ENABLED: 'false', AMBASSADORS_LOCAL_COORDINATOR_ENABLED: 'false',
-    AMBASSADORS_DEMO_SCENARIO: 'apparel', AMBASSADORS_POSTGREST_PORT: String(postgrestPort), AMBASSADORS_PROXY_PORT: String(proxyPort),
+    AMBASSADORS_DEMO_SCENARIO: 'skincare', AMBASSADORS_POSTGREST_PORT: String(postgrestPort), AMBASSADORS_PROXY_PORT: String(proxyPort),
     OPENAI_API_KEY: '', TELEGRAM_BOT_TOKEN: '', TWILIO_ACCOUNT_SID: '', TWILIO_AUTH_TOKEN: '', RESEND_API_KEY: '',
   });
+  const liveProviderFlagsEnabled = Object.entries(sharedEnv).filter(([name, value]) => name.endsWith('_ENABLED') && !name.startsWith('AMBASSADORS_ZAPIER_') && value === 'true').map(([name]) => name);
+  const liveProviderTransportConfigured = liveProviderFlagsEnabled.length > 0 || ['OPENAI_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'RESEND_API_KEY'].some(name => Boolean(sharedEnv[name]));
+  assert(!liveProviderTransportConfigured, 'Live providers must remain disabled for the HTTP rehearsal.');
   const postgrestEnv = baseEnv({ ...sharedEnv, PGRST_DB_URI: `postgresql://${pgUser}@127.0.0.1:${pgPort}/${database}`, PGRST_DB_SCHEMAS: 'public', PGRST_DB_ANON_ROLE: 'anon', PGRST_JWT_SECRET: jwtSecret, PGRST_SERVER_HOST: '127.0.0.1', PGRST_SERVER_PORT: String(postgrestPort), PGRST_DB_POOL: '5' });
   launch(postgrestBin, [], postgrestEnv, 'postgrest');
   await waitFor(`${postgrestOrigin}/organizations?select=id`, { authorization: `Bearer ${serviceToken}` });
@@ -209,7 +234,7 @@ async function main() {
   launch(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(appPort)], sharedEnv, 'next');
   await waitFor(`${origin}/api/health`);
 
-  const event = { eventId: `roadmap-http-${database}`, kind: 'order.completed', externalOrderId: `mock-${database}`, customerId: 'maya', productId: 'denim-wide-01', quantity: 1, paidTotalCents: 8900, currency: 'USD', occurredAt: new Date(Date.now() - 60_000).toISOString() };
+  const event = { eventId: `roadmap-http-${database}`, kind: 'order.completed', externalOrderId: `mock-${database}`, customerId: 'maya', productId: 'dew-lip-drop', quantity: 1, paidTotalCents: 2400, currency: 'USD', occurredAt: new Date(Date.now() - 60_000).toISOString() };
   const integrationHeaders = { authorization: `Bearer ${zapierToken}` };
   const firstOrder = await jsonRequest(`${origin}/api/integrations/mock/order-events`, { method: 'POST', headers: integrationHeaders, json: event });
   const afterFirstEvent = JSON.parse(sql(`select jsonb_build_object('count',(select count(*) from ambassadors_local_merchant.events where org_id='northline' and event_id=${quoteLiteral(event.eventId)}),'eventIds',(select coalesce(jsonb_agg(event_id order by event_id),'[]'::jsonb) from ambassadors_local_merchant.events where org_id='northline'));`));
@@ -239,18 +264,28 @@ async function main() {
   const staffHeaders = { cookie };
   const firstPage = await jsonRequest(`${origin}/api/v1/customers/page?limit=2`, { headers: staffHeaders });
   const firstPageData = dataOf(firstPage, 'first customer page');
-  assert(firstPage.response.status === 200 && firstPageData.total === 3 && firstPageData.items.length === 2 && firstPageData.nextCursor, 'The customer page did not return the expected count and cursor.');
+  assert(firstPage.response.status === 200 && firstPageData.total === 12 && firstPageData.items.length === 2 && firstPageData.nextCursor, 'The Dew Edit customer page did not return the expected count and cursor.');
   const secondPage = await jsonRequest(`${origin}/api/v1/customers/page?limit=2&cursor=${encodeURIComponent(firstPageData.nextCursor)}`, { headers: staffHeaders });
   const secondPageData = dataOf(secondPage, 'second customer page');
-  assert(secondPage.response.status === 200 && secondPageData.total === 3 && secondPageData.items.length === 1 && secondPageData.nextCursor === null, 'The customer cursor page did not return the remaining customer.');
+  assert(secondPage.response.status === 200 && secondPageData.total === 12 && secondPageData.items.length === 2 && secondPageData.nextCursor, 'The Dew Edit customer cursor did not advance.');
   const allCustomerIds = [...firstPageData.items, ...secondPageData.items].map(item => item.id);
-  assert(new Set(allCustomerIds).size === 3, 'The customer cursor pages repeated or omitted a customer.');
+  let remainingCursor = secondPageData.nextCursor;
+  while (remainingCursor) {
+    assert(allCustomerIds.length < 12, 'The customer cursor did not terminate.');
+    const next = dataOf(await jsonRequest(`${origin}/api/v1/customers/page?limit=2&cursor=${encodeURIComponent(remainingCursor)}`, { headers: staffHeaders }), 'Dew Edit customer traversal');
+    allCustomerIds.push(...next.items.map(item => item.id));
+    remainingCursor = next.nextCursor;
+  }
+  assert(allCustomerIds.length === 12 && new Set(allCustomerIds).size === 12, 'The customer cursor pages repeated or omitted a Dew Edit profile.');
   const casesPage = await jsonRequest(`${origin}/api/v1/cases/page?limit=2`, { headers: staffHeaders });
   const playbooksPage = await jsonRequest(`${origin}/api/v1/playbooks/page?limit=2`, { headers: staffHeaders });
   const casesData = dataOf(casesPage, 'staff cases page');
   const playbooksData = dataOf(playbooksPage, 'staff playbooks page');
   assert(casesData.total === 0, 'The seeded cases page was not empty.');
   assert(playbooksData.total === 0, 'The seeded playbooks page was not empty.');
+  const operations = await verifyOperationsHttp({ origin, jsonRequest, dataOf, staffHeaders, sql, quoteLiteral });
+  const smsOutboxRows = Number(sql('select count(*) from ambassadors_sms_private.outbox;'));
+  assert(smsOutboxRows === 0, 'The operations rehearsal unexpectedly admitted SMS work.');
 
   let recoveryDrill = null;
   if (restartDrill) {
@@ -262,7 +297,7 @@ async function main() {
     await waitFor(`${postgrestOrigin}/organizations?select=id`, { authorization: `Bearer ${serviceToken}` });
     assert(sql(fingerprintSql) === beforeRestart, 'The owned database restart changed persisted fixture facts.');
     const recoveredPage = await jsonRequest(`${origin}/api/v1/customers/page?limit=2`, { headers: staffHeaders });
-    assert(recoveredPage.response.status === 200 && dataOf(recoveredPage, 'recovered customer page').total === 3, 'The staff API did not recover after the owned database restart.');
+    assert(recoveredPage.response.status === 200 && dataOf(recoveredPage, 'recovered customer page').total === 12, 'The staff API did not recover after the owned database restart.');
     const recoveredOrder = await jsonRequest(`${origin}/api/integrations/mock/order-events`, { method: 'POST', headers: integrationHeaders, json: event });
     assert(JSON.stringify(dataOf(recoveredOrder, 'recovered mock replay')) === JSON.stringify(firstReceipt), 'A restart changed the idempotent mock-order receipt.');
     const restartRecoveryMs = Date.now() - recoveredAt;
@@ -280,27 +315,42 @@ async function main() {
     recoveryDrill = { isolatedCluster: true, postgresPort: Number(pgPort), restartMode: 'immediate', restartRecoveryMs, apiRecovered: true, exactMockReplayPreserved: true, backupFormat: 'custom', restoredIntoSeparateOwnedDatabase: true, restoreMs: Date.now() - restoreAt, fixtureCountsAndReceiptPreserved: true, hostedRecoveryClaim: false };
   }
 
+  assertBuildEvidence(projectRoot, buildEvidence.buildId);
   const report = {
-    status: 'PASS_PROVIDER_FREE_HTTP_REHEARSAL', database, postgrest: String(postgrestVersion.stdout).trim(), ports, builtNext: true,
-    authFixture: { users: fixtureUsers.length, activeSessions: fixtureUsers.length, sessionNotAfter: 'future fixture timestamps' },
+    status: 'PASS_PROVIDER_FREE_HTTP_REHEARSAL', scenario: 'dew-edit-skincare', database, postgresVersion, postgrest: String(postgrestVersion.stdout).trim(), ports, builtNext: true,
+    sourceCommit: buildEvidence.sourceCommit, sourceEvidence: buildEvidence,
+    buildId: buildEvidence.buildId,
+    authFixture: { databaseUsers: fixtureUsers.length, databaseSessionRows: fixtureUsers.length, localPersonaSessionsCreated: 4, sessionNotAfter: 'future fixture timestamps' },
     mockOrderReplay: { first: firstReceipt.status, second: secondReceipt.status, onePurchaseFact: true, samePurchaseFactId: true, exactReplayIsIdempotent: true },
     databaseInvariants: { baseline, afterEvent, eventState },
     pagedStaffApis: { unauthorizedStatus: unauthorizedCustomers.response.status, customers: { firstCount: firstPageData.items.length, secondCount: secondPageData.items.length, total: firstPageData.total, cursorAdvanced: true }, casesTotal: casesData.total, playbooksTotal: playbooksData.total },
-    providerProof: { highLevelProviderFlagsEnabled: [], smsOutboxRows: eventState.smsOutbox, outboundProviderCalls: 0, note: 'Next/PostgREST received a sanitized child environment; all provider flags and credentials were disabled.' },
+    providerProof: { mockCapabilitiesEnabled: sharedEnv.AMBASSADORS_ZAPIER_ORDER_EVENTS_ENABLED === 'true' ? ['zapier_order_events'] : [], liveProviderFlagsEnabled, liveProviderTransportConfigured, smsOutboxRows, liveOutboundCallsIndependentlyInstrumented: false, note: 'The mock Zapier boundary uses a random local token. Live SMS, Telegram and model flags/credentials are disabled in the sanitized child environment; this is configuration/outbox evidence, not an independent network-call counter.' },
     recoveryDrill,
+    operations,
   };
   mkdirSync(join(projectRoot, 'output', 'release'), { recursive: true });
   writeFileSync(artifactPath, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
   console.log(JSON.stringify({ ...report, artifactPath }, null, 2));
   if (args.has('--hold')) {
     console.log(`HTTP rehearsal server is ready at ${origin}; send SIGINT/SIGTERM to clean up the owned database and processes.`);
-    await new Promise(resolve => { process.once('SIGINT', resolve); process.once('SIGTERM', resolve); });
+    await new Promise(resolve => { releaseHold = resolve; });
   }
 }
 
+for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) process.on(signal, () => {
+  if (stopRequested) return;
+  stopRequested = true;
+  const held = Boolean(releaseHold);
+  releaseHold?.();
+  void cleanup().then(() => {
+    removeTemporaryFiles();
+    process.exit(process.exitCode || (held ? 0 : code));
+  }).catch(() => { process.exit(1); });
+});
+
 try { await main(); }
-catch (error) { console.error(error instanceof Error ? error.message : 'Roadmap HTTP rehearsal failed.'); process.exitCode = 1; }
+catch (error) { if (!stopRequested) { console.error(error instanceof Error ? error.message : 'Roadmap HTTP rehearsal failed.'); process.exitCode = 1; } }
 finally {
   await cleanup();
-  if (!createdCluster) try { rmSync(tempHome, { recursive: true, force: true }); } catch { /* the path is an owned, disposable temp home */ }
+  removeTemporaryFiles();
 }

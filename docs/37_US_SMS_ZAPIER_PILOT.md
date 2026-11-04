@@ -6,13 +6,17 @@ This is the smallest provider-free rehearsal for the first US business. The
 order adapter accepts a merchant-reported `order.completed` fact for an
 already-mapped Ambassadors customer. It does not create a checkout, charge a
 card, decrement inventory, grant purchase authority, or send a message.
+The selected workspace is Dew Edit, using the existing fictional skincare
+scenario. The examples below use its `dew-lip-drop` catalog item.
 
 ## What is usable now
 
 Run the local replay tool from the repository with Node 24:
 
 ```sh
-node scripts/mock-zapier-order.mjs --dry-run
+node scripts/mock-zapier-order.mjs --dry-run \
+  --artifact /private/tmp/dew-edit-maya-order.json \
+  --product-id dew-lip-drop --paid-total-cents 2400
 ```
 
 Dry-run is the default. It writes one owner-readable local artifact (by
@@ -28,9 +32,9 @@ node scripts/mock-zapier-order.mjs \
   --artifact /private/tmp/ambassadors-maya-order.json \
   --external-order-id merchant-order-001 \
   --customer-id maya \
-  --product-id denim-wide-01 \
+  --product-id dew-lip-drop \
   --quantity 2 \
-  --paid-total-cents 17800 \
+  --paid-total-cents 4800 \
   --occurred-at 2026-10-28T12:00:00Z
 ```
 
@@ -102,9 +106,9 @@ Zapier → Custom Request**:
   "kind": "order.completed",
   "externalOrderId": "merchant-order-001",
   "customerId": "maya",
-  "productId": "denim-wide-01",
+  "productId": "dew-lip-drop",
   "quantity": 2,
-  "paidTotalCents": 17800,
+  "paidTotalCents": 4800,
   "currency": "USD",
   "occurredAt": "2026-10-28T12:00:00Z"
 }

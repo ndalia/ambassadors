@@ -702,3 +702,7 @@ export type { RelationshipPlannerMode, RelationshipPlanEvidence, RelationshipPla
 export type { KnowledgeScope, KnowledgeSourceInput, KnowledgeSource, KnowledgeRevisionSummary, KnowledgeRevision, KnowledgeHeadSummary, KnowledgeListWorkspace, KnowledgeDetailWorkspace, ProposeKnowledgeInput, CorrectKnowledgeInput, ReviewKnowledgeInput, RetractKnowledgeInput, KnowledgeReceipt, KnowledgeMutation, KnowledgeSourceCatalog, RelationshipRetrievalItem, RelationshipRetrieval } from './knowledge';
 
 export type { RecoveryDraftPreview, RecoveryDraftGrant, RelationshipExecutionReceipt, RelationshipExecution, RelationshipExecutionWorkspace } from './relationship-execution';
+
+export type { CampaignBatchState, CampaignRecipientState, CampaignBatchReceipt, CampaignBatchDetail, CampaignBatchRecipient, CampaignBatchList, CampaignBatchRecipientPage, CampaignBatchActionReceipt } from './campaign-batches';
+export type { CaseWorkSeverity, CaseWorkAction, CaseWorkStaffRole, CaseWorkStaff, CaseWorkAuditEntry, CaseWorkWorkspace, CaseWorkMutationReceipt, CaseWorkMutation, CaseWorkClaimInput, CaseWorkHandoffInput, CaseWorkNoteInput, CaseWorkTriageInput } from './case-work';
+export type { RunSummary, RunEventPage } from './run-history';

@@ -36,7 +36,8 @@ it('uses bounded case pages and an exact deep-link lookup instead of the legacy 
     if (path === '/api/v1/catalog') return ok([product]);
     if (path === '/api/v1/customers/jordan') return ok(customer);
     if (path.startsWith('/api/v1/playbooks/page')) return ok(page([]));
-    if (path === '/api/v1/runs/run-target') return ok({ id: 'run-target', customerId: customer.id, state: 'completed', task: 'Fulfill', events: [] });
+    if (path === '/api/v1/runs/run-target/summary') return ok({ id: 'run-target', customerId: customer.id, state: 'completed', task: 'Fulfill' });
+    if (path === '/api/v1/runs/run-target/events/page?limit=20') return ok(page([]));
     throw new Error('Unexpected request ' + path);
   }));
   await act(async () => { root.render(createElement(Operator)); await new Promise(resolve => setTimeout(resolve, 20)); });
@@ -58,7 +59,8 @@ it('keeps an exact deep-link case visible when its filtered page is outside the 
     if (path === '/api/v1/catalog') return ok([product]);
     if (path === '/api/v1/customers/jordan') return ok(customer);
     if (path.startsWith('/api/v1/playbooks/page')) return ok(page([]));
-    if (path.startsWith('/api/v1/runs/')) return ok({ id: path.split('/').at(-1), customerId: customer.id, state: 'completed', task: 'Fulfill', events: [] });
+    if (path.endsWith('/summary')) return ok({ id: path.split('/').at(-2), customerId: customer.id, state: 'completed', task: 'Fulfill' });
+    if (path.includes('/events/page?')) return ok(page([]));
     throw new Error('Unexpected request ' + path);
   }));
   await act(async () => { root.render(createElement(Operator)); await new Promise(resolve => setTimeout(resolve, 30)); });
@@ -80,7 +82,8 @@ it('ignores a late customer read from an older queue refresh', async () => {
     if (path === '/api/v1/catalog') return Promise.resolve(ok([product]));
     if (path === '/api/v1/customers/jordan') return ++customerReads === 1 ? oldCustomer : Promise.resolve(ok(customer));
     if (path.startsWith('/api/v1/playbooks/page')) return Promise.resolve(ok(page([])));
-    if (path.startsWith('/api/v1/runs/')) return Promise.resolve(ok({ id: path.split('/').at(-1), customerId: customer.id, state: 'needs_human', task: 'Fulfill', events: [] }));
+    if (path.endsWith('/summary')) return Promise.resolve(ok({ id: path.split('/').at(-2), customerId: customer.id, state: 'needs_human', task: 'Fulfill' }));
+    if (path.includes('/events/page?')) return Promise.resolve(ok(page([])));
     return Promise.reject(new Error('Unexpected request ' + path));
   }));
   await act(async () => { root.render(createElement(Operator)); await new Promise(resolve => setTimeout(resolve, 10)); });
@@ -97,7 +100,8 @@ it('refreshes an off-page deep link instead of resurrecting its old case state',
     if (path === '/api/v1/catalog') return ok([product]);
     if (path === '/api/v1/customers/jordan') return ok(customer);
     if (path.startsWith('/api/v1/playbooks/page')) return ok(page([]));
-    if (path.startsWith('/api/v1/runs/')) return ok({ id: target.runId, customerId: customer.id, state: resolved ? 'completed' : 'needs_human', events: [] });
+    if (path.endsWith('/summary')) return ok({ id: target.runId, customerId: customer.id, state: resolved ? 'completed' : 'needs_human', task: 'Fulfill' });
+    if (path.includes('/events/page?')) return ok(page([]));
     return new Response(JSON.stringify({ ok: false, error: { code: 'NOT_CONFIGURED', message: 'Fixture approval is unavailable.' } }), { status: 503 });
   }));
   await act(async () => root.render(createElement(Operator)));

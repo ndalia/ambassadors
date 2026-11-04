@@ -9,14 +9,27 @@ PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run build
 PATH=/opt/homebrew/opt/node@24/bin:$PATH node scripts/verify-roadmap-http.mjs
 ```
 
-The runner refuses an existing database name, installs every managed migration in an explicit transaction, creates fictional Auth users/sessions with future `not_after` values, seeds `scripts/seed.sql`, and drops only its own database and child processes in `finally`. It passes Next a preprocessed, minimal sanitized environment so `.env.local` values are not applied; PostgREST also receives only explicit fixture settings with loopback `SUPABASE_URL`, random fixture JWT/session/Zapier values, and provider flags/credentials disabled.
+The runner refuses an existing database name, installs every managed migration in an explicit transaction, creates fictional Auth users/sessions with future `not_after` values, seeds the existing Dew Edit skincare scenario, and drops only its own database and child processes in `finally`. It adapts only the skincare seed's exact database/port guard to its newly owned target; the shared demo database is untouched. Next receives a preprocessed, minimal sanitized environment so `.env.local` values are not applied; PostgREST receives only explicit fixture settings with loopback `SUPABASE_URL`, random fixture JWT/session/Zapier values, and live provider flags/credentials disabled.
 
 The proof covers:
 
 - two identical POSTs to `/api/integrations/mock/order-events`: the original `recorded` receipt is returned idempotently, one persisted merchant fact/event remains, and the purchase-fact/notification IDs are unchanged;
-- unchanged `orders`, `demo_consents`, and inventory fingerprint; two merchant notifications both `skipped`, zero `accepted`, and zero SMS outbox rows;
-- a 403 unauthenticated staff page request, an operator fixture session, customer count/cursor traversal (2 + 1 of 3), and empty cases/playbooks pages;
-- no high-level provider flags or credentials and no provider calls in this rehearsal.
+- during the mock order-event phase, unchanged `orders`, `demo_consents`, and
+  inventory fingerprint; two merchant notifications both `skipped`, zero
+  `accepted`, and zero SMS outbox rows;
+- a 403 unauthenticated staff page request, an operator fixture session, all 12
+  Dew Edit profiles traversed in pages of two, and empty cases/playbooks pages
+  before the separate governed purchase rehearsal;
+- ten parallel HTTP purchase requests using one fictional customer's fresh
+  consent and one key: one simulated order/run/case, with another customer denied;
+- persisted case claim, handoff, note and triage; exact saved replay, stale-version
+  rejection and customer denial from the internal audit;
+- bounded run summary and two event pages traversing exact microsecond ties,
+  staff evidence visibility and customer/foreign-customer privacy checks;
+- live messaging/model flags and credentials disabled, the mock Zapier ingress
+  enabled with a random fixture token, and zero SMS outbox rows. This is
+  configuration/database evidence; the harness does not independently count
+  outbound network calls.
 
 The runner writes a secret-free summary to `output/release/roadmap-http-rehearsal.json` (ignored by git). It does not claim a 30-minute soak, hosted delivery, Twilio delivery, or browser-width proof. Use the existing local demo/CUA flow separately for visual checks.
 
@@ -40,5 +53,18 @@ Cleanup stops only the cluster under the newly created temporary path. If that
 stop fails, files are retained and the runner fails rather than deleting a
 possibly running cluster. Missing tools and host shared-memory limits fail the
 drill. The current Mac's SysV segment limit prevented a second cluster from
-initializing; Linux CI verification is required before treating this mode as
-passing evidence.
+initializing. The isolated drill passed in [Linux CI run
+41752817137](https://github.com/ndalia/ambassadors/actions/runs/41752817137) for
+PR head `626a60c` (tested PR merge `fed6d7b7ed7ec3ce2838f0868e1e3eb7c1711c19`).
+The retained fictional fixture report records 936 ms for restart/API recovery
+and 759 ms for restore. These measurements are for that small CI fixture only,
+not a production recovery objective. The release manifest records 2,727 passing
+unit/UI checks, 120 optional skips and 36 passing required database checks with
+zero skips for that commit.
+
+Global SIGINT/SIGTERM handling also covers setup and migrations. The companion
+`scripts/verify-roadmap-interruption.mjs` launches its own rehearsal child,
+interrupts it immediately after that child announces its newly created database,
+and verifies the child's exact database and temporary directory were removed.
+It never selects an arbitrary database by a broad prefix. CI runs this fault
+check against its disposable port 54329 fixture server and retains the summary.
