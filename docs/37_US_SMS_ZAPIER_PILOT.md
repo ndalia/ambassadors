@@ -151,7 +151,7 @@ The mock path therefore needs no Zapier, Twilio, SMS, or payment subscription.
 For eventual live operation, see `docs/36_SERVICE_PLAN_AND_COSTS.md` for the
 separate Zapier/Twilio/hosting cost and enablement checklist.
 
-## Durable worker activation procedure (implementation under verification)
+## Durable worker activation procedure
 
 The [worker design](ADR_SMS_WORKER_EXECUTION.md) adds execution for already
 admitted one-message pilot intents. It does not admit marketing campaigns or
@@ -186,3 +186,24 @@ and provider evidence against the original intent and attempt. Known safe
 Twilio 20429 throttling can retry with bounded backoff, at most three attempts,
 while the original consent and expiry still permit it. `accepted`, `delivered`,
 task completion and purchase remain distinct outcomes.
+
+## Explicit customer notification request
+
+The [customer admission flow](ADR_CUSTOMER_SMS_TASK_ADMISSION.md) adds a
+separate action after hosted sign-in and one-message consent. With a verified
+contact and configured sender, the customer selects **Request one demo SMS**.
+The app creates one owned recommendation task and admits one notification;
+the worker handles sending separately. The returned task link still requires
+the same customer's sign-in and all later task/purchase approvals.
+
+Consent alone never queues a message. Mock order imports still force transport
+off and do not trigger this action. The public `/try` remains a browser-only
+illustration and makes no task, SMS or commerce API calls.
+
+An uncertain notification response exposes **Check existing SMS request**.
+That action retains the original task, consent and mutation keys; it must not
+create another task or switch to a replacement grant. The owner can recover
+the existing receipt after expiry, revocation or sender disablement. Its
+delivery state can progress, but its intent ID/task remain the same. An absent
+replay still needs current consent and complete sender readiness before any
+new admission.

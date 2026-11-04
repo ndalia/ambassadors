@@ -21,6 +21,7 @@ const suites = [
   ['relationship-knowledge-evaluation', 'AMBASSADORS_RELATIONSHIP_KNOWLEDGE_EVALUATION'],
   ['relationship-execution-evaluation', 'AMBASSADORS_RELATIONSHIP_EXECUTION_EVALUATION'],
   ['sms-managed-migration', 'AMBASSADORS_SMS_MANAGED_MIGRATION_EVALUATION'],
+  ['sms-enqueue-replay-sql', 'AMBASSADORS_SMS_ENQUEUE_REPLAY_SQL'],
   ['sms-worker-sql', 'AMBASSADORS_SMS_WORKER_SQL'],
   ['customer-sms-controls-sql', 'AMBASSADORS_SMS_CONTROLS_SQL'],
   ['case-work-sql', 'AMBASSADORS_CASE_WORK_EVALUATION'],

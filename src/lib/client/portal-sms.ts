@@ -4,11 +4,12 @@ import type {
   CustomerSmsConsentReceipt,
   CustomerSmsPreferences,
   CustomerSmsRevocationReceipt,
+  EnqueueCustomerSmsNotificationInput,
   GrantCustomerSmsConsentInput,
   RevokeCustomerSmsConsentInput,
   SmsNotificationReceipt,
 } from '../../contracts/portal-sms';
-import { ApiError, request } from '../api-client';
+import { ApiError, request, type CustomerAgentTaskView } from '../api-client';
 
 const receiptStates = new Set<SmsNotificationReceipt['state']>([
   'ready', 'claimed', 'sending', 'retry', 'accepted', 'delivered', 'failed',
@@ -17,6 +18,8 @@ const receiptStates = new Set<SmsNotificationReceipt['state']>([
 const configurations = new Set<CustomerSmsPreferences['configuration']>([
   'disabled', 'configuration_incomplete', 'server_configured',
 ]);
+const taskStates = new Set<CustomerAgentTaskView['state']>(['queued', 'running', 'input_required', 'canceled']);
+const taskSteps = new Set<CustomerAgentTaskView['checkpoint']['step']>(['queued', 'profile_loaded', 'proposals_ready']);
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -30,6 +33,10 @@ function hasExactFields(value: unknown, fields: string[]): value is Record<strin
 
 function validId(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 200 && value === value.trim();
+}
+
+function validUuid(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
 
 function validTimestamp(value: unknown): value is string {
@@ -68,6 +75,23 @@ function validIdempotencyKey(value: unknown): value is string {
   return typeof value === 'string' && value.length >= 8 && value.length <= 160 && value === value.trim();
 }
 
+function invalidTask(): ApiError {
+  return new ApiError('INVALID_RESPONSE', 'The customer task could not be verified.');
+}
+
+function assertTask(value: unknown, customerId: string): asserts value is CustomerAgentTaskView {
+  if (!hasExactFields(value, ['id', 'agentId', 'customerId', 'kind', 'state', 'version', 'checkpoint', 'createdAt', 'updatedAt'])
+    || !validUuid(value.id) || !validUuid(value.agentId) || value.customerId !== customerId || !validId(value.customerId)
+    || value.kind !== 'prepare_recommendations' || !taskStates.has(value.state as CustomerAgentTaskView['state'])
+    || typeof value.version !== 'number' || !Number.isSafeInteger(value.version) || value.version < 0 || !validTimestamp(value.createdAt) || !validTimestamp(value.updatedAt)
+    || !isObject(value.checkpoint) || !('step' in value.checkpoint) || !('brainRevision' in value.checkpoint)
+    || !taskSteps.has(value.checkpoint.step as CustomerAgentTaskView['checkpoint']['step'])
+    || typeof value.checkpoint.brainRevision !== 'number' || !Number.isSafeInteger(value.checkpoint.brainRevision) || value.checkpoint.brainRevision < 0
+    || Object.keys(value.checkpoint).some(key => !['step', 'brainRevision', 'proposals'].includes(key))) {
+    throw invalidTask();
+  }
+}
+
 function assertGrantInput(input: GrantCustomerSmsConsentInput): void {
   if (!isObject(input) || !hasExactFields(input, ['contactId', 'expiresInSeconds', 'idempotencyKey'])
     || !validId(input.contactId) || !Number.isSafeInteger(input.expiresInSeconds) || input.expiresInSeconds < 60 || input.expiresInSeconds > 3600
@@ -97,6 +121,32 @@ function assertRevocationReceipt(value: unknown, consentId: string): asserts val
 export async function getCustomerSmsPreferences(signal?: AbortSignal) {
   const result = await request<CustomerSmsPreferences>('/customer-agent/sms/preferences', undefined, undefined, signal);
   if (!isPreferences(result.data)) throw invalidPreferences();
+  return result;
+}
+
+export async function createCustomerSmsTask(customerId: string, idempotencyKey: string, signal?: AbortSignal) {
+  if (!validId(customerId) || !validIdempotencyKey(idempotencyKey)) throw new ApiError('INVALID_INPUT', 'The customer task request is invalid.');
+  const result = await request<CustomerAgentTaskView>('/customer-agent/tasks', { kind: 'prepare_recommendations', idempotencyKey }, undefined, signal);
+  assertTask(result.data, customerId);
+  return result;
+}
+
+export async function enqueueCustomerSmsNotification(
+  taskId: string,
+  input: EnqueueCustomerSmsNotificationInput,
+  signal?: AbortSignal,
+) {
+  if (!validUuid(taskId) || !isObject(input) || !hasExactFields(input, input.expectedConsentId === undefined ? ['idempotencyKey'] : ['idempotencyKey', 'expectedConsentId'])
+    || !validIdempotencyKey(input.idempotencyKey) || (input.expectedConsentId !== undefined && !validUuid(input.expectedConsentId))) {
+    throw new ApiError('INVALID_INPUT', 'The SMS notification request is invalid.');
+  }
+  const result = await request<SmsNotificationReceipt>(
+    '/customer-agent/tasks/' + encodeURIComponent(taskId) + '/notifications/sms',
+    input,
+    undefined,
+    signal,
+  );
+  if (!isReceipt(result.data) || result.data.taskId !== taskId) throw new ApiError('INVALID_RESPONSE', 'The SMS notification receipt could not be verified.');
   return result;
 }
 

@@ -5,7 +5,7 @@ import type { getCustomer } from '../repositories/reads';
 import type { getTask } from '../agents/customer-agent';
 import type { ProviderResult, TwilioStatus } from './twilio';
 
-export const enqueueSmsInput = z.object({ taskId: z.uuid(), idempotencyKey }).strict();
+export const enqueueSmsInput = z.object({ taskId: z.uuid(), idempotencyKey, expectedConsentId: z.uuid().optional() }).strict();
 export const smsReceiptSchema = z.object({ id: z.uuid(), taskId: z.uuid(), channel: z.literal('sms'),
   state: z.enum(['ready', 'claimed', 'sending', 'retry', 'accepted', 'delivered', 'failed', 'suppressed', 'unknown', 'delivery_conflict']) }).strict();
 export type SmsReceipt = z.infer<typeof smsReceiptSchema>;

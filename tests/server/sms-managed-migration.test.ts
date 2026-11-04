@@ -119,9 +119,9 @@ describe.skipIf(!enabled)('managed SMS notification migration', () => {
         'smsRows',(select (select count(*) from ambassadors_sms_private.contacts)+(select count(*) from ambassadors_sms_private.consents)+(select count(*) from ambassadors_sms_private.outbox)+(select count(*) from ambassadors_sms_private.callbacks)),
         'events',(select count(*) from public.agent_events));`);
       // The customer-owned preference implementation and its two public
-      // wrappers are the three additional service-only SMS functions, and
-      // the worker execution slice adds five more service-only functions.
-      expect(audit).toEqual({ smsTables: 4, smsRlsTables: 4, anonSchemaUsage: false, authenticatedSchemaUsage: false, anonTableSelect: 0, authenticatedTableSelect: 0, anonFunctionExecute: 0, authenticatedFunctionExecute: 0, serviceFunctionExecute: 30, nonInvokerFunctions: 0, smsRows: 0, events: 0 });
+      // wrappers are the three additional service-only SMS functions, the
+      // worker execution slice adds five, and enqueue replay adds one.
+      expect(audit).toEqual({ smsTables: 4, smsRlsTables: 4, anonSchemaUsage: false, authenticatedSchemaUsage: false, anonTableSelect: 0, authenticatedTableSelect: 0, anonFunctionExecute: 0, authenticatedFunctionExecute: 0, serviceFunctionExecute: 31, nonInvokerFunctions: 0, smsRows: 0, events: 0 });
 
       f.sql(`begin;
         insert into public.customer_agents(id,org_id,customer_id,status,brain_revision) values('70000000-0000-4000-8000-000000000001','northline','maya','active',0);

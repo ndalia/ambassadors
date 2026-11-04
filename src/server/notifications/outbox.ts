@@ -42,7 +42,7 @@ export function createSmsOutbox(options: { enabled?: boolean; now: () => number;
     }
     return principal as Principal & { customerId: keyof typeof names };
   }
-  async function context(principal: Principal, taskId: string) {
+  async function context(principal: Principal, taskId: string, expectedConsentId?: string) {
     const profile = await ports.getCustomer(principal.customerId!);
     if (!profile?.consented || profile.id !== principal.customerId) throw new AppError('CONSENT_REQUIRED', 'Current profile consent is required.');
     const task = await ports.getTask(principal, taskId);
@@ -51,6 +51,9 @@ export function createSmsOutbox(options: { enabled?: boolean; now: () => number;
     const parsed = contactSchema.safeParse(await ports.loadSmsContact(principal));
     if (!parsed.success || parsed.data.customerId !== principal.customerId || parsed.data.expiresAtMs <= now()) {
       throw new AppError('CONSENT_REQUIRED', 'An explicitly confirmed, current SMS contact and consent are required.');
+    }
+    if (expectedConsentId !== undefined && parsed.data.consentId !== expectedConsentId) {
+      throw new AppError('CONFLICT', 'The SMS consent changed; refresh before admitting this notification.');
     }
     return { task, contact: parsed.data };
   }
@@ -66,7 +69,7 @@ export function createSmsOutbox(options: { enabled?: boolean; now: () => number;
     async enqueue(request: Request, input: unknown): Promise<SmsReceipt> {
       const principal = await owner(request); const parsed = enqueueSmsInput.safeParse(input);
       if (!parsed.success) throw new AppError('INVALID_INPUT', 'A task and idempotency key are required.');
-      const current = await context(principal, parsed.data.taskId); const after = await owner(request);
+      const current = await context(principal, parsed.data.taskId, parsed.data.expectedConsentId); const after = await owner(request);
       if (after.customerId !== principal.customerId) throw new AppError('UNAUTHORIZED', 'The customer session changed.');
       const binding = { orgId: 'northline' as const, customerId: principal.customerId, taskId: current.task.id, taskVersion: current.task.version,
         contactId: current.contact.id, contactRevision: current.contact.revision, consentId: current.contact.consentId };

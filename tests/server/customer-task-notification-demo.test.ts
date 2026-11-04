@@ -15,7 +15,7 @@ import { fixture as smsFixture, request, uuid } from './helpers/sms-demo-fixture
 
 // Explicit contract fixture. These ports are not installed in the app or used as a production fallback.
 function demo() {
-  const f = smsFixture(); const ledger = new Map<string, unknown>(); let created = false; let writes = 0; let schema = true; let lastClaim: any;
+  const f = smsFixture(); const ledger = new Map<string, unknown>(); let created = false; let writes = 0; let schema = true; let lastClaim: any; let replayReceipt: unknown = null;
   const brain = { agent: { id: uuid(10), customerId: 'maya', status: 'active', brainRevision: 1, createdAt: new Date(1000).toISOString() },
     memoryConsentId: uuid(11), memoryConsentExpiresAt: new Date(90_000).toISOString(), memories: [] };
   mocks.principal.mockImplementation(async () => {
@@ -53,8 +53,9 @@ function demo() {
       if (f.state.contact.optedOut || f.state.contact.revoked) return null;
       return structuredClone(f.state.contact);
     }
+    if (name === 'ambassadors_sms_enqueue_replay') return replayReceipt ? structuredClone(replayReceipt) : null;
     if (name === 'ambassadors_sms_enqueue') {
-      writes++; return f.store.enqueue({ orgId: 'northline', customerId: 'maya', ...args.p_payload });
+      writes++; replayReceipt = await f.store.enqueue({ orgId: 'northline', customerId: 'maya', ...args.p_payload }); return structuredClone(replayReceipt);
     }
     if (name === 'ambassadors_sms_claim') { lastClaim = await f.store.claim(f.state.principal, args.p_id, args.p_key, Date.now()); return lastClaim; }
     if (name === 'ambassadors_sms_begin_send') return f.store.beginSend(lastClaim, Date.now());
@@ -86,8 +87,8 @@ describe('bounded first-party task notification demo: fixture auth/RPC and mocke
       timestamp: new Date(1000).toISOString(), context: { taskId: task.id, expectedVersion: task.version },
     } } }, task).message.action;
     expect(actionProjection.context).toEqual({ taskId: task.id, expectedVersion: 2 });
-    const queued = await d.notify(); expect(queued.status).toBe(200); const receipt = (await queued.json()).data;
-    expect((await d.notify()).status).toBe(200); // Exact notification replay uses the same canonical task.
+    const queued = await d.notify(uuid(1), { expectedConsentId: uuid(3) }); expect(queued.status).toBe(200); const receipt = (await queued.json()).data;
+    expect((await d.notify(uuid(1), { expectedConsentId: uuid(3) })).status).toBe(200); // Exact notification replay uses the same canonical task and grant.
     const service = createTaskNotificationService(request, d.options);
     const accepted = await service.dispatch(request, { notificationId: receipt.id, idempotencyKey: 'bounded-demo-dispatch' });
     await expect(service.dispatch(request, { notificationId: receipt.id, idempotencyKey: 'bounded-demo-dispatch' })).rejects.toMatchObject({ code: 'CONFLICT' });
@@ -108,17 +109,39 @@ describe('bounded first-party task notification demo: fixture auth/RPC and mocke
     if (file) { const target = resolve(file); if (!target.startsWith('/private/tmp/') || !target.endsWith('/demo-outcome.json')) throw new Error('PRIVATE_EVIDENCE_TARGET_REQUIRED');
       writeFileSync(target, JSON.stringify(outcome, null, 2) + '\n', { mode: 0o600 }); }
   });
-  it('returns 503 from the unconfigured HTTP route before auth, reads, writes or provider access', async () => {
+  it('returns 503 after the authenticated replay read without admission or provider access', async () => {
     const d = demo();
-    const response = await unconfiguredNotification(request, { params: Promise.resolve({ id: uuid(1) }) });
+    const response = await unconfiguredNotification(new Request('https://demo.example/internal', {
+      method: 'POST', headers: { origin: 'https://demo.example', 'content-type': 'application/json' },
+      body: JSON.stringify({ idempotencyKey: 'bounded-demo-notification' }),
+    }), { params: Promise.resolve({ id: uuid(1) }) });
     expect(response.status).toBe(503); expect((await response.json()).error.code).toBe('NOT_CONFIGURED');
-    expect(mocks.principal).not.toHaveBeenCalled(); expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.principal).toHaveBeenCalledTimes(1); expect(mocks.rpc).toHaveBeenCalledWith('ambassadors_sms_enqueue_replay', expect.anything());
     expect(mocks.customer).not.toHaveBeenCalled(); expect(d.f.provider.send).not.toHaveBeenCalled();
+  });
+  it.each(['disabled', 'revoked', 'expired'] as const)('returns an exact replay when SMS is %s after the original enqueue', async kind => {
+    const d = demo(); await d.create();
+    expect((await d.notify(uuid(1), { expectedConsentId: uuid(3) })).status).toBe(200);
+    if (kind === 'disabled') vi.stubEnv('AMBASSADORS_SMS_NOTIFICATIONS_ENABLED', undefined);
+    if (kind === 'revoked') d.f.state.contact.revoked = true;
+    if (kind === 'expired') d.f.state.contact.expiresAtMs = 999;
+    const response = await unconfiguredNotification(new Request('https://demo.example/internal', {
+      method: 'POST', headers: { origin: 'https://demo.example', 'content-type': 'application/json' },
+      body: JSON.stringify({ idempotencyKey: 'bounded-demo-notification', expectedConsentId: uuid(3) }),
+    }), { params: Promise.resolve({ id: uuid(1) }) });
+    expect(response.status).toBe(200); expect((await response.json()).data).toMatchObject({ taskId: uuid(1), state: 'ready' });
+    expect(d.f.store.enqueue).toHaveBeenCalledTimes(1); expect(d.f.provider.send).not.toHaveBeenCalled();
   });
   it('supports the explicitly bound production service without a NODE_ENV test bypass', async () => {
     vi.stubEnv('NODE_ENV', 'production');
     const d = demo(); await d.create(); expect((await d.notify()).status).toBe(200);
     expect(d.f.provider.send).not.toHaveBeenCalled(); // HTTP request enqueues only.
+  });
+  it('rejects a stale pinned grant instead of admitting a replacement grant', async () => {
+    const d = demo(); await d.create(); d.f.state.contact.consentId = uuid(6);
+    const response = await d.notify(uuid(1), { expectedConsentId: uuid(3) });
+    expect(response.status).toBe(409); expect((await response.json()).error.code).toBe('CONFLICT');
+    expect(d.f.store.enqueue).not.toHaveBeenCalled(); expect(d.f.provider.send).not.toHaveBeenCalled();
   });
   it.each(['disabled', 'missing_provider', 'missing_schema', 'trial', 'expired_session', 'foreign_customer', 'no_sms_consent', 'foreign_task', 'caller_authority'] as const)('refuses %s before a notification write or provider send', async kind => {
     const d = demo(); await d.create(); const before = d.writes();
@@ -129,7 +152,10 @@ describe('bounded first-party task notification demo: fixture auth/RPC and mocke
     if (kind === 'foreign_customer') mocks.principal.mockResolvedValue({ ...d.f.state.principal, actorId: 'jordan', customerId: 'jordan' });
     if (kind === 'no_sms_consent') d.f.state.contact.optedOut = true;
     const response = kind === 'missing_provider'
-      ? await createTaskNotificationHandler()(request, { params: Promise.resolve({ id: uuid(1) }) })
+      ? await createTaskNotificationHandler()(new Request('https://demo.example/internal', {
+        method: 'POST', headers: { origin: 'https://demo.example', 'content-type': 'application/json' },
+        body: JSON.stringify({ idempotencyKey: 'bounded-demo-notification' }),
+      }), { params: Promise.resolve({ id: uuid(1) }) })
       : await d.notify(kind === 'foreign_task' ? uuid(99) : uuid(1), kind === 'caller_authority' ? { customerId: 'jordan', priceCents: 1 } : {});
     expect(response.status).toBe({ disabled: 503, missing_provider: 503, missing_schema: 503, trial: 503, expired_session: 403, foreign_customer: 403, no_sms_consent: 403, foreign_task: 404, caller_authority: 400 }[kind]); expect(d.writes()).toBe(before);
     expect(d.f.store.enqueue).not.toHaveBeenCalled(); expect(d.f.provider.send).not.toHaveBeenCalled();

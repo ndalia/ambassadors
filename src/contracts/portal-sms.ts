@@ -49,3 +49,9 @@ export type CustomerSmsRevocationReceipt = {
   id: string;
   revoked: true;
 };
+
+/** Additive fence for the existing owned-task admission endpoint; new UI always pins its reviewed grant. */
+export type EnqueueCustomerSmsNotificationInput = {
+  idempotencyKey: string;
+  expectedConsentId?: string;
+};

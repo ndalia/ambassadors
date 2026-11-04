@@ -66,6 +66,10 @@ export function getConfiguredSmsSettings(): { config: TwilioConfig; inboundNumbe
 
 /** Returns an explicit server binding for the bounded pilot task-notification flow. Disabled or incomplete configuration never selects a provider. */
 export function createConfiguredTaskNotificationHandler() {
+  // The handler still needs to authenticate and attempt a read-only replay
+  // when SMS is disabled or incomplete. Only a missing replay reaches this
+  // unconfigured admission path.
+  if (getSmsConfigurationState() !== 'server_configured') return createTaskNotificationHandler();
   const settings = configured();
   if (!settings) return createTaskNotificationHandler();
   const provider = createTwilioProvider({ enabled: true, config: settings.config, sdk: officialTwilioSdk });
@@ -83,7 +87,7 @@ export function createConfiguredTwilioWebhooks() {
 
 export function smsRouteError(error: unknown): Response {
   const code = error instanceof AppError ? error.code : 'INTERNAL_ERROR';
-  const status = code === 'UNAUTHORIZED' ? 403 : code === 'INVALID_INPUT' ? 400 : 503;
+  const status = code === 'UNAUTHORIZED' ? 403 : code === 'INVALID_INPUT' ? 400 : code === 'CONFLICT' ? 409 : 503;
   return new Response(JSON.stringify({ ok: false, error: { code, message: code === 'INTERNAL_ERROR' ? 'The SMS provider callback could not be processed.' : error instanceof AppError ? error.message : 'The SMS provider callback is unavailable.' } }), {
     status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
   });

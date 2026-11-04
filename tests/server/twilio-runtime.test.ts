@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppError } from '../../src/server/errors';
 
 const mocks = vi.hoisted(() => ({
   applyStatus: vi.fn(async () => {}),
@@ -14,7 +15,7 @@ vi.mock('../../src/server/notifications/repository', () => ({ createSmsWebhookRe
 vi.mock('../../src/server/notifications/customer-task', () => ({ createTaskNotificationHandler: vi.fn(() => vi.fn()) }));
 vi.mock('../../src/server/db', () => ({ rpc: vi.fn() }));
 
-import { createConfiguredTaskNotificationHandler, createConfiguredTwilioWebhooks } from '../../src/server/notifications/runtime';
+import { createConfiguredTaskNotificationHandler, createConfiguredTwilioWebhooks, smsRouteError } from '../../src/server/notifications/runtime';
 
 const account = 'AC' + 'a'.repeat(32);
 const service = 'MG' + 'b'.repeat(32);
@@ -39,6 +40,12 @@ function configure() {
 }
 
 describe('production Twilio composition', () => {
+  it('maps admission conflicts to HTTP 409', async () => {
+    const response = smsRouteError(new AppError('CONFLICT', 'Changed notification replay.'));
+    expect(response.status).toBe(409);
+    expect((await response.json()).error.code).toBe('CONFLICT');
+  });
+
   it('stays disabled without the explicit server flag', () => {
     expect(createConfiguredTwilioWebhooks()).toBeNull();
     expect(createConfiguredTaskNotificationHandler()).toBeTypeOf('function');

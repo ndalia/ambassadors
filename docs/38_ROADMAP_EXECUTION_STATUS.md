@@ -299,3 +299,21 @@ older full capacity run.
 A read-only Vercel project check found Git deployments disabled and no linked
 repository. Merging these PRs does not automatically publish application code
 ahead of the required hosted database migrations.
+
+## Explicit customer SMS admission follow-up
+
+The pilot audit found that grant/revoke controls and the durable worker did
+not yet expose an admission action in the customer UI. The follow-up
+[admission slice](ADR_CUSTOMER_SMS_TASK_ADMISSION.md) adds a separate explicit
+request: one owned queued recommendation task, one consent-fenced SMS intent,
+stable consent-derived mutation keys and a link to the authenticated A2UI
+surface. It does not advance a task or purchase anything. A read-only owned
+replay lookup recovers the same intent/current receipt after expiry,
+revocation or disabled configuration; only an absent replay reaches fresh
+admission checks. Combined verification is recorded in its review/CI evidence.
+
+Mock Zapier imports still record merchant facts with transport off. Automatic
+order-to-SMS task creation/admission is not implemented by this follow-up and
+would require separately reviewed proactive authority. The existing 10k fake
+campaign proof is not a live SMS marketing system. Hosted sender activation,
+verified contact/opt-in, deployment and real-provider verification remain open.

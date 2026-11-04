@@ -47,14 +47,15 @@ export async function verifySmsControlsHttp({
 
   const checkId = randomUUID();
   const evidenceId = randomUUID();
-  const agentId = randomUUID();
-  const taskId = randomUUID();
   const contactId = randomUUID();
+  let agentId;
+  let taskId;
   let consentId;
   let notificationId;
   let app;
   let disabledApp;
   let smsOrigin;
+  let preexistingAgentId;
   const forbidden = [FIXTURE_PHONE, FIXTURE_ACCOUNT, FIXTURE_SERVICE, FIXTURE_AUTH];
   const smsEndpoint = path => `${smsOrigin}/api/v1/customer-agent/sms${path}`;
   const readsFingerprint = () => sql(`select jsonb_build_object(
@@ -67,12 +68,9 @@ export async function verifySmsControlsHttp({
   );`);
 
   try {
-    sql(`insert into public.customer_agents(id,org_id,customer_id,status,brain_revision)
-      values(${quoteLiteral(agentId)}::uuid,'northline','maya','active',0);
-      insert into public.agent_tasks(id,org_id,customer_agent_id,customer_id,kind,state,version,brain_revision,memory_consent_id,checkpoint_json,receipt_json,idempotency_key)
-      values(${quoteLiteral(taskId)}::uuid,'northline',${quoteLiteral(agentId)}::uuid,'maya','prepare_recommendations','queued',0,0,null,'{}'::jsonb,'{}'::jsonb,${quoteLiteral(`sms-http-task-${checkId}`)});
-      insert into ambassadors_sms_private.contacts(id,org_id,customer_id,phone_e164,account_sid,service_sid,revision,opted_out,verified_until,evidence_id,verified_by)
+    sql(`insert into ambassadors_sms_private.contacts(id,org_id,customer_id,phone_e164,account_sid,service_sid,revision,opted_out,verified_until,evidence_id,verified_by)
       values(${quoteLiteral(contactId)}::uuid,'northline','maya',${quoteLiteral(FIXTURE_PHONE)},${quoteLiteral(FIXTURE_ACCOUNT)},${quoteLiteral(FIXTURE_SERVICE)},1,false,clock_timestamp()+interval '2 hours',${quoteLiteral(evidenceId)}::uuid,'manager_demo');`);
+    preexistingAgentId = sql("select id::text from public.customer_agents where org_id='northline' and customer_id='maya' order by created_at,id limit 1;") || null;
 
     const port = await freePort();
     smsOrigin = `http://127.0.0.1:${port}`;
@@ -111,6 +109,34 @@ export async function verifySmsControlsHttp({
     const jordanHeaders = responseCookie(jordanSession.response);
     const primarySameOrigin = headers => ({ ...headers, origin });
     const fixtureSameOrigin = headers => ({ ...headers, origin: smsOrigin });
+    const disabledSameOrigin = headers => ({ ...headers, origin: disabledOrigin });
+
+    const bootstrapResponse = await jsonRequest(`${origin}/api/v1/customer-agent/bootstrap`, {
+      method: 'POST', headers: primarySameOrigin(customerHeaders), json: { idempotencyKey: `sms-http-bootstrap-${checkId}` },
+    });
+    check(bootstrapResponse.response.status === 200, 'The customer agent bootstrap did not succeed through its HTTP API.');
+    const bootstrap = dataOf(bootstrapResponse, 'SMS customer agent bootstrap');
+    check(bootstrap.customerId === 'maya' && bootstrap.status === 'active' && typeof bootstrap.id === 'string', 'The bootstrap response was not bound to Maya.');
+    agentId = bootstrap.id;
+
+    const taskResponse = await jsonRequest(`${origin}/api/v1/customer-agent/tasks`, {
+      method: 'POST', headers: primarySameOrigin(customerHeaders), json: { kind: 'prepare_recommendations', idempotencyKey: `sms-http-task-${checkId}` },
+    });
+    check(taskResponse.response.status === 200, 'The queued recommendation task did not persist through its HTTP API.');
+    const task = dataOf(taskResponse, 'SMS queued recommendation task');
+    check(typeof task.id === 'string' && task.agentId === agentId && task.customerId === 'maya'
+      && task.kind === 'prepare_recommendations' && task.state === 'queued' && task.version === 0
+      && task.checkpoint?.step === 'queued', 'The HTTP-created task was not a bounded queued recommendation task.');
+    taskId = task.id;
+
+    const surfaceResponse = await jsonRequest(`${origin}/api/v1/customer-agent/tasks/${taskId}/surface`, { headers: customerHeaders });
+    check(surfaceResponse.response.status === 200, 'The owned customer task surface did not load over HTTP.');
+    const surface = dataOf(surfaceResponse, 'SMS task A2UI surface');
+    check(surface.taskId === taskId && surface.expectedVersion === task.version && Array.isArray(surface.messages)
+      && surface.messages.length === 2 && surface.messages.every(message => message.version === 'v0.9.1'), 'The task surface was not the expected versioned A2UI envelope.');
+    assertRedacted(surface, forbidden);
+    const surfaceReplayResponse = await jsonRequest(`${origin}/api/v1/customer-agent/tasks/${taskId}/surface`, { headers: customerHeaders });
+    check(surfaceReplayResponse.response.status === 200 && JSON.stringify(dataOf(surfaceReplayResponse, 'SMS task A2UI surface replay')) === JSON.stringify(surface), 'The owned task surface changed across read-only replay.');
     const preferencesBeforeRead = readsFingerprint();
 
     const workerPath = `${disabledOrigin}/api/internal/sms/run`;
@@ -176,16 +202,54 @@ export async function verifySmsControlsHttp({
     const grantReplay = dataOf(grantReplayResponse, 'SMS grant replay');
     check(JSON.stringify(grantReplay) === JSON.stringify(grant), 'The exact SMS grant replay changed its saved receipt.');
 
-    sql(`insert into ambassadors_sms_private.outbox(id,org_id,customer_id,task_id,task_version,contact_id,contact_revision,consent_id,idempotency_key,fingerprint,expires_at,state,revision,attempt,created_at,retain_until)
-      values(${quoteLiteral(notificationId = randomUUID())}::uuid,'northline','maya',${quoteLiteral(taskId)}::uuid,0,${quoteLiteral(contactId)}::uuid,1,${quoteLiteral(consentId)}::uuid,${quoteLiteral(`sms-http-notification-${checkId}`)},repeat('a',64),clock_timestamp()+interval '3 minutes','ready',1,0,clock_timestamp(),clock_timestamp()+interval '30 days');`);
+    const notificationKey = `sms-http-notification-${checkId}`;
+    const enqueueReceipt = JSON.parse(sql(`set role service_role;
+      select public.ambassadors_sms_enqueue('northline','maya',jsonb_build_object(
+        'taskId',${quoteLiteral(taskId)},'taskVersion',0,
+        'contactId',${quoteLiteral(contactId)},'contactRevision',1,
+        'consentId',${quoteLiteral(consentId)},
+        'expiresAtMs',floor(extract(epoch from (clock_timestamp()+interval '3 minutes'))*1000),
+        'idempotencyKey',${quoteLiteral(notificationKey)},'fingerprint',repeat('a',64)
+      ));`));
+    notificationId = enqueueReceipt.id;
+    check(typeof notificationId === 'string' && /^[0-9a-f-]{36}$/i.test(notificationId)
+      && enqueueReceipt.taskId === taskId && enqueueReceipt.channel === 'sms' && enqueueReceipt.state === 'ready', 'The service-only SMS enqueue did not return the owned ready receipt.');
+    assertRedacted(enqueueReceipt, forbidden);
 
     const receiptBeforeRead = readsFingerprint();
     const receiptResponse = await jsonRequest(smsEndpoint(`/receipts/${notificationId}`), { headers: customerHeaders });
     check(receiptResponse.response.status === 200, 'The current customer could not read the SMS receipt.');
     const receipt = dataOf(receiptResponse, 'SMS owner receipt');
-    check(receipt.id === notificationId && receipt.taskId === taskId && receipt.channel === 'sms' && receipt.state === 'ready', 'The SMS owner receipt was not bound to the seeded unsent notification.');
+    check(receipt.id === notificationId && receipt.taskId === taskId && receipt.channel === 'sms' && receipt.state === 'ready', 'The SMS owner receipt was not bound to the service-enqueued notification.');
     assertRedacted(receipt, forbidden);
     check(receiptBeforeRead === readsFingerprint(), 'The SMS receipt read changed its owned database rows.');
+
+    const taskNotificationPath = `${disabledOrigin}/api/v1/customer-agent/tasks/${taskId}/notifications/sms`;
+    const notificationInput = { idempotencyKey: notificationKey, expectedConsentId: consentId };
+    const replayBeforeRevokeBeforeRead = readsFingerprint();
+    const replayBeforeRevokeResponse = await jsonRequest(taskNotificationPath, { method: 'POST', headers: disabledSameOrigin(customerHeaders), json: notificationInput });
+    check(replayBeforeRevokeResponse.response.status === 200, 'The SMS-disabled child did not replay the persisted customer notification.');
+    const replayBeforeRevoke = dataOf(replayBeforeRevokeResponse, 'SMS-disabled ready replay');
+    check(Object.keys(replayBeforeRevoke).length === 4
+      && replayBeforeRevoke.id === enqueueReceipt.id
+      && replayBeforeRevoke.taskId === enqueueReceipt.taskId
+      && replayBeforeRevoke.channel === enqueueReceipt.channel
+      && replayBeforeRevoke.state === enqueueReceipt.state, 'The disabled-child ready replay changed the persisted notification identity or state.');
+    assertRedacted(replayBeforeRevoke, forbidden);
+    check(replayBeforeRevokeBeforeRead === readsFingerprint(), 'The disabled-child notification replay mutated persisted state.');
+
+    const wrongTaskReplay = await jsonRequest(`${disabledOrigin}/api/v1/customer-agent/tasks/${randomUUID()}/notifications/sms`, {
+      method: 'POST', headers: disabledSameOrigin(customerHeaders), json: notificationInput,
+    });
+    check(wrongTaskReplay.response.status === 409 && wrongTaskReplay.body?.error?.code === 'CONFLICT', 'A mismatched task did not produce a structured SMS replay conflict.');
+    const wrongConsentReplay = await jsonRequest(taskNotificationPath, {
+      method: 'POST', headers: disabledSameOrigin(customerHeaders), json: { ...notificationInput, expectedConsentId: randomUUID() },
+    });
+    check(wrongConsentReplay.response.status === 409 && wrongConsentReplay.body?.error?.code === 'CONFLICT', 'A mismatched consent did not produce a structured SMS replay conflict.');
+    const staffNotification = await jsonRequest(taskNotificationPath, {
+      method: 'POST', headers: disabledSameOrigin(staffHeaders), json: notificationInput,
+    });
+    check(staffNotification.response.status === 403 && staffNotification.body?.error?.code === 'UNAUTHORIZED', 'A staff session unexpectedly admitted a customer SMS replay.');
 
     const foreignGrant = await jsonRequest(smsEndpoint('/consents'), { method: 'POST', headers: fixtureSameOrigin(jordanHeaders), json: { ...grantInput, idempotencyKey: `sms-http-foreign-${checkId}` } });
     check(foreignGrant.response.status === 403, 'A foreign customer unexpectedly granted consent for Maya.');
@@ -212,12 +276,43 @@ export async function verifySmsControlsHttp({
     assertRedacted(suppressed, forbidden);
     check(suppressedBeforeRead === readsFingerprint(), 'The suppressed SMS receipt read changed its owned database rows.');
 
+    const replayAfterRevokeBeforeRead = readsFingerprint();
+    const replayAfterRevokeResponse = await jsonRequest(taskNotificationPath, { method: 'POST', headers: disabledSameOrigin(customerHeaders), json: notificationInput });
+    check(replayAfterRevokeResponse.response.status === 200, 'The SMS-disabled child did not replay the persisted notification after consent revocation.');
+    const replayAfterRevoke = dataOf(replayAfterRevokeResponse, 'SMS-disabled revoked replay');
+    check(replayAfterRevoke.id === notificationId && replayAfterRevoke.taskId === taskId && replayAfterRevoke.state === 'suppressed', 'The revoked SMS replay did not return the current redacted suppressed receipt.');
+    assertRedacted(replayAfterRevoke, forbidden);
+    check(replayAfterRevokeBeforeRead === readsFingerprint(), 'The revoked SMS replay mutated persisted state.');
+
+    sql(`update ambassadors_sms_private.consents
+      set expires_at=granted_at+interval '1 microsecond'
+      where id=${quoteLiteral(consentId)}::uuid;
+      update ambassadors_sms_private.contacts
+      set verified_until=created_at+interval '1 microsecond'
+      where id=${quoteLiteral(contactId)}::uuid;`);
+    const expiredReplayBeforeRead = readsFingerprint();
+    const expiredReplayResponse = await jsonRequest(taskNotificationPath, { method: 'POST', headers: disabledSameOrigin(customerHeaders), json: notificationInput });
+    check(expiredReplayResponse.response.status === 200, 'The SMS-disabled child did not replay the persisted notification after consent/contact expiry.');
+    const expiredReplay = dataOf(expiredReplayResponse, 'SMS-disabled expired replay');
+    check(expiredReplay.id === notificationId && expiredReplay.taskId === taskId && expiredReplay.state === 'suppressed', 'The expired SMS replay did not return the current redacted suppressed receipt.');
+    assertRedacted(expiredReplay, forbidden);
+    check(expiredReplayBeforeRead === readsFingerprint(), 'The expired SMS replay mutated persisted state.');
+
     return {
       status: 'PASS_SMS_CONTROLS_HTTP',
       configuration: 'server_configured',
       maskedContact: true,
       grantPersisted: true,
       grantReplay: true,
+      taskCreatedViaHttp: true,
+      taskSurface: true,
+      serviceEnqueue: true,
+      disabledReplayBeforeRevoke: true,
+      disabledReplayAfterRevoke: true,
+      disabledReplayAfterExpiry: true,
+      replayConflictStatuses: { wrongTask: wrongTaskReplay.response.status, wrongConsent: wrongConsentReplay.response.status },
+      replayConflictCodes: { wrongTask: wrongTaskReplay.body?.error?.code, wrongConsent: wrongConsentReplay.body?.error?.code },
+      staffReplayStatus: staffNotification.response.status,
       ownerReceipt: true,
       revokePersisted: true,
       revokeReplay: true,
@@ -243,11 +338,14 @@ export async function verifySmsControlsHttp({
     };
   } finally {
     try {
+      const deleteOwnedAgent = agentId && agentId !== preexistingAgentId
+        ? `delete from public.customer_agents where id=${quoteLiteral(agentId)}::uuid;`
+        : '';
       sql(`delete from ambassadors_sms_private.outbox where id=${quoteLiteral(notificationId ?? '00000000-0000-4000-8000-000000000000')}::uuid;
         delete from ambassadors_sms_private.consents where id=${quoteLiteral(consentId ?? '00000000-0000-4000-8000-000000000000')}::uuid;
         delete from ambassadors_sms_private.contacts where id=${quoteLiteral(contactId)}::uuid;
-        delete from public.agent_tasks where id=${quoteLiteral(taskId)}::uuid;
-        delete from public.customer_agents where id=${quoteLiteral(agentId)}::uuid;`);
+        delete from public.agent_tasks where id=${quoteLiteral(taskId ?? '00000000-0000-4000-8000-000000000000')}::uuid;
+        ${deleteOwnedAgent}`);
     } finally {
       const running = [disabledApp, app].filter(child => child && child.exitCode === null && child.signalCode === null);
       if (running.length) {

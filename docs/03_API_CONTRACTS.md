@@ -3348,3 +3348,19 @@ validated offsets through 10,000 and stable name/ID ordering. Literal substring
 matching includes individual tags and preserves JavaScript query whitespace
 normalization. Existing unpaged catalog endpoints remain separate. See
 `ADR_BOUNDED_CATALOG_SEARCH.md`.
+
+## Customer-owned SMS task admission
+
+`POST /api/v1/customer-agent/tasks/:id/notifications/sms` retains its existing
+owned-task, current-customer and same-origin boundary. Its strict JSON body is
+`{ idempotencyKey, expectedConsentId? }`, where the additive optional consent ID
+is a UUID. New UI clients always pin the reviewed one-message grant; a changed
+grant causes a conflict before a new intent is saved. Older key-only callers
+remain compatible. The endpoint returns `SmsNotificationReceipt` and admits
+durable work; provider execution belongs to the separately gated worker.
+
+The endpoint accepts no customer selector, phone, body, provider result, price
+or purchase instruction. A notification receipt is not a delivery or commerce
+receipt. Task creation and admission use separate idempotency keys derived
+from the one-message grant ID. Granting consent alone does not admit work.
+See [the approved admission ADR](ADR_CUSTOMER_SMS_TASK_ADMISSION.md).
