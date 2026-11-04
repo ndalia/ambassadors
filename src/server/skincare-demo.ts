@@ -5,7 +5,7 @@ import type { SkincarePromotionOverview, SkincarePromotionOverviewOptions } from
 import type { Principal } from './auth';
 import { isDbConfigured, ORG_ID, rpc } from './db';
 import { AppError } from './errors';
-import { getCatalog, getCatalogWithStock, getCustomer, getSkincareAudience, getSkincareComparisonCustomers } from './repositories/reads';
+import { getCatalogWithStock, getCurrentSkincareLaunchProduct, getCustomer, getSkincareAudience, getSkincareComparisonCustomers } from './repositories/reads';
 import { skincareDropAccess } from './domain/skincare';
 import { getCustomerContext } from './agents/customer-context';
 
@@ -31,8 +31,7 @@ async function loadSkincareContext(principal: Principal, customerId?: string): P
   // Hosted storefronts derive the launch from canonical business data, not a local launcher flag.
   const hosted = hostedPilotEnabled();
   if (!hosted && process.env.AMBASSADORS_DEMO_SCENARIO !== 'skincare') return { context: inactive, product: null };
-  const products = await getCatalog();
-  const product = products.find(item => item.beauty?.launch);
+  const product = await getCurrentSkincareLaunchProduct();
   if (!product?.beauty?.launch && hosted) return { context: inactive, product: null };
   if (!product?.beauty?.launch) throw new AppError('NOT_CONFIGURED', 'The skincare launch has not been seeded.');
   const launch = product.beauty.launch;

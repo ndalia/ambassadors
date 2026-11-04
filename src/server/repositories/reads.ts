@@ -221,6 +221,14 @@ export async function getCatalog(): Promise<Product[]> {
   return (data ?? []).map((row) => mapProduct(row as Record<string, unknown>));
 }
 
+export async function getCurrentSkincareLaunchProduct(): Promise<Product | null> {
+  if (!isDbConfigured()) return products.find((product) => product.beauty?.launch) ?? null;
+  const { data, error } = await getDb().from('products').select('*').eq('org_id', ORG_ID)
+    .not('beauty->>launch', 'is', null).order('name').order('id').limit(1).maybeSingle();
+  if (error) queryFailure('Could not load the skincare launch product.');
+  return data ? mapProduct(data as Record<string, unknown>) : null;
+}
+
 export async function searchCatalogPage(query: string, limit: number, offset: number): Promise<CatalogSearchPage> {
   if (!Number.isInteger(limit) || limit < 1 || limit > 30 || !Number.isInteger(offset) || offset < 0 || offset > 10000 || query.length > 120) {
     throw new AppError('INVALID_INPUT', 'Catalog search parameters are invalid.');

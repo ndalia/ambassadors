@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Customer, Product } from '../../src/contracts';
 import type { Principal } from '../../src/server/auth';
 import { getSkincareContext, getSkincareOverview } from '../../src/server/skincare-demo';
-const mocks = vi.hoisted(() => ({ customer: vi.fn(), catalog: vi.fn(), inventory: vi.fn(), customers: vi.fn(), audience: vi.fn(), rpc: vi.fn(), context: vi.fn() }));
+const mocks = vi.hoisted(() => ({ customer: vi.fn(), launch: vi.fn(), inventory: vi.fn(), customers: vi.fn(), audience: vi.fn(), rpc: vi.fn(), context: vi.fn() }));
 vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', isDbConfigured: () => true, rpc: (...args: unknown[]) => mocks.rpc(...args) }));
-vi.mock('../../src/server/repositories/reads', () => ({ getCustomer: (...args: unknown[]) => mocks.customer(...args), getCatalog: () => mocks.catalog(), getCatalogWithStock: () => mocks.inventory(), getSkincareComparisonCustomers: (...args: unknown[]) => mocks.customers(...args), getSkincareAudience: (...args: unknown[]) => mocks.audience(...args) }));
+vi.mock('../../src/server/repositories/reads', () => ({ getCustomer: (...args: unknown[]) => mocks.customer(...args), getCurrentSkincareLaunchProduct: () => mocks.launch(), getCatalogWithStock: () => mocks.inventory(), getSkincareComparisonCustomers: (...args: unknown[]) => mocks.customers(...args), getSkincareAudience: (...args: unknown[]) => mocks.audience(...args) }));
 vi.mock('../../src/server/agents/customer-context', () => ({ getCustomerContext: (...args: unknown[]) => mocks.context(...args) }));
 const principal: Principal = { orgId: 'northline', role: 'customer', actorId: 'maya', customerId: 'maya', expiresAt: Date.now()+60000 };
 const beauty = { routineInterests: ['lip-care'], productPreferences: ['glossy'], vipEarlyAccess: true, source: 'seed', updatedAt: new Date().toISOString() };
@@ -13,7 +13,7 @@ const product: Product = { id: 'dew-lip-drop', name: 'Drop', category: 'Lip care
  beauty: { routineStep: 'lip', benefits: ['lip-care'], features: ['glossy'], launch: { campaignId: 'dew-drop', earlyAccessAt: new Date(Date.now()-60000).toISOString(), publicReleaseAt: new Date(Date.now()+60000).toISOString() } } };
 beforeEach(() => {
  vi.clearAllMocks(); vi.stubEnv('AMBASSADORS_AUTH_MODE','local'); vi.stubEnv('AMBASSADORS_LOCAL_DEMO','true'); vi.stubEnv('AMBASSADORS_DEMO_SCENARIO','skincare'); vi.stubEnv('AMBASSADORS_HOSTED_PILOT_ENABLED','false');
- mocks.audience.mockResolvedValue({ total: 12, vip: 4, new: 4, returning: 4, eligible: 4 }); mocks.customer.mockResolvedValue(customer); mocks.catalog.mockResolvedValue([product]); mocks.inventory.mockResolvedValue([{ product, onlineQty: 1, storeQty: 1 }]);
+ mocks.audience.mockResolvedValue({ total: 12, vip: 4, new: 4, returning: 4, eligible: 4 }); mocks.customer.mockResolvedValue(customer); mocks.launch.mockResolvedValue(product); mocks.inventory.mockResolvedValue([{ product, onlineQty: 1, storeQty: 1 }]);
 });
 afterEach(() => vi.unstubAllEnvs());
 describe('skincare context access', () => {
@@ -23,7 +23,7 @@ describe('skincare context access', () => {
  });
  it('rejects another customer before loading the catalog or profile', async () => {
   await expect(getSkincareContext(principal, 'jordan')).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
-  expect(mocks.catalog).not.toHaveBeenCalled(); expect(mocks.customer).not.toHaveBeenCalled();
+  expect(mocks.launch).not.toHaveBeenCalled(); expect(mocks.customer).not.toHaveBeenCalled();
  });
  it('rejects customer access to the audience overview', async () => {
   await expect(getSkincareOverview(principal)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
@@ -32,10 +32,10 @@ describe('skincare context access', () => {
  it('returns an honest inactive context for the apparel scenario', async () => {
   process.env.AMBASSADORS_DEMO_SCENARIO='apparel';
   expect(await getSkincareContext(principal)).toEqual({ active: false, brand: null, campaign: null, customerId: 'maya', access: null });
-  expect(mocks.catalog).not.toHaveBeenCalled();
+  expect(mocks.launch).not.toHaveBeenCalled();
  });
  it('does not fabricate a context when the launch data is missing', async () => {
-  mocks.catalog.mockResolvedValue([]);
+  mocks.launch.mockResolvedValue(null);
   await expect(getSkincareContext(principal)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
  });
 });
@@ -65,11 +65,11 @@ describe('hosted persisted Dew Edit scenario', () => {
   expect(mocks.rpc).toHaveBeenCalledWith('ambassadors_skincare_state', { p_org: 'northline', p_actor: 'operator_demo' });
  });
  it('does not invent a hosted launch when canonical catalog or persisted scenario is missing', async () => {
-  hosted(); mocks.catalog.mockResolvedValue([]);
+  hosted(); mocks.launch.mockResolvedValue(null);
   expect(await getSkincareContext(principal)).toMatchObject({ active: false, campaign: null, access: null });
   await expect(getSkincareOverview(staff)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
   expect(mocks.customers).not.toHaveBeenCalled();
-  mocks.catalog.mockResolvedValue([product]); mocks.rpc.mockRejectedValue({ code: 'NOT_CONFIGURED' });
+  mocks.launch.mockResolvedValue(product); mocks.rpc.mockRejectedValue({ code: 'NOT_CONFIGURED' });
   await expect(getSkincareOverview(staff)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
   expect(mocks.customers).not.toHaveBeenCalled();
  });
@@ -77,7 +77,7 @@ describe('hosted persisted Dew Edit scenario', () => {
   hosted();
   await expect(getSkincareContext(principal, 'jordan')).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
   await expect(getSkincareOverview(principal)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
-  expect(mocks.catalog).not.toHaveBeenCalled();
+  expect(mocks.launch).not.toHaveBeenCalled();
  });
 });
 
@@ -93,5 +93,5 @@ it('rejects oversized, duplicate and malformed comparison selections before any 
  for (const customerIds of [['a','b','c','d'], ['maya','maya'], ['foreign,org']]) {
   await expect(getSkincareOverview(staff, { customerIds })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
  }
- expect(mocks.catalog).not.toHaveBeenCalled(); expect(mocks.rpc).not.toHaveBeenCalled();
+ expect(mocks.launch).not.toHaveBeenCalled(); expect(mocks.rpc).not.toHaveBeenCalled();
 });

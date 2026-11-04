@@ -475,6 +475,7 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
       metadata: { model: 'gpt-5.4-mini', responseId: 'resp_mock', inputTokens: 100, outputTokens: 80 } } };
   const getCustomerContext = vi.fn(async () => ({ messagePreference }));
   const getCustomer = vi.fn(async () => ({ id: 'maya', name: 'Maya', consented: true, budgetCents: 15000 }));
+  const getInventoryByIds = vi.fn(async (ids: string[]) => catalog.filter(item => ids.includes(item.product.id)));
   const getTask = vi.fn(async () => activeTask);
   const resolvePrincipal = vi.fn(async () => ({ ...principal, expiresAt: pauseOptions.principalExpiresAt ?? principal.expiresAt }));
   const getOptionalReasoning = vi.fn(async () => withShopping ? reasoning : null);
@@ -489,7 +490,7 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
     getCustomerContext: getCustomerContext as never,
     getRecommendationFeedback: (async () => ({ customerId: 'maya', revision: 0, feedback: [] })) as never,
     getCustomer: getCustomer as never,
-    getInventory: (async () => catalog) as never,
+    getInventoryByIds: getInventoryByIds as never,
     resolveContact,
     recordSelection: (async (_principal: unknown, id: string, input: { expectedVersion: number; productId: string }) => ({ id: 'selection-1',
       taskId: id, taskVersion: input.expectedVersion, customerId: 'maya', productId: input.productId,
@@ -499,7 +500,7 @@ function fixture(startTask: any = task, withShopping = false, initialMessagePref
     resolvePause, applyPause: applyPause as never,
     resolveFresh, requestFresh: requestFresh as never,
   });
-  return { service, store, api, getCustomer, catalog, advanceTask, cancelTask, callbacks, productCallbacks, childRows, applyFeedback,
+  return { service, store, api, getCustomer, getInventoryByIds, catalog, advanceTask, cancelTask, callbacks, productCallbacks, childRows, applyFeedback,
     resolvePause, applyPause, pauseReceipts, resolvePrincipal, getTask, getOptionalReasoning, getReasoning, resolveContact,
     resolveFresh, requestFresh, freshCommands, setFreshInProgress(value: boolean) { freshInProgress = value; },
     setTime(value: number) { clock = value; }, setPauseAllowed(value: boolean) { pauseAllowed = value; },
@@ -750,6 +751,8 @@ describe('local Telegram outreach', () => {
     expect(preview.message).toBe('Maya, these five picks match the styles and colors you saved.');
     expect(preview.productCards).toHaveLength(3);
     expect(preview.productCards?.map(card => card.productId)).toEqual(shoppingCandidates.slice(0, 3).map(item => item.productId));
+    expect(f.getInventoryByIds).toHaveBeenCalledOnce();
+    expect(f.getInventoryByIds).toHaveBeenCalledWith(shoppingCandidates.slice(0, 3).map(item => item.productId));
     expect(preview.productCards?.[0]?.buttons.map(button => button.label)).toEqual(['Why this', 'Choose this', 'More like this', 'Not for me', 'Clear feedback', 'Show updated picks']);
     expect(preview.productCards?.[2]?.buttons.map(button => button.label)).toEqual(['Why this', 'Choose this', 'More like this', 'Not for me', 'Clear feedback', 'Show updated picks', 'More options']);
     const shopping = (preview as any).shoppingA2uiMessages;
@@ -784,7 +787,10 @@ describe('local Telegram outreach', () => {
       return f.service.pollCallbacks();
     };
 
+    f.getInventoryByIds.mockClear();
     await expect(runCallback(firstCardKeyboard?.[0]?.[0]?.callback_data, 9002, 20, 'why-1')).resolves.toEqual({ actionsProcessed: 1, offset: 21 });
+    expect(f.getInventoryByIds).toHaveBeenCalledOnce();
+    expect(f.getInventoryByIds).toHaveBeenCalledWith(['denim-wide-01']);
     expect(f.api.answerCallbackQuery).toHaveBeenLastCalledWith(expect.anything(), 'why-1', expect.stringContaining('Why this: A wide leg'));
 
     await expect(runCallback(chooseKeyboard?.[0]?.[1]?.callback_data, 9003, 21, 'choose-1')).resolves.toEqual({ actionsProcessed: 1, offset: 22 });
@@ -863,7 +869,9 @@ describe('local Telegram outreach', () => {
       getCustomerContext: (async () => ({ messagePreference: 'proactive' })) as never,
       getRecommendationFeedback: (async () => ({ customerId: 'maya', revision: 0, feedback: [] })) as never,
       getCustomer: (async () => ({ id: 'maya', name: 'Maya', consented: true, budgetCents: 15000 })) as never,
-      getInventory: (async () => [{ product: { id: candidate.productId, name: 'Unmapped but valid product', priceCents: candidate.priceCents }, onlineQty: 2, storeQty: 0 }]) as never,
+      getInventoryByIds: (async (ids: string[]) => ids.includes(candidate.productId)
+        ? [{ product: { id: candidate.productId, name: 'Unmapped but valid product', priceCents: candidate.priceCents }, onlineQty: 2, storeQty: 0 }]
+        : []) as never,
       store: f.store, api: f.api, resolveContact: fixtureContact,
     });
     const preview = await service.getPreview(request('GET'), taskId);

@@ -15,7 +15,7 @@ import { getCustomerOutreach } from '../agents/customer-outreach';
 import { assertSameOrigin, resolvePrincipal, type Principal } from '../auth';
 import { rpc } from '../db';
 import { AppError } from '../errors';
-import { getCatalogWithStock, getCustomer } from '../repositories/reads';
+import { getCatalogWithStockByIds, getCustomer } from '../repositories/reads';
 import { idempotencyKey } from '../validation';
 import { assertLocalOutreachRequest } from './local-outreach-http';
 import { A2UI_VERSION, buildTaskSurface, validateTaskAction, type SurfaceTask } from '../protocols/a2ui/task-surface';
@@ -340,13 +340,14 @@ async function buildProductCards(
   message: string,
   hasMore: boolean,
   readCustomer: typeof getCustomer,
-  readInventory: typeof getCatalogWithStock,
+  readInventory: typeof getCatalogWithStockByIds,
   readFeedback: typeof getRecommendationFeedback,
   pauseRecommendations = false,
   freshRecommendations = false,
 ): Promise<TelegramProductCard[]> {
   if (!candidates.length || candidates.length > 3) throw new AppError('CONFLICT', 'No current product cards are available.');
-  const [customer, inventory, feedback] = await Promise.all([readCustomer(task.customerId), readInventory(), readFeedback(principal, task.customerId)]);
+  const inventoryIds = [...new Set(candidates.map(candidate => candidate.productId))];
+  const [customer, inventory, feedback] = await Promise.all([readCustomer(task.customerId), readInventory(inventoryIds), readFeedback(principal, task.customerId)]);
   if (!customer?.consented) throw new AppError('UNAUTHORIZED', 'A consented customer profile is required for product cards.');
   const cards = candidates.map((candidate, index) => {
     const item = inventory.find(row => row.product.id === candidate.productId);
@@ -405,7 +406,7 @@ export function createLocalOutreachTelegramService(options: {
   getDraft?: typeof getCustomerOutreach;
   getOptionalReasoning?: typeof getOptionalTaskReasoning;
   getReasoning?: typeof getTaskReasoning;
-  getInventory?: typeof getCatalogWithStock;
+  getInventoryByIds?: typeof getCatalogWithStockByIds;
   getCustomer?: typeof getCustomer;
   getCustomerContext?: typeof getCustomerContext;
   getRecommendationFeedback?: typeof getRecommendationFeedback;
@@ -434,7 +435,7 @@ export function createLocalOutreachTelegramService(options: {
   const readDraft = options.getDraft ?? getCustomerOutreach;
   const readOptionalReasoning = options.getOptionalReasoning ?? getOptionalTaskReasoning;
   const readReasoning = options.getReasoning ?? getTaskReasoning;
-  const readInventory = options.getInventory ?? getCatalogWithStock;
+  const readInventory = options.getInventoryByIds ?? getCatalogWithStockByIds;
   const readCustomer = options.getCustomer ?? getCustomer;
   const readContext = options.getCustomerContext ?? getCustomerContext;
   const readFeedback = options.getRecommendationFeedback ?? getRecommendationFeedback;
@@ -800,7 +801,7 @@ export function createLocalOutreachTelegramService(options: {
           expectedVersion: binding.taskVersion, productId: binding.productId } } } },
     { taskId: binding.taskId, expectedVersion: binding.taskVersion,
       products: page.map(item => ({ productId: item.productId, productName: item.productId, priceCents: item.priceCents, rationale: item.rationale })), hasMore });
-    const [customer, inventory] = await Promise.all([readCustomer(task.customerId), readInventory()]);
+    const [customer, inventory] = await Promise.all([readCustomer(task.customerId), readInventory([candidate.productId])]);
     const item = inventory.find(row => row.product.id === candidate.productId);
     if (!customer?.consented || !item || item.product.priceCents !== candidate.priceCents
       || item.product.priceCents > customer.budgetCents || item.onlineQty + item.storeQty <= 0) {

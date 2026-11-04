@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({ rpc: vi.fn(), context: vi.fn(), order: vi.fn(), history: vi.fn(), historyPage: vi.fn(), profile: vi.fn(), preference: vi.fn(), feedback: vi.fn(),
+  catalog: [] as Array<{ product: { id: string }; onlineQty: number; storeQty: number }>,
   principal: { actorId: 'maya', orgId: 'northline', role: 'customer', customerId: 'maya', expiresAt: Date.now() + 60000 } }));
 vi.mock('../../src/server/hosted-auth', () => ({ getHostedAppOrigin: () => 'https://invited.example.test', resolveHostedPrincipal: async () => m.principal }));
 vi.mock('../../src/server/db', () => ({ rpc: m.rpc, isDbConfigured: () => true, ORG_ID: 'northline' }));
-vi.mock('../../src/server/repositories/reads', () => ({ getCustomer: m.profile, getCatalog: async () => [], getCatalogWithStock: async () => [] }));
+vi.mock('../../src/server/repositories/reads', () => ({ getCustomer: m.profile, getCatalog: async () => [],
+  getCatalogWithStock: async () => m.catalog,
+  getCatalogWithStockByIds: async (ids: string[]) => m.catalog.filter(item => ids.includes(item.product.id)) }));
 vi.mock('../../src/server/agents/customer-context', async original => ({ ...await original<typeof import('../../src/server/agents/customer-context')>(), getCustomerContext: m.context, setCustomerMessagingPreference: m.preference }));
 vi.mock('../../src/server/agents/recommendation-feedback', async original => ({ ...await original<typeof import('../../src/server/agents/recommendation-feedback')>(), setRecommendationFeedback: m.feedback }));
 vi.mock('../../src/server/tools/commerce', () => ({ createSimulatedOrder: m.order }));
