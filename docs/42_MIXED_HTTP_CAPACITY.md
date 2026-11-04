@@ -362,3 +362,42 @@ Raw failure: `output/capacity-http/failed-full-ci-41854734368-capacity-http.json
 The retained unit/SQL/short-recovery reports are under
 `output/release/failed-full-ci-41854734368/`. The earlier successful run remains
 associated only with its own source revision.
+
+## Customer-controls checkpoint: full component CI passed
+
+[CI 41892295027](https://github.com/ndalia/ambassadors/actions/runs/41892295027)
+passed for PR head `cd5397da4debfb06ad66de432c0c1e35093afc79`; the tested
+synthetic merge was `e07291fc4bd15e143d9e352eb6807c3d9099be91` and tracked-file
+hash `80b14789836aa24c7f63ed36b4b8f7d1ff95c90503dd70792736aa01dfe91205`.
+[PR 105](https://github.com/ndalia/ambassadors/pull/105) was subsequently merged
+as `f4d0da9aa90d950af1941eb0783c76b5fc29f4f3`. Post-merge CI is a separate run.
+
+The workload observed **1,803,997 ms** and **418,535 requests**: 418,190
+successful, 344 HTTP 500s, one timeout and zero cancellations. All **345 errors
+(0.08243%)** remain counted, below the unchanged <0.1% threshold. Search/detail
+p95/p99 bounds were **300/500 ms**. Both 100-client bursts exceeded 60 seconds
+(61,080 and 61,074 ms). The fake campaign retained **10,000 distinct acceptance
+receipts**, with zero queued/running/attention rows. Purchase replay and
+competing-stock invariants passed without real commerce.
+
+The controlled restart began at 19:14:44.083Z and recovered API access in
+3,297 ms, preserving the durable 5,000-acceptance checkpoint. Complete error
+windows place HTTP 500 request starts in 19:14:43–46Z, with retained samples
+completing during the restart interval. This supports restart correlation;
+the timeout at 19:12:38Z predates that restart and is not attributed to it.
+The separate owned backup/restore proof completed in 1,827 ms and preserved
+fixture counts and the canonical replay receipt. It is not hosted recovery.
+
+The runner had two AMD EPYC 9V74 logical CPUs and about 7.75 GiB host RAM.
+Peak observed PostgreSQL CPU was 105.6% of one core, peak summed process RSS
+about 1.69 GB including shared mappings, and nine DB connections were observed.
+The runner differs from earlier runs; this is not a controlled speedup claim.
+Cloud cost, hosted Auth/network, realistic initial-page timing and production
+sizing remain unmeasured. The result remains `MEASURED_WITH_GAPS` /
+`NOT_PRODUCTION_CAPACITY`.
+
+Raw report: `output/capacity-http/full-ci-41892295027-capacity-http.json`.
+Source-bound manifests and check/recovery reports:
+`output/release/full-ci-41892295027/`. The subsequent SMS worker and read
+optimizations have separate commits and verification; this result is not
+silently reassigned to them.

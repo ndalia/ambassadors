@@ -1,7 +1,8 @@
 # Durable bounded-pilot SMS worker
 
-Status: approved design; implementation in progress. This follows the customer
-controls checkpoint without changing its frozen customer HTTP contracts.
+Status: implemented with provider-free local verification; hosted activation
+remains gated. This follows the customer controls checkpoint without changing
+its frozen customer HTTP contracts. Commit `c58bf39` is reviewed in PR 106.
 
 The worker may execute only an already admitted `demo_notification` intent in
 the existing three-customer, single-workspace SMS outbox. It does not grant

@@ -276,8 +276,26 @@ The SMS panel's browser check covered its honest disabled state; grant/revoke
 behavior is backed by UI, SQL and HTTP checks, not a live hosted sender trial.
 
 Exact-head [CI 41892295027](https://github.com/ndalia/ambassadors/actions/runs/41892295027)
-has passed the required short gates and is running the 30-minute component
-workload. Its outcome must be recorded before treating this commit as verified
-by full CI. A separate, uncommitted [durable SMS worker extension](ADR_SMS_WORKER_EXECUTION.md)
-is under verification and is not part of that run. It adds no live sender
-authority and remains disabled by default.
+passed all required gates and the 30-minute component workload: 418,535 requests,
+345 errors (0.08243%), search/detail p95/p99 300/500 ms, 10,000 distinct fake
+receipts and owned restart/restore preservation. All errors remain counted.
+[PR 105](https://github.com/ndalia/ambassadors/pull/105) merged as `f4d0da9`;
+post-merge CI is separate. The full result and remaining production gaps are
+recorded in [the capacity ledger](42_MIXED_HTTP_CAPACITY.md).
+
+The separate [durable SMS worker extension](ADR_SMS_WORKER_EXECUTION.md),
+commit `c58bf39`, is in [PR 106](https://github.com/ndalia/ambassadors/pull/106).
+Its exact local tree passed 3,068 unit/UI checks (136 optional skips), all 53
+required SQL checks across 23 suites (zero skips), typecheck, build and built
+HTTP verification. The 15-second smoke made 5,550 requests with zero errors;
+search p95/p99 was 300/500 ms and detail 300/400 ms. The worker has fenced
+single-intent execution, safe-429 backoff, observed replay and stale-send
+quarantine, plus a separate default-off single-use hosted wake. Successful
+execution is covered with fake providers and real disposable SQL; built HTTP
+covers the disabled/authentication boundary. Hosted deployment, real provider
+execution and bulk marketing remain open. This worker was not part of the
+older full capacity run.
+
+A read-only Vercel project check found Git deployments disabled and no linked
+repository. Merging these PRs does not automatically publish application code
+ahead of the required hosted database migrations.

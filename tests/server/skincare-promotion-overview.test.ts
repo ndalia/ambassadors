@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Customer, Product } from '../../src/contracts';
 import type { Principal } from '../../src/server/auth';
 
-const m = vi.hoisted(() => ({ configured: true, operational: true, hosted: false, catalog: vi.fn(), inventory: vi.fn(), customer: vi.fn(), customers: vi.fn(), audience: vi.fn(), context: vi.fn(), rpc: vi.fn() }));
+const m = vi.hoisted(() => ({ configured: true, operational: true, hosted: false, launch: vi.fn(), inventory: vi.fn(), customer: vi.fn(), customers: vi.fn(), audience: vi.fn(), context: vi.fn(), rpc: vi.fn() }));
 vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', isDbConfigured: () => m.configured, rpc: m.rpc }));
 vi.mock('../../src/server/runtime', () => ({ operationalRuntimeEnabled: () => m.operational, hostedPilotEnabled: () => m.hosted }));
 vi.mock('../../src/server/repositories/reads', () => ({
-  getCatalog: () => m.catalog(),
+  getCurrentSkincareLaunchProduct: () => m.launch(),
   getCatalogWithStock: () => m.inventory(),
   getCustomer: (...args: unknown[]) => m.customer(...args),
   getSkincareAudience: (...args: unknown[]) => m.audience(...args),
@@ -29,7 +29,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.configured = true; m.operational = true; m.hosted = false;
   vi.stubEnv('AMBASSADORS_DEMO_SCENARIO', 'skincare');
-  m.catalog.mockResolvedValue([product]);
+  m.launch.mockResolvedValue(product);
   m.inventory.mockResolvedValue([{ product, onlineQty: 1, storeQty: 1 }]);
   m.audience.mockResolvedValue({ total: 12, vip: 4, returning: 4, new: 4, eligible: 4 });
   m.customers.mockResolvedValue([customer('maya'), customer('jordan')]);
@@ -47,7 +47,7 @@ describe('bounded skincare promotion overview', () => {
     expect(result).not.toHaveProperty('outcomes');
     expect(result).not.toHaveProperty('scenarioStartedAt');
     expect(m.rpc).not.toHaveBeenCalled();
-    expect(m.catalog).toHaveBeenCalledExactlyOnceWith();
+    expect(m.launch).toHaveBeenCalledExactlyOnceWith();
     expect(m.inventory).toHaveBeenCalledExactlyOnceWith();
     expect(m.customers).toHaveBeenCalledWith(['jordan', 'maya']);
   });
@@ -106,14 +106,14 @@ describe('bounded skincare promotion overview', () => {
     await expect(getSkincarePromotionOverview({ ...staff, orgId: 'other-org' as 'northline' }, {})).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
     m.configured = false;
     await expect(getSkincarePromotionOverview(staff, {})).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
-    expect(m.catalog).not.toHaveBeenCalled();
+    expect(m.launch).not.toHaveBeenCalled();
     expect(m.rpc).not.toHaveBeenCalled();
   });
 
   it('fails closed when local scenario selection is not skincare', async () => {
     vi.stubEnv('AMBASSADORS_DEMO_SCENARIO', 'apparel');
     await expect(getSkincarePromotionOverview(staff, {})).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
-    expect(m.catalog).not.toHaveBeenCalled();
+    expect(m.launch).not.toHaveBeenCalled();
     expect(m.rpc).not.toHaveBeenCalled();
   });
 });
