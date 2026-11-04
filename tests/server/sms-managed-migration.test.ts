@@ -9,7 +9,18 @@ import { describe, expect, it } from 'vitest';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const enabled = process.env.AMBASSADORS_SMS_MANAGED_MIGRATION_EVALUATION === 'true';
 const database = `ambassadors_sms_migration_${randomUUID().replaceAll('-', '').slice(0, 24)}`;
+const localUsername = userInfo().username;
 const q = (value: unknown) => `'${String(value).replaceAll("'", "''")}'`;
+const identifier = (value: string) => `"${value.replaceAll('"', '""')}"`;
+
+function adaptOwnedFixture(body: string, target: string, username: string) {
+  if (target !== database || !/^ambassadors_sms_migration_[a-f0-9]{24}$/.test(target)) throw new Error('SMS_MANAGED_FIXTURE_TARGET_NOT_OWNED');
+  if (username !== localUsername || username !== userInfo().username) throw new Error('SMS_MANAGED_FIXTURE_USER_MISMATCH');
+  return body
+    .replaceAll("'ambassadors_sms_outbox_test'", q(target))
+    .replaceAll("session_user<>'neha'", `session_user<>${q(username)}`)
+    .replaceAll('set local role neha;', `set local role ${identifier(username)};`);
+}
 
 function fixture() {
   const temporary = mkdtempSync(join(tmpdir(), 'ambassadors-sms-managed-'));
@@ -19,7 +30,7 @@ function fixture() {
     NODE_ENV: 'test',
     PGHOST: '127.0.0.1',
     PGPORT: '54329',
-    PGUSER: userInfo().username,
+    PGUSER: localUsername,
     PGCONNECT_TIMEOUT: '3',
     PGGSSENCMODE: 'disable',
     PGPASSFILE: join(temporary, 'empty'),
@@ -41,10 +52,17 @@ function fixture() {
       throw new Error(`SMS managed migration SQL failed: ${detail}`);
     }
   };
-  return { temporary, sql };
+  return { temporary, sql, pgUser: localUsername };
 }
 
 const json = <T>(sql: (input: string, target?: string) => string, input: string, target = database) => JSON.parse(sql(input, target)) as T;
+
+it('adapts only the owned fixture identity literals to the actual local Postgres role', () => {
+  const adapted = adaptOwnedFixture("if current_database()<>'ambassadors_sms_outbox_test' or session_user<>'neha' then raise exception 'EXACT_SMS_TARGET_REQUIRED';end if; set local role neha;", database, localUsername);
+  expect(adapted).toContain(`current_database()<>${q(database)}`);
+  expect(adapted).toContain(`session_user<>${q(localUsername)}`);
+  expect(adapted).toContain(`set local role ${identifier(localUsername)};`);
+});
 
 describe.skipIf(!enabled)('managed SMS notification migration', () => {
   it('installs fresh, passes the rollback fixture, and survives the canonical reset', () => {
@@ -54,6 +72,7 @@ describe.skipIf(!enabled)('managed SMS notification migration', () => {
     try {
       expect(f.sql("select current_database()='postgres' and inet_server_addr()='127.0.0.1'::inet and inet_server_port()=54329;", 'postgres')).toBe('t');
       expect(f.sql(`select exists(select 1 from pg_database where datname=${q(database)});`, 'postgres')).toBe('f');
+      expect(f.pgUser).toBe(userInfo().username);
       f.sql(`create database ${database};`, 'postgres');
       created = true;
 
@@ -66,11 +85,9 @@ describe.skipIf(!enabled)('managed SMS notification migration', () => {
         f.sql(`begin;\n${body}\ncommit;`);
       }
 
-      const seed = readFileSync(join(root, 'tests', 'server', 'fixtures', 'sms-candidate-seed.sql'), 'utf8')
-        .replaceAll("'ambassadors_sms_outbox_test'", q(database));
+      const seed = adaptOwnedFixture(readFileSync(join(root, 'tests', 'server', 'fixtures', 'sms-candidate-seed.sql'), 'utf8'), database, f.pgUser);
       f.sql(seed);
-      const regression = readFileSync(join(root, 'tests', 'server', 'fixtures', 'sms-outbox-regression.sql'), 'utf8')
-        .replaceAll("'ambassadors_sms_outbox_test'", q(database));
+      const regression = adaptOwnedFixture(readFileSync(join(root, 'tests', 'server', 'fixtures', 'sms-outbox-regression.sql'), 'utf8'), database, f.pgUser);
       const receipt = JSON.parse(f.sql(regression).split(/\r?\n/).at(-1) ?? '{}') as { status: string; assertions: number; rolledBack: boolean; otherSessions: number };
       expect(receipt).toMatchObject({ status: 'PASSED', assertions: 54, rolledBack: true, otherSessions: 0 });
 
