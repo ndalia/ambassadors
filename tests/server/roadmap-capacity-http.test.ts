@@ -21,9 +21,35 @@ const baseOptions = (): Record<string, any> => ({
   maxRawSamples: 5,
 });
 
+function promotionPreviewForTest() {
+  return {
+    brand: { name: 'Dew Edit', fictional: true },
+    asOf: '2026-11-03T00:00:00.000Z',
+    campaign: {
+      id: 'dew-drop',
+      title: 'The Dew Drop',
+      productId: 'dew-lip-drop',
+      earlyAccessAt: '2026-11-02T00:00:00.000Z',
+      publicReleaseAt: '2026-11-06T00:00:00.000Z',
+    },
+    audience: { total: 12, vip: 4, returning: 4, new: 4, eligible: 12 },
+    customers: [{
+      customer: { id: 'maya', name: 'Maya Chen' },
+      access: {
+        campaignId: 'dew-drop', productId: 'dew-lip-drop', opensAt: '2026-11-02T00:00:00.000Z',
+        publicReleaseAt: '2026-11-06T00:00:00.000Z', vipEligible: true, eligible: true,
+        reason: 'VIP_EARLY_ACCESS', checkedAt: '2026-11-03T00:00:00.000Z',
+      },
+      recommendations: [{ product: { id: 'dew-lip-clear', name: 'Everyday Lip Veil' }, score: 0.9, reason: 'Routine fit' }],
+    }],
+    comparison: { limit: 3, total: 12, hasMore: true },
+  };
+}
+
 function successForUrl(url: string) {
   const parsed = new URL(url);
   const path = parsed.pathname;
+  if (path.endsWith('/demo/skincare/promotion-overview')) return promotionPreviewForTest();
   if (path.endsWith('/customers/page')) return { items: [{ id: 'capacity-http-v1-customer-00001', name: 'Capacity Maya 00001' }], total: 1, nextCursor: null, limit: 20 };
   if (path.includes('/customers/')) return { id: decodeURIComponent(path.split('/').at(-1)!), name: 'Capacity detail' };
   if (path.endsWith('/cases/triage/page')) return { items: [{ case: { id: '11111111-1111-4111-8111-111111111111' }, revision: 0, severity: 'normal', dueAt: null, assignee: null }], total: 1, nextCursor: null, limit: 20 };
@@ -165,12 +191,12 @@ describe('roadmap mixed HTTP capacity harness', () => {
 
     expect(report.status).toBe('SHORT_SMOKE_ONLY');
     expect(report.claim).toBe('NOT_PRODUCTION_CAPACITY');
-    expect(report.workload).toMatchObject({ customers: 10_000, representativeOrders: 10_000, representativeCases: 2_500, representativeEvents: 50_000, concurrentStaffSessions: 50, burstConcurrentSessions: 100, burstAdditionalSessions: 50, burstRounds: 2, staffSessionsProvided: 100, staffIdentities: ['operator_demo', 'manager_demo'] });
+    expect(report.workload).toMatchObject({ customers: 10_000, representativeOrders: 10_000, representativeCases: 2_500, representativeEvents: 50_000, mixedReadOperations: ['customer_search', 'customer_detail', 'case_triage', 'run_summary', 'run_events', 'approval_read', 'promotion_preview'], concurrentStaffSessions: 50, burstConcurrentSessions: 100, burstAdditionalSessions: 50, burstRounds: 2, staffSessionsProvided: 100, staffIdentities: ['operator_demo', 'manager_demo'] });
     expect(report.requests.total).toBeGreaterThanOrEqual(150);
     expect(report.requests.successful).toBe(report.requests.total);
     expect(report.requests.byOperation).toEqual(expect.objectContaining({
       customer_search: expect.any(Object), customer_detail: expect.any(Object), case_triage: expect.any(Object),
-      run_summary: expect.any(Object), run_events: expect.any(Object), approval_read: expect.any(Object),
+      run_summary: expect.any(Object), run_events: expect.any(Object), approval_read: expect.any(Object), promotion_preview: expect.any(Object),
     }));
     expect(report.rawSamples).toHaveLength(5);
     expect(report.rawSamplesTruncated).toBe(true);
@@ -196,6 +222,7 @@ describe('roadmap mixed HTTP capacity harness', () => {
     expect(sql.mock.calls[2][0]).toContain("substr(md5('capacity-http-v1:run:'||i),1,8)");
     expect(sql.mock.calls[2][0]).toContain('action_receipts');
     expect(requests.some(url => url.includes(capacityUuid('capacity-http-v1:run:2992')))).toBe(true);
+    expect(requests.some(url => url.endsWith('/api/v1/demo/skincare/promotion-overview'))).toBe(true);
   });
 
   it('does not mark the operations gate measured when the callback omits the required 10k campaign proof', async () => {
@@ -265,6 +292,38 @@ describe('roadmap mixed HTTP capacity harness', () => {
 
     expect(report.errorCodes.INVALID_RUN_SUMMARY).toBeGreaterThan(0);
     expect(report.errorCodes.INVALID_APPROVAL_READ).toBeGreaterThan(0);
+    expect(report.gates.unexpectedErrorRate).toBe('FAIL');
+  });
+
+  it('rejects oversized promotion preview payloads instead of measuring an unbounded audience', async () => {
+    const options = baseOptions();
+    options.durationMs = 30;
+    options.fetchImpl = vi.fn(async (url: string) => {
+      const data = successForUrl(url) as Record<string, any>;
+      if (new URL(url).pathname.endsWith('/demo/skincare/promotion-overview')) {
+        data.customers = Array.from({ length: 4 }, (_, index) => ({ ...data.customers[0], customer: { ...data.customers[0].customer, id: `profile-${index}` } }));
+      }
+      return new Response(JSON.stringify({ ok: true, data }), { status: 200 });
+    });
+
+    const report = await runRoadmapCapacityHttp(options);
+
+    expect(report.errorCodes.INVALID_PROMOTION_PREVIEW).toBeGreaterThan(0);
+    expect(report.gates.unexpectedErrorRate).toBe('FAIL');
+  });
+
+  it('rejects capacity synthetic customer profiles in the promotion preview', async () => {
+    const options = baseOptions();
+    options.durationMs = 30;
+    options.fetchImpl = vi.fn(async (url: string) => {
+      const data = successForUrl(url) as Record<string, any>;
+      if (new URL(url).pathname.endsWith('/demo/skincare/promotion-overview')) data.customers[0].customer.id = 'capacity-http-v1-customer-00001';
+      return new Response(JSON.stringify({ ok: true, data }), { status: 200 });
+    });
+
+    const report = await runRoadmapCapacityHttp(options);
+
+    expect(report.errorCodes.INVALID_PROMOTION_PREVIEW).toBeGreaterThan(0);
     expect(report.gates.unexpectedErrorRate).toBe('FAIL');
   });
 

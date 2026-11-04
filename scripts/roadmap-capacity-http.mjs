@@ -21,6 +21,10 @@ export const BURST_ROUNDS = 2;
 export const FULL_BURST_WINDOW_MS = 60_000;
 const ownedDatabasePattern = /^ambassadors_roadmap_http_\d+_\d+_[0-9a-f]{6}$/;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const PROMOTION_PREVIEW_PATH = '/api/v1/demo/skincare/promotion-overview';
+const PROMOTION_CUSTOMER_LIMIT = 3;
+const PROMOTION_RECOMMENDATION_LIMIT = 3;
+const PROMOTION_CAMPAIGN = Object.freeze({ id: 'dew-drop', title: 'The Dew Drop', productId: 'dew-lip-drop' });
 
 const liveSecretNames = [
   'OPENAI_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TWILIO_ACCOUNT_SID',
@@ -258,7 +262,7 @@ function validateOptions(options) {
 }
 
 function operationFor(client, iteration, round = 0) {
-  const operations = ['customer_search', 'customer_detail', 'case_triage', 'run_summary', 'run_events', 'approval_read'];
+  const operations = ['customer_search', 'customer_detail', 'case_triage', 'run_summary', 'run_events', 'approval_read', 'promotion_preview'];
   return operations[(client + iteration + round) % operations.length];
 }
 
@@ -282,6 +286,7 @@ function requestFor(operation, client, iteration, round) {
   if (operation === 'case_triage') return { path: '/api/v1/cases/triage/page?status=open&limit=20', expected: { kind: operation } };
   if (operation === 'run_summary') return { path: `/api/v1/runs/${runId}/summary`, expected: { kind: operation, customerId, runId } };
   if (operation === 'run_events') return { path: `/api/v1/runs/${runId}/events/page?limit=20`, expected: { kind: operation, runId } };
+  if (operation === 'promotion_preview') return { path: PROMOTION_PREVIEW_PATH, expected: { kind: operation } };
   return { path: `/api/v1/cases/${caseId}/purchase-approval`, expected: { kind: operation, caseId, customerId: caseCustomerId } };
 }
 
@@ -315,6 +320,68 @@ function boundedPage(data, itemCheck) {
     && (data.nextCursor === null || typeof data.nextCursor === 'string') && data.items.every(itemCheck);
 }
 
+function validTimestamp(value) {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value));
+}
+
+function validPromotionCustomer(customer) {
+  return isRecord(customer)
+    && typeof customer.id === 'string'
+    && customer.id.length > 0
+    && customer.id.length <= 128
+    // The capacity fixture is not a skincare audience. Rejecting its IDs keeps
+    // this preview from silently measuring the unbounded synthetic customer set.
+    && !customer.id.startsWith(`${CAPACITY_MARKER}-customer-`)
+    && typeof customer.name === 'string';
+}
+
+function validPromotionPreview(data) {
+  if (!isRecord(data) || !validTimestamp(data.asOf)
+    || data.brand?.name !== 'Dew Edit' || data.brand?.fictional !== true) return false;
+  const campaign = data.campaign;
+  if (!isRecord(campaign)
+    || campaign.id !== PROMOTION_CAMPAIGN.id
+    || campaign.title !== PROMOTION_CAMPAIGN.title
+    || campaign.productId !== PROMOTION_CAMPAIGN.productId
+    || !validTimestamp(campaign.earlyAccessAt)
+    || !validTimestamp(campaign.publicReleaseAt)) return false;
+  const audience = data.audience;
+  const audienceFields = ['total', 'vip', 'returning', 'new', 'eligible'];
+  if (!isRecord(audience) || !audienceFields.every(field => Number.isSafeInteger(audience[field]) && audience[field] >= 0)
+    || audienceFields.slice(1).some(field => audience[field] > audience.total)) return false;
+  if (!Array.isArray(data.customers) || data.customers.length > PROMOTION_CUSTOMER_LIMIT) return false;
+  const customerIds = new Set();
+  for (const preview of data.customers) {
+    if (!isRecord(preview) || !validPromotionCustomer(preview.customer) || customerIds.has(preview.customer.id)) return false;
+    customerIds.add(preview.customer.id);
+    const access = preview.access;
+    if (!isRecord(access)
+      || access.campaignId !== campaign.id
+      || access.productId !== campaign.productId
+      || !validTimestamp(access.opensAt)
+      || !validTimestamp(access.publicReleaseAt)
+      || !validTimestamp(access.checkedAt)
+      || typeof access.vipEligible !== 'boolean'
+      || typeof access.eligible !== 'boolean'
+      || !new Set(['VIP_EARLY_ACCESS', 'PUBLIC_RELEASE', 'NOT_RELEASED', 'WINDOW_NOT_OPEN']).has(access.reason)) return false;
+    if (!Array.isArray(preview.recommendations) || preview.recommendations.length > PROMOTION_RECOMMENDATION_LIMIT
+      || !preview.recommendations.every(recommendation => isRecord(recommendation)
+        && isRecord(recommendation.product)
+        && typeof recommendation.product.id === 'string'
+        && typeof recommendation.product.name === 'string'
+        && Number.isFinite(recommendation.score)
+        && typeof recommendation.reason === 'string')) return false;
+  }
+  const comparison = data.comparison;
+  if (!isRecord(comparison)
+    || comparison.limit !== PROMOTION_CUSTOMER_LIMIT
+    || comparison.total !== audience.total
+    || typeof comparison.hasMore !== 'boolean'
+    || comparison.hasMore !== (audience.total > data.customers.length)) return false;
+  return !Object.prototype.hasOwnProperty.call(data, 'outcomes')
+    && !Object.prototype.hasOwnProperty.call(data, 'scenarioStartedAt');
+}
+
 function validateResult(text, expected) {
   let envelope;
   try { envelope = JSON.parse(text); } catch { return 'INVALID_JSON'; }
@@ -334,6 +401,9 @@ function validateResult(text, expected) {
   }
   if (expected.kind === 'run_events') {
     return boundedPage(data, item => isRecord(item) && item.runId === expected.runId && typeof item.id === 'string') ? null : 'INVALID_RUN_EVENTS_PAGE';
+  }
+  if (expected.kind === 'promotion_preview') {
+    return validPromotionPreview(data) ? null : 'INVALID_PROMOTION_PREVIEW';
   }
   return isRecord(data) && data.caseId === expected.caseId && data.customerId === expected.customerId && typeof data.orderId === 'string' ? null : 'INVALID_APPROVAL_READ';
 }
@@ -614,7 +684,7 @@ async function runRoadmapCapacityHttp(input) {
     startedAt,
     finishedAt: new Date().toISOString(),
     duration: { requestedMs: options.durationMs, observedMs: Math.max(0, steadyFinishedPerf - steadyStartedPerf), shortSmoke, fullAcceptanceDurationMs: FULL_ACCEPTANCE_DURATION_MS },
-    workload: { customers: 10_000, representativeOrders: 10_000, representativeRuns: 10_000, representativeCases: 2_500, representativeEvents: 50_000, concurrentStaffSessions: STEADY_STAFF_SESSIONS, burstConcurrentSessions: STEADY_STAFF_SESSIONS + BURST_ADDITIONAL_SESSIONS, burstAdditionalSessions: BURST_ADDITIONAL_SESSIONS, burstRounds: BURST_ROUNDS, staffSessionsProvided: options.staffSessions.length, staffIdentities: [...new Set(options.staffSessions.map(session => session.actor))] },
+    workload: { customers: 10_000, representativeOrders: 10_000, representativeRuns: 10_000, representativeCases: 2_500, representativeEvents: 50_000, mixedReadOperations: ['customer_search', 'customer_detail', 'case_triage', 'run_summary', 'run_events', 'approval_read', 'promotion_preview'], concurrentStaffSessions: STEADY_STAFF_SESSIONS, burstConcurrentSessions: STEADY_STAFF_SESSIONS + BURST_ADDITIONAL_SESSIONS, burstAdditionalSessions: BURST_ADDITIONAL_SESSIONS, burstRounds: BURST_ROUNDS, staffSessionsProvided: options.staffSessions.length, staffIdentities: [...new Set(options.staffSessions.map(session => session.actor))] },
     fixture: { marker: CAPACITY_MARKER, sourceHash: fixtureSourceHash, provenance: options.fixtureProvenance ?? null },
     requests: { total: allMetrics.total, successful: allMetrics.successful, errors: allMetrics.errors, cancelled: allMetrics.cancelled, errorRate, byOperation: Object.fromEntries([...operationMetrics.entries()].map(([operation, metrics]) => [operation, { requests: metrics.total, errors: metrics.errors, cancelled: metrics.cancelled, latencyMs: histogramSummary(metrics.latency), payloadBytes: histogramSummary(metrics.payload), latencyHistogram: histogramBuckets(metrics.latency), payloadHistogram: histogramBuckets(metrics.payload) }])) },
     latency: { searchDetailMs: searchDetailLatency, searchDetailHistogram: histogramBuckets(searchDetailMetrics.latency), targetP95Ms: 500, targetP99Ms: 1_500 },
