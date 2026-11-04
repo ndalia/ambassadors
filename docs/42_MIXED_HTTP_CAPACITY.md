@@ -218,5 +218,8 @@ A later 15-second mixed HTTP smoke on the combined source made 23,344 requests
 with zero errors and search/detail p95/p99 bounds of 125/200 ms. Browser
 inspection then exposed unbounded local-demo customer directory/sidebar
 consumers: 10,012 selector options and more than 10,000 buttons. Hosted mode
-already selects the paged branch; local-demo mode must use it too. This is an
-open UI-bounds gate, not a production-capacity pass.
+already selected the paged branch; local-demo mode has now been changed to
+use it too. Browser checks measured 20 directory rows and 21 default sidebar
+options on the same 10,012-profile shape, including out-of-page selection,
+search and 390-pixel layout checks. This closes that consumer-bounds gap, not
+the initial usable-page timing or production-capacity gates.

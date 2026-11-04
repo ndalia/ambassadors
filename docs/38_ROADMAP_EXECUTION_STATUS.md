@@ -136,6 +136,28 @@ capacity/restart acceptance is still open after the third run timed out.
 
 The 10k browser fixture exposed a local-demo-only gap: the customer directory
 and sidebar selector bypassed the existing hosted pagination branch and
-rendered all 10,012 profiles. A bounded local consumer fix is in progress;
-server pagination alone does not establish browser capacity. No live provider
+rendered all 10,012 profiles. The local consumer fix now uses the paged
+directory and searchable picker, with page-one plus the selected profile
+retained in provider state. Server pagination alone did not establish browser
+capacity. No live provider
 activation, production migration or real commerce is claimed.
+
+Candidate `b1b5c52` passed 2,939 unit/UI checks (131 optional skips), build,
+and all built HTTP proofs. Its 15-second smoke made 25,647 requests with zero
+errors and search/detail p95/p99 bounds of 125/200 ms. Browser verification on
+10,012 profiles measured 20 directory rows and 21 default sidebar options,
+preserved Maya outside page one, traversed page two, searched the exact Maya
+prefix and selected a distant profile without growing the list. The 390-pixel
+view had no document overflow or browser errors. Initial usable-page timing on
+a documented network/device profile remains unmeasured.
+
+Candidate revalidation now fetches at most five requested products and ten
+ONLINE/SF-STORE inventory rows instead of reading the whole catalog. Model
+proposal generation and recommendation ranking retain their existing inputs;
+this does not complete the remaining ranking/catalog bounds.
+
+[Checkpoint CI 41830447926](https://github.com/ndalia/ambassadors/actions/runs/41830447926)
+passed unit checks and 46 of 47 required SQL checks, then failed a concurrent
+planner assertion expecting the losing request to report `CONFLICT`. That
+failure is being isolated before the next full capacity run; required checks
+have not been waived.
