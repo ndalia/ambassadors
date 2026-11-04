@@ -3268,3 +3268,24 @@ The integrator-approved [triage and order-history ADR](ADR_TRIAGE_AND_ORDER_HIST
 adds a staff-only filtered work queue and customer-owned historical traversal.
 The existing case pages, case-work mutations and latest-20 portal history remain
 compatible. Neither read endpoint grants messaging, approval or purchase authority.
+
+### Additive ADR — recovery workflow evidence (2026-11-04)
+
+The integrator-approved [recovery workflow detail ADR](ADR_RECOVERY_WORKFLOW_DETAIL.md)
+adds case-bound staff job/delivery and event-history reads. Existing executable
+workflow, recovery and approval contracts remain frozen. The detail uses actual
+job/source revisions and current eligibility, and historical evidence remains
+readable without enabling recovery execution or any transport.
+
+### Additive ADR — bounded skincare analytics (2026-11-04)
+
+The integrator-approved [analytics ADR](ADR_BOUNDED_SKINCARE_ANALYTICS.md) adds
+staff-only `GET /api/v1/demo/skincare/analytics?limit=6&cursor=...` with the
+separate `src/contracts/skincare-analytics.ts` types. The maximum receipt page
+is twenty; totals are exact scenario-wide aggregates, with seven UTC buckets.
+Cursors bind tenant, scenario, `asOf`, and descending timestamp/receipt ID.
+The frozen overview is unchanged. Recorded Analytics no longer downloads full
+overview receipt history, recovery cases, dashboard totals, or the catalog.
+
+The existing customer-page public contract is also unchanged by its
+[single database request optimization](ADR_CUSTOMER_PAGE_READ_RPC.md).

@@ -1,6 +1,6 @@
 # Core read inventory
 
-Updated 2026-11-03. This records the principal data paths inspected for the first
+Updated 2026-11-04. This records the principal data paths inspected for the first
 10,000-customer milestone. It is not proof that every legacy/protocol RPC is
 bounded. Unbounded or internally capped paths remain explicit release gates.
 
@@ -19,7 +19,8 @@ bounded. Unbounded or internally capped paths remain explicit release gates.
 | Portal order history | `org_id`, session customer; exact request time/ID descending cursor | 20 default/50 maximum plus lookahead and exact customer total; legacy latest-20 route preserved | Managed `(org_id,customer_id,created_at,id)`; bounded page selection precedes receipt/outcome projection | Full mixed workload and realistic retained history; merchant facts remain separate |
 | Merchant source | `org_id`, exact customer | 20 facts, 20 receipts, 40 notifications; optional 20 delay facts/receipts | Existing private source indexes | Full historical cursor and ordering/retention coverage |
 | Relationship outcomes | `org_id`, 24-hour window; five attention items | Scalar counts and at most five attention rows | Existing RPC aggregation | Measure scans and incremental projections |
-| Skincare recorded outcomes | `org_id`, scenario start; receipt/order/recommendation joins | Receipt array currently unbounded | Existing receipt/order indexes | Bound history or move to aggregate projection without losing attribution |
+| Recorded Analytics | `org_id`, scenario start through anchored `asOf`; canonical order/run/receipt and prior recommendation joins | Exact aggregates, seven UTC buckets, six default/twenty maximum receipt rows plus lookahead | Managed receipt `(org_id,created_at,id)` and recommendation `(org_id,customer_id,generated_at,id)` indexes; real SQL gate includes 1,024 receipts | Measure aggregate cost under retained history; asynchronous projection and export remain open |
+| Legacy skincare recorded outcomes | `org_id`, scenario start; receipt/order/recommendation joins | Frozen receipt array remains unbounded | Existing receipt/order indexes | Compatibility endpoint retained; migrate remaining consumers rather than silently cap it |
 
 `scripts/benchmark-capacity.mjs` writes raw before/after query plans, fixture and
 migration hashes, database size and per-query latency distributions. The first
@@ -29,7 +30,9 @@ no timing assertion or production capacity conclusion follows from them. The
 same six indexes are now an official-CLI-generated managed migration, and the
 benchmark applies that file rather than creating duplicate experimental indexes.
 
-Paged reads use current independent count/item queries. Concurrent inserts and
-deletes can change totals between pages. Immutable ID cursors avoid offset drift;
-they do not provide a historical snapshot. Staff reads are no-store, and customer
+Most paged reads use current count/item queries. Customer pages and joined
+triage/recovery reads use a single RPC snapshot. Analytics additionally fixes
+an `asOf` upper bound across receipt pages. Concurrent updates/deletes can still
+change totals between pages; these are not immutable historical reports.
+Immutable ID cursors avoid offset drift. Staff reads are no-store, and customer
 history still requires session ownership and review-evidence redaction.

@@ -7,7 +7,7 @@ Agreed pilot: the existing Dew Edit skincare workspace, US customers, Zapier int
 | Roadmap area | Implemented in this change | Exit gates still open |
 | --- | --- | --- |
 | Phase 0 — release integrity | Node 24 selection/enforcement and verified Vercel runtime; explicit provider-free database CI gate; source-fingerprinted build/test/HTTP evidence; isolated database restart/restore and interruption cleanup rehearsal; rollback runbook | Exact merged-commit CI, separate hosted staging/production, deployment association, hosted staging rollback and restore rehearsal |
-| Phase 1 — bounded data path | Paged customer/case/playbook APIs and consuming screens; bounded run summaries/event history in operator/approvals with customer evidence redaction; customer-owned historical order cursors; filtered counts/cursors; bounded skincare comparisons; managed measured read indexes | Remaining purchase/catalog/outcome reads; asynchronous projections; hosted index application/plans; complete mixed HTTP/UI workload and realistic retention |
+| Phase 1 — bounded data path | Paged customer/case/playbook APIs and consuming screens; bounded run summaries/event history in operator/approvals with customer evidence redaction; customer-owned historical order cursors; filtered counts/cursors; bounded skincare comparisons; recorded Analytics aggregates and six/twenty-row receipt pages; managed measured read indexes | Remaining purchase/catalog/legacy outcome reads; asynchronous projections; hosted index application/plans; complete mixed HTTP/UI workload and realistic retention |
 | Phase 2 — reliable integration execution | Default-off official Twilio binding, signed status/STOP routes, authenticated A2UI task links, safe mock Zapier ingress; synthetic campaign admission in 100-member chunks up to 10,000, exact Manager launch, fake quota/concurrency, ordering, leases/fences, failure replay and cancellation | Real SMS bulk-consent model, hosted workers/provider quotas and delivery reconciliation; full mixed-workload/burst/restart acceptance; production integration onboarding |
 | Phase 3 — daily operations | Search/paging and guarded source navigation; persisted fictional-staff ownership/handoff, internal notes, due/severity fields, optimistic revisions and immutable audit; organization-wide triage with owner/severity/due filters and browser-scoped saved views; source-bound recovery workflow detail with paged jobs/events | Remaining workflow details, shared team views, real team provisioning and usability sessions |
 | Phase 4 — change management | Existing governed source-case/playbook decisions remain intact | Versioned evaluation sets, staged rollout/pause/rollback and outcome attribution by executable version |
@@ -74,3 +74,14 @@ search/detail p95 bound from 750 to 125 ms with no request errors. This does not
 complete the 30-minute capacity gate. The labelled CI component job measures
 that duration, purchase/stock races, fake 10k campaign, restart and owned Linux
 resources; browser/network usability and hosted cost remain separate gates.
+
+[Recorded Analytics](45_BOUNDED_RECORDED_ANALYTICS.md) now uses server-derived
+scenario totals and bounded receipts. Its stable isolated candidate passed
+2,860 unit/UI checks (128 optional skips), all 44 required SQL checks (zero
+skips), and a production build. The built HTTP proof created three governed
+simulated orders and checked role boundaries, exact totals and tied pagination.
+Browser verification added four more simulated orders only in the owned preview,
+then traversed six/newer and one/older receipt while retaining seven-order
+totals. Analytics and the corrected recovery detail both fit a 390-pixel
+viewport without document overflow; no browser errors were observed.
+Final combined commit CI remains the release authority.

@@ -63,6 +63,12 @@ export function createReleaseManifest(root) {
   assert.equal(operations.recoveryWorkflow.ownership?.customerStatus, 403, 'Recovery workflow staff privacy was not verified.');
   assert.equal(operations.recoveryWorkflow.ownership?.foreignJobStatus, 404, 'Recovery workflow job binding was not verified.');
   assert.equal(operations.recoveryWorkflow.ownership?.foreignTenantDenied, true, 'Recovery workflow tenant binding was not verified.');
+  assert.equal(operations.analytics?.status, 'PASS_SKINCARE_ANALYTICS_HTTP', 'The bounded analytics proof is missing.');
+  for (const field of ['totalsIndependentOfPage', 'sevenUtcDays', 'receiptTraversal', 'privacyRedacted', 'readsDoNotMutate']) assert.equal(operations.analytics[field], true, 'The bounded analytics proof is incomplete.');
+  assert.equal(operations.analytics.simulatedPurchases, 3, 'The analytics proof requires governed simulated checkout receipts.');
+  assert.equal(operations.analytics.realMoney, false, 'The analytics rehearsal must keep commerce simulated.');
+  assert.equal(operations.analytics.providerSend, false, 'The analytics rehearsal must not send to a provider.');
+  assert.equal(operations.analytics.ownership?.customerStatus, 403, 'Analytics staff privacy was not verified.');
   assert.equal(operations.commerceUnchanged, true, 'Case work unexpectedly changed commercial state.');
   const workingTreeClean = git(['status', '--porcelain']).length === 0;
   return { schemaVersion: 1, createdAt: new Date().toISOString(), commit,
