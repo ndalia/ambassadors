@@ -5,9 +5,10 @@ import { verifyPromotionOverviewHttp } from './roadmap-promotion-overview-http.m
 import { verifyPlaybookRolloutHttp } from './roadmap-playbook-rollout-http.mjs';
 import { verifyCatalogSearchHttp } from './roadmap-catalog-search-http.mjs';
 import { verifyIntegrationSetupHttp } from './roadmap-integration-setup-http.mjs';
+import { verifySourcePagesHttp } from './roadmap-source-pages-http.mjs';
 
 /** Runs only inside verify-roadmap-http's newly created fictional database. */
-export async function verifyOperationsHttp({ origin, jsonRequest, dataOf, staffHeaders, sql, quoteLiteral, agentToken }) {
+export async function verifyOperationsHttp({ origin, jsonRequest, dataOf, staffHeaders, sql, quoteLiteral, agentToken, ownedDatabase, postgresPort }) {
   const check = (condition, message) => { if (!condition) throw new Error(message); };
   const commerceSql = `select jsonb_build_object('orders',(select count(*) from public.orders),'consents',(select count(*) from public.demo_consents),'inventoryFingerprint',md5(coalesce((select string_agg(id||':'||qty::text,'|' order by id) from public.inventory),'')));`;
   const endpoint = path => origin + '/api/v1' + path;
@@ -155,10 +156,12 @@ export async function verifyOperationsHttp({ origin, jsonRequest, dataOf, staffH
 
   const catalogSearch = await verifyCatalogSearchHttp({ origin, agentToken, sql, quoteLiteral });
   const integrationSetup = await verifyIntegrationSetupHttp({ origin, jsonRequest, dataOf, staffHeaders, managerHeaders, customerHeaders, sql });
+  const sourcePages = await verifySourcePagesHttp({ origin, jsonRequest, dataOf, staffHeaders, managerHeaders, customerHeaders, sql, quoteLiteral, ownedDatabase, postgresPort });
 
   return {
     catalogSearch,
     integrationSetup,
+    sourcePages,
     simulatedPurchaseRace: { attempts: 10, distinctRuns: 1, distinctOrders: 1, distinctCases: 1, foreignCustomerStatus: foreignPurchase.response.status, realMoney: false },
     caseWork: { claimPersisted: true, handoffPersisted: true, triagePersisted: true, exactReceiptReplay: true, staleVersionStatus: stale.response.status, operatorUnassignStatus: unauthorizedUnassign.response.status, internalAuditEntries: triage.workspace.auditCount, customerAuditStatus: customerWork.response.status },
     triageQueue: { persistedFilters: true, auditNotesExcluded: true, customerStatus: customerQueue.response.status },

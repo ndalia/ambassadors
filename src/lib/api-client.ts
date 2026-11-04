@@ -11,6 +11,12 @@ import type {
   RecommendationSet,
   Result,
 } from '../contracts';
+import type {
+  SourcePageQuery,
+  StockSourcePageQuery,
+  ZapierCatalogSourcePage,
+  ZapierStockSourcePage,
+} from '../contracts/source-pages';
 
 export type DataMode = 'seeded' | 'live_demo' | 'unknown';
 export type DemoPersona = 'maya' | 'jordan' | 'priya' | 'operator_demo' | 'manager_demo';
@@ -212,6 +218,75 @@ export async function getZapierCatalogSource() {
 export async function getZapierStockSource() {
   const result = await request<import('../contracts').ZapierStockSource>('/stock-source');
   if (!Array.isArray(result.data.rows) || !Array.isArray(result.data.receipts)) throw new ApiError('INVALID_RESPONSE', 'The stock source returned an unreadable snapshot.');
+  return result;
+}
+function sourcePageQuery(input: SourcePageQuery = {}): string {
+  const query = new URLSearchParams();
+  const q = input.q?.trim();
+  if (q) query.set('q', q);
+  if (input.cursor) query.set('cursor', input.cursor);
+  query.set('limit', String(input.limit ?? 20));
+  return query.toString();
+}
+function hasExactFields(value: unknown, fields: string[]): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  return keys.length === fields.length && keys.every(key => fields.includes(key));
+}
+function isSourcePageBase(value: unknown): value is { enabled: boolean; configured: boolean; endpoint: string; revisionEndpointTemplate: string; total: number; limit: number; nextCursor: string | null; receipts: unknown[] } {
+  if (!value || typeof value !== 'object') return false;
+  const page = value as Record<string, unknown>;
+  return typeof page.enabled === 'boolean'
+    && typeof page.configured === 'boolean'
+    && typeof page.endpoint === 'string'
+    && typeof page.revisionEndpointTemplate === 'string'
+    && Number.isSafeInteger(page.total) && (page.total as number) >= 0
+    && Number.isSafeInteger(page.limit) && (page.limit as number) >= 1 && (page.limit as number) <= 50
+    && (page.nextCursor === null || typeof page.nextCursor === 'string' && page.nextCursor.length > 0 && page.nextCursor.length <= 4096)
+    && Array.isArray(page.receipts) && page.receipts.length <= 20;
+}
+function isCatalogSourcePage(value: unknown): value is ZapierCatalogSourcePage {
+  if (!isSourcePageBase(value)) return false;
+  if (!hasExactFields(value, ['enabled', 'configured', 'endpoint', 'revisionEndpointTemplate', 'products', 'total', 'limit', 'nextCursor', 'receipts'])) return false;
+  const page = value as ZapierCatalogSourcePage;
+  if (!Array.isArray(page.products) || page.products.length > page.limit || page.products.length > page.total) return false;
+  if (!page.products.every(entry => {
+    if (!entry || typeof entry !== 'object' || !entry.product || typeof entry.product !== 'object') return false;
+    const product = entry.product as Record<string, unknown>;
+    return typeof product.id === 'string' && typeof product.name === 'string'
+      && typeof product.category === 'string' && typeof product.color === 'string' && Array.isArray(product.tags)
+      && Number.isSafeInteger(product.priceCents) && (product.priceCents as number) > 0 && typeof product.isSale === 'boolean'
+      && Number.isSafeInteger(entry.revision) && entry.revision >= 0
+      && (entry.lastSourceAt === null || typeof entry.lastSourceAt === 'string');
+  })) return false;
+  return new Set(page.products.map(entry => entry.product.id)).size === page.products.length;
+}
+function isStockSourcePage(value: unknown): value is ZapierStockSourcePage {
+  if (!isSourcePageBase(value)) return false;
+  if (!hasExactFields(value, ['enabled', 'configured', 'endpoint', 'revisionEndpointTemplate', 'rows', 'total', 'limit', 'nextCursor', 'receipts'])) return false;
+  const page = value as ZapierStockSourcePage;
+  if (!Array.isArray(page.rows) || page.rows.length > page.limit || page.rows.length > page.total) return false;
+  if (!page.rows.every(row => Boolean(row && typeof row === 'object' && typeof row.productId === 'string' && typeof row.productName === 'string'
+    && (row.locationId === 'ONLINE' || row.locationId === 'SF-STORE')
+    && Number.isSafeInteger(row.quantity) && row.quantity >= 0
+    && Number.isSafeInteger(row.revision) && row.revision >= 0
+    && (row.lastSourceAt === null || typeof row.lastSourceAt === 'string')))) return false;
+  return new Set(page.rows.map(row => rowKeyForValidation(row))).size === page.rows.length;
+}
+function rowKeyForValidation(row: { productId: string; locationId: string }): string {
+  return row.productId + '\u0000' + row.locationId;
+}
+export async function getZapierCatalogSourcePage(input: SourcePageQuery = {}, signal?: AbortSignal) {
+  const result = await request<ZapierCatalogSourcePage>('/catalog-source/page?' + sourcePageQuery(input), undefined, undefined, signal);
+  if (!isCatalogSourcePage(result.data)) throw new ApiError('INVALID_RESPONSE', 'The paged catalog source returned an unreadable snapshot.');
+  return result;
+}
+export async function getZapierStockSourcePage(input: StockSourcePageQuery = {}, signal?: AbortSignal) {
+  const query = new URLSearchParams(sourcePageQuery(input));
+  if (input.location && input.location !== 'all') query.set('location', input.location);
+  if (input.outOfStock) query.set('outOfStock', 'true');
+  const result = await request<ZapierStockSourcePage>('/stock-source/page?' + query, undefined, undefined, signal);
+  if (!isStockSourcePage(result.data)) throw new ApiError('INVALID_RESPONSE', 'The paged stock source returned an unreadable snapshot.');
   return result;
 }
 export const getCatalog = () => request<Product[]>('/catalog');

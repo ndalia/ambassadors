@@ -80,6 +80,11 @@ export function createReleaseManifest(root) {
   assert.equal(operations.playbookRollout.ownership?.customerReadStatus, 403, 'Rollout staff privacy was not verified.');
   assert.equal(operations.catalogSearch?.status, 'PASS_CATALOG_SEARCH_HTTP', 'The bounded catalog MCP proof is missing.');
   for (const field of ['emptyQueryExactTotal', 'stableNameIdOrdering', 'literalPercent', 'literalUnderscore', 'javascriptWhitespaceNormalization', 'unauthorizedRequestRejected', 'crossOriginRejected', 'readTelemetryRecorded', 'commerceUnchanged']) assert.equal(operations.catalogSearch[field], true, 'The bounded catalog MCP proof is incomplete.');
+  assert.equal(operations.sourcePages?.status, 'PASS_SOURCE_PAGES_HTTP', 'The bounded source-pages HTTP proof is missing.');
+  for (const field of ['boundedCatalogPages', 'boundedStockPages', 'exactFilteredCounts', 'stableNameIdOrdering', 'literalPercent', 'literalUnderscore', 'locationFilters', 'outOfStockFilter', 'cursorScoped', 'metadataAndReceiptsPreserved', 'catalogRevisionZeroPreserved', 'stockUnmappedExcluded', 'templateMetadata', 'privacyRedacted', 'noStore', 'readsDoNotMutate']) assert.equal(operations.sourcePages[field], true, 'The bounded source-pages proof is incomplete.');
+  assert(operations.sourcePages.totalCatalogRows >= 1003 && operations.sourcePages.totalStockRows >= 1000, 'The source-pages proof did not exercise its large fixture.');
+  assert.equal(operations.sourcePages.ownership?.customerCatalogStatus, 403, 'Source catalog page customer privacy was not verified.');
+  assert.equal(operations.sourcePages.ownership?.customerStockStatus, 403, 'Source stock page customer privacy was not verified.');
   assert.equal(operations.integrationSetup?.status, 'PASS_INTEGRATION_SETUP_HTTP', 'The integration configuration proof is missing.');
   for (const field of ['staffRead', 'managerOnlyEndpointTemplates', 'exactCapabilities', 'configurationOnly', 'providerCapabilityNotChecked', 'smsDisabled', 'refreshReadOnly', 'credentialsRedacted', 'persistedStateUnchanged']) assert.equal(operations.integrationSetup[field], true, 'The integration configuration proof is incomplete.');
   assert.equal(operations.integrationSetup.customerStatus, 403, 'Integration setup staff privacy was not verified.');

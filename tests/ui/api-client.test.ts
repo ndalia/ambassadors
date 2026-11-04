@@ -1,10 +1,46 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, getShipmentRecoveryPreview, enqueueCustomerExperience, getWorkflowWorkspace, updateWorkflowDefinition, createCustomerContext, updateCustomerContext, getCustomerBrain, advanceCustomerAgentTask, createCustomerAgentTask, getCustomerOutreachDraft, getCustomerTaskReasoning, generateCustomerTaskReasoning, sendTelegramOutreach, createConsent, getCampaignRecommendations, getDashboard, getTeamAccess, disableTeamAccess, isSentCampaignConflict, launchCampaign, selectDemoPersona } from '../../src/lib/api-client';
+import { ApiError, getShipmentRecoveryPreview, enqueueCustomerExperience, getWorkflowWorkspace, updateWorkflowDefinition, createCustomerContext, updateCustomerContext, getCustomerBrain, advanceCustomerAgentTask, createCustomerAgentTask, getCustomerOutreachDraft, getCustomerTaskReasoning, generateCustomerTaskReasoning, sendTelegramOutreach, createConsent, getCampaignRecommendations, getDashboard, getTeamAccess, disableTeamAccess, getZapierCatalogSourcePage, getZapierStockSourcePage, isSentCampaignConflict, launchCampaign, selectDemoPersona } from '../../src/lib/api-client';
 import { getRunEventsPage } from '../../src/lib/client/run-history';
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('workspace API client', () => {
+  it('reads paged catalog and stock sources with trimmed server-side filters and abort signals', async () => {
+    const catalog = {
+      enabled: true, configured: true, endpoint: '/api/integrations/zapier/catalog-updates', revisionEndpointTemplate: '/api/integrations/zapier/catalog/{productId}/revision',
+      products: [{ product: { id: 'olive/jacket', name: 'Olive Jacket', category: 'Outerwear', color: 'olive', tags: ['technical'], priceCents: 9800, isSale: true, imageHint: '' }, revision: 2, lastSourceAt: null }], total: 4, limit: 20, nextCursor: 'catalog-next', receipts: [],
+    };
+    const stock = {
+      enabled: true, configured: true, endpoint: '/api/integrations/zapier/stock-adjustments', revisionEndpointTemplate: '/api/integrations/zapier/stock/{productId}/{locationId}/revision',
+      rows: [{ productId: 'olive/jacket', productName: 'Olive Jacket', locationId: 'SF-STORE', quantity: 0, revision: 3, lastSourceAt: null }], total: 1, limit: 20, nextCursor: null, receipts: [],
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, data: catalog })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, data: stock })));
+    vi.stubGlobal('fetch', fetchMock);
+    const controller = new AbortController();
+
+    expect((await getZapierCatalogSourcePage({ q: '  Olive Jacket  ', cursor: 'catalog-cursor', limit: 20 }, controller.signal)).data.nextCursor).toBe('catalog-next');
+    expect((await getZapierStockSourcePage({ q: ' olive ', location: 'SF-STORE', outOfStock: true, limit: 20 }, controller.signal)).data.rows[0].quantity).toBe(0);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/catalog-source/page?q=Olive+Jacket&cursor=catalog-cursor&limit=20');
+    expect(fetchMock.mock.calls[0][1].signal).toBe(controller.signal);
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/stock-source/page?q=olive&limit=20&location=SF-STORE&outOfStock=true');
+  });
+
+  it('rejects malformed paged source metadata and duplicate stock mappings', async () => {
+    const base = { enabled: true, configured: true, endpoint: '/catalog', revisionEndpointTemplate: '/catalog/{productId}', products: [], total: 0, limit: 20, nextCursor: '', receipts: [] };
+    const duplicateStock = { enabled: true, configured: true, endpoint: '/stock', revisionEndpointTemplate: '/stock/{productId}/{locationId}', rows: [
+      { productId: 'jacket', productName: 'Jacket', locationId: 'ONLINE', quantity: 1, revision: 0, lastSourceAt: null },
+      { productId: 'jacket', productName: 'Jacket', locationId: 'ONLINE', quantity: 2, revision: 1, lastSourceAt: null },
+    ], total: 2, limit: 20, nextCursor: null, receipts: [] };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, data: base })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, data: duplicateStock })));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(getZapierCatalogSourcePage()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(getZapierStockSourcePage()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
   it('reads the frozen result envelope and reports the server data mode', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       ok: true,

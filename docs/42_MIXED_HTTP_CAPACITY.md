@@ -294,3 +294,23 @@ access and merchant-source changes require their own exact-head CI.
 Raw evidence: `output/capacity-http/full-ci-41837049175-capacity-http.json`;
 source-bound manifest, SQL/unit and recovery evidence are retained under
 `output/release/full-ci-41837049175/`. Earlier failed reports remain retained.
+
+## Later administration CI: short promotion timeouts
+
+[CI 41844253862](https://github.com/ndalia/ambassadors/actions/runs/41844253862),
+head `b3f6bdf`, actual merge `35677edfec22e33493579a62bef28b274c5aeebf`,
+passed its 48 SQL gates and build, then failed the 15-second HTTP smoke. Two
+of 1,924 requests timed out at the unchanged 5-second limit, both promotion
+previews (0.10395%); no failures were excluded. Promotion p95/p99 bounds were
+2,000/5,000 ms. This runner reported two AMD EPYC 7763 logical CPUs, different
+from the prior full run's EPYC 9V45 profile, so the two runs are not controlled
+performance comparisons.
+
+Read-only investigation found no new context-lock or inventory-order defect.
+Audience preparation still made five parallel exact-count requests over the
+10k fixture for every preview. The repair replaces them with one service-only
+SQL aggregate and one customer scan, preserving every VIP, segment, consent and
+launch-window predicate. Behavioral 10k SQL/ACL/boundary checks pass; a fresh
+combined CI is required to determine its load effect. Deadlines and acceptance
+thresholds remain unchanged. Raw failure:
+`output/capacity-http/failed-team-ci-41844253862-capacity-http.json`.

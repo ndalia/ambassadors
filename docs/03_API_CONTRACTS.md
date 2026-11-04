@@ -13,6 +13,10 @@ hosted Manager-only staff roster and exact-version Operator offboarding command.
 It preserves the fixed single-workspace authentication model and exposes no
 authentication user IDs or credentials.
 
+The additive [merchant source paging ADR](ADR_PAGED_MERCHANT_SOURCES.md) defines
+bounded staff catalog/stock source pages while preserving the frozen source
+snapshots, mapping metadata and integration receipts.
+
 ### Additive authentication ADR — hosted Supabase mode
 
 This integrator-approved contract adds hosted authentication without changing any

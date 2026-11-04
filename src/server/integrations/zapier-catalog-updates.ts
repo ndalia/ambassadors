@@ -5,6 +5,7 @@ import type { ZapierCatalogRevision, ZapierCatalogSource, ZapierCatalogUpdateRec
 import type { Principal } from '../auth';
 import { ORG_ID, isDbConfigured, rpc } from '../db';
 import { AppError } from '../errors';
+import { encodeCatalogSourceCursor, type ParsedCatalogSourcePage } from '../source-pages';
 import { id } from '../validation';
 const tag = z.string().trim().min(1).max(40).transform(value => value.toLowerCase());
 const patch = z.object({ beauty: beautyProductPatch.optional(), priceCents: z.number().int().min(1).max(1_000_000).optional(), isSale: z.boolean().optional(),
@@ -19,6 +20,14 @@ const receipt = z.object({ id: z.uuid(), eventId: z.string().min(8).max(160), pr
 const product = z.object({ id, name: z.string().min(1).max(300), category: z.string().min(1).max(160), color: z.string().min(1).max(160), tags: z.array(z.string()).max(100),
   priceCents: z.number().int().positive().safe(), isSale: z.boolean(), imageHint: z.string().max(500), beauty: beautyProductPatch.extend({ launch: z.object({ campaignId: id, earlyAccessAt: timestamp, publicReleaseAt: timestamp }).optional() }).optional() });
 const source = z.object({ products: z.array(z.object({ product, revision: revision.shape.revision, lastSourceAt: timestamp.nullable() })).max(200), total: z.number().int().nonnegative().safe(), limit: z.literal(200), receipts: z.array(receipt).max(20) });
+const sourcePageProduct = z.object({ product, revision: revision.shape.revision, lastSourceAt: timestamp.nullable() });
+const sourcePage = z.object({
+  products: z.array(sourcePageProduct).max(50),
+  total: z.number().int().nonnegative().safe(),
+  limit: z.number().int().min(1).max(50),
+  nextCursor: z.object({ name: z.string().min(1).max(300), id }).strict().nullable(),
+  receipts: z.array(receipt).max(20),
+});
 function verify<T>(schema: z.ZodType<T>, value: unknown): T { const parsed = schema.safeParse(value); if (!parsed.success) throw new AppError('INTERNAL_ERROR', 'The catalog source could not be verified.'); return parsed.data; }
 function verifyReceipt(value: z.infer<typeof receipt>): ZapierCatalogUpdateReceipt {
   if (new Set(value.appliedFields).size !== value.appliedFields.length || (value.status === 'applied'
@@ -49,4 +58,44 @@ export async function getZapierCatalogSource(principal: Principal): Promise<Zapi
   const token = hosted ? undefined : process.env.AMBASSADORS_ZAPIER_TOKEN;
   return { ...result, enabled: !hosted && process.env.AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED === 'true', configured: Boolean(token && token.length >= 32 && token.trim() === token),
     endpoint: '/api/integrations/zapier/catalog-updates', revisionEndpointTemplate: '/api/integrations/zapier/catalog/{productId}/revision' };
+}
+
+export async function getZapierCatalogSourcePage(principal: Principal, page: ParsedCatalogSourcePage) {
+  if (!operationalRuntimeEnabled() || !isDbConfigured()) throw new AppError('NOT_CONFIGURED', 'The catalog source requires the local workspace.');
+  if (!principal || principal.orgId !== ORG_ID || !['operator', 'manager'].includes(principal.role)) throw new AppError('UNAUTHORIZED', 'Staff access is required.');
+  const result = verifyPage(await rpc<unknown>('ambassadors_local_zapier_catalog_source_page', {
+    p_org: ORG_ID,
+    p_actor: principal.actorId,
+    p_q: page.q || null,
+    p_after_name: page.after?.name ?? null,
+    p_after_id: page.after?.id ?? null,
+    p_limit: page.limit,
+  }));
+  if (result.limit !== page.limit || result.products.length > page.limit || result.products.length > result.total
+    || new Set(result.products.map(row => row.product.id)).size !== result.products.length
+    || (result.nextCursor !== null && (result.products.length !== page.limit
+      || result.nextCursor.name !== result.products[result.products.length - 1]?.product.name
+      || result.nextCursor.id !== result.products[result.products.length - 1]?.product.id))) {
+    throw new AppError('INTERNAL_ERROR', 'The catalog source page could not be verified.');
+  }
+  result.receipts.forEach(verifyReceipt);
+  const hosted = hostedPilotEnabled();
+  const token = hosted ? undefined : process.env.AMBASSADORS_ZAPIER_TOKEN;
+  return {
+    products: result.products,
+    total: result.total,
+    limit: result.limit,
+    nextCursor: result.nextCursor ? encodeCatalogSourceCursor(page.scope, result.nextCursor) : null,
+    receipts: result.receipts,
+    enabled: !hosted && process.env.AMBASSADORS_ZAPIER_CATALOG_UPDATES_ENABLED === 'true',
+    configured: Boolean(token && token.length >= 32 && token.trim() === token),
+    endpoint: '/api/integrations/zapier/catalog-updates',
+    revisionEndpointTemplate: '/api/integrations/zapier/catalog/{productId}/revision',
+  };
+}
+
+function verifyPage(value: unknown): z.infer<typeof sourcePage> {
+  const parsed = sourcePage.safeParse(value);
+  if (!parsed.success) throw new AppError('INTERNAL_ERROR', 'The catalog source page could not be verified.');
+  return parsed.data;
 }

@@ -38,6 +38,14 @@ const catalogSearchPageSchema = z.object({
   simulated: z.literal(true),
 }).strict();
 
+const skincareAudienceSchema = z.object({
+  total: z.number().int().nonnegative().safe(),
+  vip: z.number().int().nonnegative().safe(),
+  new: z.number().int().nonnegative().safe(),
+  returning: z.number().int().nonnegative().safe(),
+  eligible: z.number().int().nonnegative().safe(),
+}).strict();
+
 export type CatalogSearchPage = z.infer<typeof catalogSearchPageSchema>;
 
 function queryFailure(message: string): never {
@@ -169,25 +177,21 @@ export async function getCustomerDirectory(query: string): Promise<{ customers: 
 /** Organization counts never depend on the bounded comparison list. */
 export async function getSkincareAudience(product: Product, asOf: string) {
   const now = Date.parse(asOf);
-  const count = async (kind: 'total' | 'vip' | 'new' | 'returning' | 'eligible') => {
-    let query = getDb().from('customers').select('id', { count: 'exact', head: true }).eq('org_id', ORG_ID).not('beauty', 'is', null);
-    if (kind === 'vip') query = query.contains('beauty', { vipEarlyAccess: true });
-    if (kind === 'new') query = query.eq('segment', 'new').or('beauty->>vipEarlyAccess.is.null,beauty->>vipEarlyAccess.neq.true');
-    if (kind === 'returning') query = query.neq('segment', 'new').or('beauty->>vipEarlyAccess.is.null,beauty->>vipEarlyAccess.neq.true');
-    if (kind === 'eligible') {
-      const launch = product.beauty?.launch;
-      const opens = Date.parse(launch?.earlyAccessAt ?? '');
-      const publicAt = Date.parse(launch?.publicReleaseAt ?? '');
-      if (!Number.isFinite(opens) || !Number.isFinite(publicAt) || publicAt <= opens || now < opens) return 0;
-      query = query.eq('consented', true);
-      if (now < publicAt) query = query.contains('beauty', { vipEarlyAccess: true });
-    }
-    const { count: value, error } = await query;
-    if (error || value == null) queryFailure('Could not count the skincare audience.');
-    return value;
-  };
-  const [total, vip, fresh, returning, eligible] = await Promise.all([count('total'), count('vip'), count('new'), count('returning'), count('eligible')]);
-  return { total, vip, new: fresh, returning, eligible };
+  if (!Number.isFinite(now)) queryFailure('Could not count the skincare audience.');
+  const launch = product.beauty?.launch;
+  const opens = Date.parse(launch?.earlyAccessAt ?? '');
+  const publicAt = Date.parse(launch?.publicReleaseAt ?? '');
+  const validLaunch = Number.isFinite(opens) && Number.isFinite(publicAt) && publicAt > opens;
+  const parsed = skincareAudienceSchema.safeParse(await rpc<unknown>('ambassadors_skincare_audience_counts', {
+    p_org: ORG_ID,
+    p_as_of: new Date(now).toISOString(),
+    p_early_access_at: validLaunch ? new Date(opens).toISOString() : null,
+    p_public_release_at: validLaunch ? new Date(publicAt).toISOString() : null,
+  }));
+  if (!parsed.success || [parsed.data.vip, parsed.data.new, parsed.data.returning, parsed.data.eligible].some(value => value > parsed.data.total)) {
+    queryFailure('Could not count the skincare audience.');
+  }
+  return parsed.data;
 }
 
 export async function getSkincareComparisonCustomers(customerIds?: string[]): Promise<Customer[]> {

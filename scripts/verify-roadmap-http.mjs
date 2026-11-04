@@ -395,7 +395,7 @@ async function main() {
   const playbooksData = dataOf(playbooksPage, 'staff playbooks page');
   assert(casesData.total === 0, 'The seeded cases page was not empty.');
   assert(playbooksData.total === 0, 'The seeded playbooks page was not empty.');
-  const operations = await verifyOperationsHttp({ origin, jsonRequest, dataOf, staffHeaders, sql, quoteLiteral, agentToken });
+  const operations = await verifyOperationsHttp({ origin, jsonRequest, dataOf, staffHeaders, sql, quoteLiteral, agentToken, ownedDatabase: database, postgresPort: Number(pgPort) });
   operations.teamAccess = await verifyTeamAccessHttp({ sql, quoteLiteral, sharedEnv, launch, freePort, waitFor, jsonRequest, dataOf, jwtSecret, proxyOrigin, ownedDatabase: database, postgresPort: Number(pgPort) });
   let capacity = null;
   let capacitySessionIssues = 0;
