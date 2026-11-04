@@ -46,6 +46,10 @@ export function createReleaseManifest(root) {
   for (const field of ['claimPersisted', 'handoffPersisted', 'triagePersisted', 'exactReceiptReplay']) assert.equal(operations.caseWork?.[field], true, 'The case-work proof is incomplete.');
   assert.equal(operations.caseWork.staleVersionStatus, 409, 'The stale case-work denial was not verified.');
   assert.equal(operations.caseWork.customerAuditStatus, 403, 'The internal audit privacy denial was not verified.');
+  for (const field of ['persistedFilters', 'auditNotesExcluded']) assert.equal(operations.triageQueue?.[field], true, 'The triage queue proof is incomplete.');
+  assert.equal(operations.triageQueue.customerStatus, 403, 'The staff triage privacy denial was not verified.');
+  assert(operations.portalHistory?.traversedOrders >= 2 && operations.portalHistory.exactOrderAndNoDuplicates === true, 'Historical order traversal was not verified.');
+  assert.equal(operations.portalHistory.foreignCustomerStatus, 403, 'The historical order ownership denial was not verified.');
   for (const field of ['boundedSummary', 'exactMicrosecondTies', 'customerReviewEvidenceRedacted']) assert.equal(operations.runHistory?.[field], true, 'The bounded run-history proof is incomplete.');
   assert.equal(operations.runHistory.foreignCustomerStatus, 403, 'The run-history ownership denial was not verified.');
   assert.equal(operations.syntheticCampaign?.acceptedFakeReceipts, 3, 'The synthetic campaign proof is missing.');

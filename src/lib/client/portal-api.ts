@@ -76,16 +76,26 @@ function validateOrderRequestOutcome(result: import('../../contracts').PortalOrd
       || current.receipt && !validReceipt(current.receipt, entry.productId, current.runId, current.totalCents))) throw new ApiError('INVALID_RESPONSE', 'The saved order outcome does not match this customer, product and request.');
   return result;
 }
-export async function getPortalOrderHistory(customerId: string): Promise<import('../../contracts').PortalOrderHistory> {
-  const result = await portalRequest<import('../../contracts').PortalOrderHistory>('/order-history?customerId=' + encodeURIComponent(customerId));
+function validatePortalOrderHistory<T extends { customerId: string; asOf: string; limit: number; total: number; orders: import('../../contracts').PortalOrderHistoryEntry[] }>(result: T, customerId: string, expectedLimit: number, firstPage: boolean): T {
   const states = ['requested', 'running', 'needs_human', 'completed', 'failed'];
   const validId = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0 && value.length <= 200;
   const validTime = (value: unknown) => typeof value === 'string' && Number.isFinite(Date.parse(value));
-  if (!result || result.customerId !== customerId || !validTime(result.asOf) || result.limit !== 20 || !Number.isSafeInteger(result.total) || result.total < 0 || !Array.isArray(result.orders) || result.orders.length !== Math.min(result.total, 20)
+  if (!result || result.customerId !== customerId || !validTime(result.asOf) || result.limit !== expectedLimit || !Number.isSafeInteger(result.total) || result.total < 0 || !Array.isArray(result.orders) || result.orders.length > Math.min(result.total, expectedLimit) || firstPage && result.orders.length !== Math.min(result.total, expectedLimit)
     || result.orders.some((order) => !order || !validId(order.orderId) || !validId(order.runId) || !validId(order.productId) || (order.productName !== null && typeof order.productName !== 'string')
       || !Number.isSafeInteger(order.quantity) || order.quantity <= 0 || !Number.isSafeInteger(order.totalCents) || order.totalCents <= 0 || !validTime(order.requestedAt) || !states.includes(order.state)
       || (order.state === 'completed' ? !order.receipt || !validReceipt(order.receipt, order.productId, order.runId, order.totalCents) : order.receipt !== null))
     || new Set(result.orders.map((order) => order.orderId)).size !== result.orders.length) throw new ApiError('INVALID_RESPONSE', 'Order history could not be verified for this customer.');
+  return result;
+}
+export async function getPortalOrderHistory(customerId: string): Promise<import('../../contracts').PortalOrderHistory> {
+  return validatePortalOrderHistory(await portalRequest<import('../../contracts').PortalOrderHistory>('/order-history?customerId=' + encodeURIComponent(customerId)), customerId, 20, true);
+}
+export async function getPortalOrderHistoryPage(customerId: string, input: import('../../contracts/portal-order-history').PortalOrderHistoryQuery = {}): Promise<import('../../contracts/portal-order-history').PortalOrderHistoryPage> {
+  const limit = input.limit ?? 20;
+  const query = new URLSearchParams({ customerId, limit: String(limit), ...(input.cursor ? { cursor: input.cursor } : {}) });
+  const result = validatePortalOrderHistory(await portalRequest<import('../../contracts/portal-order-history').PortalOrderHistoryPage>('/order-history/page?' + query), customerId, limit, !input.cursor);
+  if (!input.cursor && (result.nextCursor !== null) !== (result.total > result.orders.length)
+    || result.nextCursor !== null && (typeof result.nextCursor !== 'string' || !/^[A-Za-z0-9_-]{1,1800}$/.test(result.nextCursor) || result.orders.length !== limit || result.nextCursor === input.cursor)) throw new ApiError('INVALID_RESPONSE', 'The next order-history page could not be verified.');
   return result;
 }
 export async function getPortalOrderRequestOutcome(entry: PortalOrderRequestEntry) {

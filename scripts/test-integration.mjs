@@ -22,6 +22,8 @@ const suites = [
   ['relationship-execution-evaluation', 'AMBASSADORS_RELATIONSHIP_EXECUTION_EVALUATION'],
   ['sms-managed-migration', 'AMBASSADORS_SMS_MANAGED_MIGRATION_EVALUATION'],
   ['case-work-sql', 'AMBASSADORS_CASE_WORK_EVALUATION'],
+  ['case-triage-sql', 'AMBASSADORS_CASE_TRIAGE_EVALUATION'],
+  ['portal-order-history-page-sql', 'AMBASSADORS_PORTAL_ORDER_HISTORY_PAGE_SQL'],
   ['campaign-batches-sql', 'AMBASSADORS_CAMPAIGN_BATCH_EVALUATION'],
 ];
 const env = { PATH: process.env.PATH, NODE_ENV: 'test',

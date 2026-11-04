@@ -7,8 +7,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 vi.mock('../../src/lib/client/auth-session', async importOriginal => ({ ...await importOriginal<typeof import('../../src/lib/client/auth-session')>(), getAuthConfiguration: async () => ({ mode: 'local-demo', configured: true }) }));
 import { PortalOrderHistory } from '../../src/components/PortalOrderHistory';
 import { getPortalOrderHistory } from '../../src/lib/client/portal-api';
-import type { PortalOrderHistory as History } from '../../src/contracts';
-const pending: History = { customerId: 'maya', asOf: '2026-10-29T22:00:00Z', limit: 20, total: 1, orders: [{ orderId: 'order-1', runId: 'run-1', productId: 'denim', productName: 'Wide Leg Denim', quantity: 1, totalCents: 8900, state: 'needs_human', requestedAt: '2026-10-29T21:00:00Z', receipt: null }] };
+import { advanceBrowserSessionRevision } from '../../src/lib/api-client';
+import type { PortalOrderHistoryPage as History } from '../../src/contracts/portal-order-history';
+const pending: History = { customerId: 'maya', asOf: '2026-10-29T22:00:00Z', limit: 20, total: 1, nextCursor: null, orders: [{ orderId: 'order-1', runId: 'run-1', productId: 'denim', productName: 'Wide Leg Denim', quantity: 1, totalCents: 8900, state: 'needs_human', requestedAt: '2026-10-29T21:00:00Z', receipt: null }] };
 const completed: History = { ...pending, orders: [{ ...pending.orders[0], state: 'completed', receipt: { id: 'receipt-1', runId: 'run-1', productId: 'denim', totalCents: 8900, status: 'completed', simulated: true, kind: 'simulated_store_fulfillment', completedAt: '2026-10-29T21:30:00Z' } }] };
 const ok = (data: unknown) => new Response(JSON.stringify({ ok: true, data }));
 let root: Root; let container: HTMLDivElement;
@@ -17,7 +18,7 @@ beforeEach(() => { vi.useFakeTimers(); vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); sessionStorage.clear(); });
 it('retains server-backed pending orders across remount with an empty journal using GET-only reads', async () => {
   const fetchMock = vi.fn(async (_path: string, _init: RequestInit) => ok(pending)); vi.stubGlobal('fetch', fetchMock); await render(); expect(container.textContent).toContain('With our team'); expect(container.textContent).toContain('order-1'); expect(container.textContent).toContain('$89.00'); expect(container.textContent).toContain('Quantity 1'); expect(container.textContent).toContain('Requested'); expect(container.textContent).toContain('do not track shipment or delivery'); expect(sessionStorage.length).toBe(0);
-  await act(async () => root.unmount()); root = createRoot(container); await render(); expect(container.textContent).toContain('With our team'); expect(container.querySelectorAll('article')).toHaveLength(1); expect(fetchMock.mock.calls.every(([path, init]) => path === '/api/portal/order-history?customerId=maya' && init.method === 'GET')).toBe(true); expect(container.querySelector('button')).toBeNull();
+  await act(async () => root.unmount()); root = createRoot(container); await render(); expect(container.textContent).toContain('With our team'); expect(container.querySelectorAll('article')).toHaveLength(1); expect(fetchMock.mock.calls.every(([path, init]) => path === '/api/portal/order-history/page?customerId=maya&limit=20' && init.method === 'GET')).toBe(true); expect(container.querySelector('button')).toBeNull();
 });
 it('refreshes the same order into a verified completed receipt without duplicating it or invoking a workflow', async () => {
   let current = pending; const fetchMock = vi.fn(async () => ok(current)); vi.stubGlobal('fetch', fetchMock); await render(); current = completed; await act(async () => { await vi.advanceTimersByTimeAsync(5000); }); expect(container.querySelectorAll('article')).toHaveLength(1); expect(container.textContent).toContain('Completed'); expect(container.textContent).toContain('Store fulfillment receipt'); expect(container.textContent).toContain('receipt-1'); expect(container.textContent).toContain('Store fulfillment receipt'); expect(container.textContent).not.toContain('With our team');
@@ -44,4 +45,47 @@ it.each(['customer', 'limit', 'total', 'missingOrder', 'duplicate', 'state', 'qu
 
 it.each(['Long product label '.repeat(15), '', '   '])('accepts contract-valid product name labels without hiding valid orders', async (productName) => {
   vi.stubGlobal('fetch', vi.fn(async () => ok({ ...pending, orders: [{ ...pending.orders[0], productName }] }))); await render(); expect(container.textContent).toContain('order-1'); expect(container.textContent).toContain('With our team'); expect(container.textContent).not.toContain('unavailable'); expect(container.querySelector('h3')?.textContent).toBe(productName.trim() || 'Previously requested item');
+});
+
+it('traverses older requests with a cursor and returns to newest without mixing pages', async () => {
+  const newest: History = { ...pending, total: 21, nextCursor: 'b2xkZXI', orders: Array.from({ length: 20 }, (_, i) => ({ ...pending.orders[0], orderId: `newest-${i}`, runId: `newest-run-${i}` })) };
+  const older: History = { ...pending, total: 21, nextCursor: null, orders: [{ ...pending.orders[0], orderId: 'oldest-request' }] };
+  let olderUnavailable = false;
+  const fetchMock = vi.fn(async (path: string) => path.includes('cursor=b2xkZXI') && olderUnavailable ? new Response('offline', { status: 503 }) : ok(path.includes('cursor=b2xkZXI') ? older : newest));
+  vi.stubGlobal('fetch', fetchMock);
+  await render();
+  expect(container.querySelectorAll('article')).toHaveLength(20);
+  const button = (label: string) => [...container.querySelectorAll('button')].find(item => item.textContent === label)!;
+  await act(async () => button('Older requests').click());
+  expect(container.querySelectorAll('article')).toHaveLength(1);
+  expect(container.textContent).toContain('oldest-request');
+  expect(container.textContent).not.toContain('newest-0');
+  expect(button('Older requests').disabled).toBe(true);
+  await act(async () => button('Newer requests').click());
+  expect(container.querySelectorAll('article')).toHaveLength(20);
+  expect(container.textContent).not.toContain('oldest-request');
+  olderUnavailable = true;
+  await act(async () => button('Older requests').click());
+  expect(container.textContent).toContain('No verified order history');
+  expect(button('Newer requests').disabled).toBe(false);
+  await act(async () => button('Newer requests').click());
+  expect(container.querySelectorAll('article')).toHaveLength(20);
+  expect(fetchMock.mock.calls.every(([path]) => path.startsWith('/api/portal/order-history/page?customerId=maya&limit=20'))).toBe(true);
+});
+
+it.each([undefined, '', 'invalid cursor!'])('rejects an unverifiable history page cursor %s', async (nextCursor) => {
+  vi.stubGlobal('fetch', vi.fn(async () => ok({ ...pending, nextCursor })));
+  await render();
+  expect(container.textContent).toContain('No verified order history');
+  expect(container.querySelector('article')).toBeNull();
+});
+
+it('does not publish a successful order read after the browser session changes', async () => {
+  const responses: Array<(response: Response) => void> = [];
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => responses.push(resolve))));
+  await render();
+  advanceBrowserSessionRevision();
+  await act(async () => responses.forEach(resolve => resolve(ok(pending))));
+  expect(container.querySelector('article')).toBeNull();
+  expect(container.textContent).toContain('No verified order history');
 });

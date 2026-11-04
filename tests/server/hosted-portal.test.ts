@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const m = vi.hoisted(() => ({ rpc: vi.fn(), context: vi.fn(), order: vi.fn(), history: vi.fn(), profile: vi.fn(), preference: vi.fn(), feedback: vi.fn(),
+const m = vi.hoisted(() => ({ rpc: vi.fn(), context: vi.fn(), order: vi.fn(), history: vi.fn(), historyPage: vi.fn(), profile: vi.fn(), preference: vi.fn(), feedback: vi.fn(),
   principal: { actorId: 'maya', orgId: 'northline', role: 'customer', customerId: 'maya', expiresAt: Date.now() + 60000 } }));
 vi.mock('../../src/server/hosted-auth', () => ({ getHostedAppOrigin: () => 'https://invited.example.test', resolveHostedPrincipal: async () => m.principal }));
 vi.mock('../../src/server/db', () => ({ rpc: m.rpc, isDbConfigured: () => true, ORG_ID: 'northline' }));
@@ -7,7 +7,7 @@ vi.mock('../../src/server/repositories/reads', () => ({ getCustomer: m.profile, 
 vi.mock('../../src/server/agents/customer-context', async original => ({ ...await original<typeof import('../../src/server/agents/customer-context')>(), getCustomerContext: m.context, setCustomerMessagingPreference: m.preference }));
 vi.mock('../../src/server/agents/recommendation-feedback', async original => ({ ...await original<typeof import('../../src/server/agents/recommendation-feedback')>(), setRecommendationFeedback: m.feedback }));
 vi.mock('../../src/server/tools/commerce', () => ({ createSimulatedOrder: m.order }));
-vi.mock('../../src/server/portal-order-history', () => ({ getPortalOrderHistory: m.history }));
+vi.mock('../../src/server/portal-order-history', async original => ({ ...await original<typeof import('../../src/server/portal-order-history')>(), getPortalOrderHistory: m.history, getPortalOrderHistoryPage: m.historyPage }));
 import { POST as issueDelegation } from '../../src/app/api/v1/agent-delegations/route';
 import { GET as agentCard } from '../../src/app/api/a2a/agent-card/route';
 import { resolveExternalAgent } from '../../src/server/policies/external-agent';
@@ -20,6 +20,7 @@ beforeEach(() => {
   m.context.mockResolvedValue({ customer: { id: 'maya' }, recommendations: [] });
   m.profile.mockResolvedValue({ id: 'maya', name: 'Maya', consented: true, privateExtra: 'not_in_picker' });
   m.history.mockResolvedValue({ customerId: 'maya', orders: [] });
+  m.historyPage.mockResolvedValue({ customerId: 'maya', orders: [], total: 0, nextCursor: null, limit: 1 });
   m.order.mockResolvedValue({ run: { state: 'completed' }, receipt: { id: 'saved-receipt' } });
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -38,6 +39,13 @@ describe('hosted customer-owned storefront adapter', () => {
   it.each(['customer?customerId=jordan', 'order-history?customerId=jordan', 'session?customerId=jordan'])('rejects foreign customer query %s before any resource read', async path => {
     expect((await hostedPortal(request(path), [path.split('?')[0]!])).status).toBe(403);
     expect(m.context).not.toHaveBeenCalled(); expect(m.history).not.toHaveBeenCalled();
+  });
+  it('routes bounded history reads through the owned customer and rejects foreign history before access', async () => {
+    expect((await hostedPortal(request('order-history/page?customerId=maya&limit=1'), ['order-history', 'page'])).status).toBe(200);
+    expect(m.historyPage).toHaveBeenCalledWith(m.principal, { customerId: 'maya', limit: 1, cursor: null });
+    m.historyPage.mockClear();
+    expect((await hostedPortal(request('order-history/page?customerId=jordan&limit=1'), ['order-history', 'page'])).status).toBe(403);
+    expect(m.historyPage).not.toHaveBeenCalled();
   });
   it('rejects a staff session rather than constructing a customer principal', async () => {
     m.principal = { ...m.principal, role: 'manager', actorId: 'manager_demo', customerId: '' };

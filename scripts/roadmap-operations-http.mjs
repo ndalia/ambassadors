@@ -47,10 +47,40 @@ export async function verifyOperationsHttp({ origin, jsonRequest, dataOf, staffH
   check(unauthorizedUnassign.response.status === 403, 'An operator unexpectedly unassigned manager-owned work.');
   const note = dataOf(await mutate(workPath + '/note', { note: 'Fictional internal handoff note.', expectedActorId: 'manager_demo', expectedVersion: 2, idempotencyKey: 'http-note-' + caseId }, managerHeaders), 'internal note');
   check(note.workspace.revision === 3 && note.workspace.auditCount === 3, 'The internal note did not persist a separate audit entry.');
-  const triage = dataOf(await mutate(workPath + '/triage', { severity: 'high', dueAt: '2026-11-05T23:59:00.000Z', expectedActorId: 'manager_demo', expectedVersion: 3, idempotencyKey: 'http-triage-' + caseId }, managerHeaders), 'case triage');
-  check(triage.workspace.revision === 4 && triage.workspace.severity === 'high' && Date.parse(triage.workspace.dueAt) === Date.parse('2026-11-05T23:59:00.000Z') && triage.workspace.auditCount === 4, 'Case severity and due time were not persisted with an audit receipt.');
+  const dueAt = new Date(Date.now() + 86_400_000).toISOString();
+  const triage = dataOf(await mutate(workPath + '/triage', { severity: 'high', dueAt, expectedActorId: 'manager_demo', expectedVersion: 3, idempotencyKey: 'http-triage-' + caseId }, managerHeaders), 'case triage');
+  check(triage.workspace.revision === 4 && triage.workspace.severity === 'high' && Date.parse(triage.workspace.dueAt) === Date.parse(dueAt) && triage.workspace.auditCount === 4, 'Case severity and due time were not persisted with an audit receipt.');
   const customerWork = await jsonRequest(endpoint(workPath), { headers: customerHeaders });
   check(customerWork.response.status === 403, 'A customer unexpectedly accessed the internal case-work audit.');
+
+  const triagePath = '/cases/triage/page?ownerId=manager_demo&severity=high&due=scheduled&limit=1';
+  const queue = dataOf(await jsonRequest(endpoint(triagePath), { headers: managerHeaders }), 'filtered triage queue');
+  check(queue.total === 1 && queue.items.length === 1 && queue.items[0].case.id === caseId && queue.items[0].revision === 4 && queue.items[0].assignee?.actorId === 'manager_demo', 'The triage queue lost the persisted owner, severity or due filters.');
+  check(!JSON.stringify(queue).includes('Fictional internal handoff note.'), 'The triage list leaked internal audit notes.');
+  const excludedQueue = dataOf(await jsonRequest(endpoint('/cases/triage/page?ownerId=unassigned&severity=high&limit=1'), { headers: staffHeaders }), 'unassigned triage filter');
+  check(excludedQueue.total === 0 && excludedQueue.items.length === 0, 'The triage owner filter included assigned work.');
+  const customerQueue = await jsonRequest(endpoint(triagePath), { headers: customerHeaders });
+  check(customerQueue.response.status === 403, 'A customer unexpectedly read the organization triage queue.');
+
+  const portalSession = await jsonRequest(origin + '/api/portal/session', { method: 'POST', headers: { origin }, json: { customerId: 'maya' } });
+  check(portalSession.response.status === 200, 'The historical order fixture could not open its own storefront session.');
+  const portalCookie = portalSession.response.headers.get('set-cookie')?.split(';', 1)[0];
+  check(portalCookie?.startsWith('ambassadors_portal_session='), 'The storefront session did not return the expected scoped cookie.');
+  const portalHeaders = { cookie: portalCookie };
+  const historyOrigin = origin + '/api/portal/order-history';
+  const newestHistory = dataOf(await jsonRequest(historyOrigin + '?customerId=maya', { headers: portalHeaders }), 'latest order history');
+  let historyCursor = null;
+  const historyIds = [];
+  do {
+    const page = dataOf(await jsonRequest(historyOrigin + '/page?customerId=maya&limit=1' + (historyCursor ? '&cursor=' + encodeURIComponent(historyCursor) : ''), { headers: portalHeaders }), 'historical order page');
+    check(page.customerId === 'maya' && page.total === newestHistory.total && page.orders.length <= 1, 'The order history page violated its customer/count bound.');
+    historyIds.push(...page.orders.map(item => item.orderId));
+    historyCursor = page.nextCursor;
+    check(historyIds.length <= 20, 'The small fictional history did not reach a terminal cursor.');
+  } while (historyCursor);
+  check(historyIds.length >= 2 && JSON.stringify(historyIds) === JSON.stringify(newestHistory.orders.map(item => item.orderId)) && new Set(historyIds).size === historyIds.length, 'Historical traversal lost, reordered or duplicated an order request.');
+  const foreignHistory = await jsonRequest(historyOrigin + '/page?customerId=jordan&limit=1', { headers: portalHeaders });
+  check(foreignHistory.response.status === 403, 'A storefront session unexpectedly read another customer history.');
 
   const runId = randomUUID();
   sql(`insert into public.agent_runs(id,org_id,customer_id,task,initiator,state) values(${quoteLiteral(runId)}::uuid,'northline','maya','Synthetic paged trace verification','brand_agent','running');`);
@@ -116,6 +146,8 @@ export async function verifyOperationsHttp({ origin, jsonRequest, dataOf, staffH
   return {
     simulatedPurchaseRace: { attempts: 10, distinctRuns: 1, distinctOrders: 1, distinctCases: 1, foreignCustomerStatus: foreignPurchase.response.status, realMoney: false },
     caseWork: { claimPersisted: true, handoffPersisted: true, triagePersisted: true, exactReceiptReplay: true, staleVersionStatus: stale.response.status, operatorUnassignStatus: unauthorizedUnassign.response.status, internalAuditEntries: triage.workspace.auditCount, customerAuditStatus: customerWork.response.status },
+    triageQueue: { persistedFilters: true, auditNotesExcluded: true, customerStatus: customerQueue.response.status },
+    portalHistory: { traversedOrders: historyIds.length, exactOrderAndNoDuplicates: true, foreignCustomerStatus: foreignHistory.response.status },
     runHistory: { boundedSummary: true, totalEvents: firstEvents.total, firstPage: firstEvents.items.length, secondPage: secondEvents.items.length, exactMicrosecondTies: true, customerReviewEvidenceRedacted: true, foreignCustomerStatus: foreignEvents.response.status },
     syntheticCampaign: { recipients: 3, acceptedFakeReceipts: 3, exactLaunchAndTickReplay: true, operatorLaunchStatus: deniedLaunch.response.status, unknownCustomerStatus: unknownMember.response.status, unstartedCancellation: true, liveDelivery: false },
     commerceUnchanged: true,

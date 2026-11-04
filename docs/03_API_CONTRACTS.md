@@ -3261,3 +3261,10 @@ messaging or new commercial authority.
 
 The additive [bounded run history ADR](ADR_RUN_HISTORY.md) introduces summary
 and cursor-paged event reads while preserving the existing `AgentRun` route.
+
+### Additive ADR — triage and historical order pages (2026-11-03)
+
+The integrator-approved [triage and order-history ADR](ADR_TRIAGE_AND_ORDER_HISTORY_PAGES.md)
+adds a staff-only filtered work queue and customer-owned historical traversal.
+The existing case pages, case-work mutations and latest-20 portal history remain
+compatible. Neither read endpoint grants messaging, approval or purchase authority.

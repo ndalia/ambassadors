@@ -4,8 +4,9 @@ vi.mock('../../src/server/db', () => ({ ORG_ID: 'northline', isDbConfigured: () 
 vi.mock('../../src/server/repositories/reads', () => ({ getCustomer: m.customer }));
 import { issueSession, type Principal } from '../../src/server/auth';
 import { issuePortalSession } from '../../src/server/portal';
-import { getPortalOrderHistory } from '../../src/server/portal-order-history';
+import { getPortalOrderHistory, getPortalOrderHistoryPage, parsePortalOrderHistoryPage } from '../../src/server/portal-order-history';
 import { GET } from '../../src/app/api/portal/order-history/route';
+import { GET as GETPage } from '../../src/app/api/portal/order-history/page/route';
 import { AppError } from '../../src/server/errors';
 import { readFileSync } from 'node:fs';
 
@@ -16,6 +17,7 @@ const order = { orderId, runId, state: 'completed', totalCents: 6800, receipt, p
 const history = { customerId: 'maya', asOf, limit: 20, total: 1, orders: [order] };
 let cookie: string;
 const request = (query = '?customerId=maya', cookieHeader = cookie, base = origin) => new Request(`${base}/api/portal/order-history${query}`, { headers: { cookie: cookieHeader } });
+const pageRequest = (query = '?customerId=maya&limit=20', cookieHeader = cookie, base = origin) => new Request(`${base}/api/portal/order-history/page${query}`, { headers: { cookie: cookieHeader } });
 beforeEach(async () => {
   vi.resetAllMocks(); m.configured = true;
   vi.stubEnv('AMBASSADORS_AUTH_MODE', 'local'); vi.stubEnv('AMBASSADORS_LOCAL_DEMO', 'true'); vi.stubEnv('AMBASSADORS_APP_ORIGIN', origin);
@@ -91,5 +93,55 @@ describe('durable storefront order history', () => {
     const history = source.indexOf('install(readFileSync(`${root}/scripts/local-portal-order-history.sql`');
     expect(checkout).toBeGreaterThanOrEqual(0);
     expect(history).toBeGreaterThan(checkout);
+  });
+});
+
+describe('additive paged storefront order history', () => {
+  const older = { ...order, orderId: '11111111-1111-4111-8111-111111111111', runId: '44444444-4444-4444-8444-444444444444', state: 'needs_human' as const, receipt: null, requestedAt: '2026-10-27T19:00:00.000001Z' };
+
+  it('uses exact timestamp and UUID keyset cursors and preserves the full count', async () => {
+    m.rpc.mockResolvedValueOnce({ customerId: 'maya', asOf, limit: 1, total: 2, orders: [order, older], hasMore: true });
+    const firstResponse = await GETPage(pageRequest('?customerId=maya&limit=1'));
+    expect(firstResponse.status).toBe(200);
+    const first = (await firstResponse.json()).data;
+    expect(first).toMatchObject({ customerId: 'maya', limit: 1, total: 2, orders: [order] });
+    expect(first.nextCursor).toMatch(/^[A-Za-z0-9_-]+$/);
+    m.rpc.mockResolvedValueOnce({ customerId: 'maya', asOf, limit: 1, total: 2, orders: [older], hasMore: false });
+    const secondResponse = await GETPage(pageRequest('?customerId=maya&limit=1&cursor=' + encodeURIComponent(first.nextCursor)));
+    expect(secondResponse.status).toBe(200);
+    expect((await secondResponse.json()).data.orders).toEqual([older]);
+    expect(m.rpc).toHaveBeenNthCalledWith(1, 'ambassadors_local_portal_order_history_page', {
+      p_org: 'northline', p_customer: 'maya', p_limit: 1, p_page_after_timestamp: null, p_page_after_order_id: null,
+    });
+    expect(m.rpc).toHaveBeenNthCalledWith(2, 'ambassadors_local_portal_order_history_page', {
+      p_org: 'northline', p_customer: 'maya', p_limit: 1, p_page_after_timestamp: order.requestedAt, p_page_after_order_id: order.orderId,
+    });
+  });
+
+  it('rejects unknown fields, malformed limits and cursor scope before the RPC', async () => {
+    for (const query of ['', '?customerId=maya&offset=1', '?customerId=maya&limit=0', '?customerId=maya&limit=51', '?customerId=maya&limit=01', '?customerId=maya&limit=1&limit=2', '?customerId=maya&cursor=', '?customerId=maya&cursor=not-json']) {
+      expect((await GETPage(pageRequest(query))).status).toBe(400);
+    }
+    const cursor = Buffer.from(JSON.stringify({ v: 1, scope: JSON.stringify(['northline', 'portal-order-history', 'jordan']), after: { requestedAt: order.requestedAt, orderId: order.orderId } }), 'utf8').toString('base64url');
+    expect((await GETPage(pageRequest('?customerId=maya&cursor=' + cursor))).status).toBe(400);
+    expect(m.rpc).not.toHaveBeenCalled();
+  });
+
+  it('rejects a foreign customer before reading the page', async () => {
+    expect((await GETPage(pageRequest('?customerId=jordan'))).status).toBe(403);
+    const principal: Principal = { actorId: 'maya', customerId: 'maya', role: 'customer', orgId: 'northline', expiresAt: Date.now() + 60000 };
+    await expect(getPortalOrderHistoryPage(principal, { customerId: 'jordan', limit: 20, cursor: null })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    expect(m.rpc).not.toHaveBeenCalled();
+  });
+
+  it('accepts the same helper query as a Request and keeps parser output bounded', () => {
+    expect(parsePortalOrderHistoryPage(pageRequest('?customerId=maya&limit=50'))).toEqual({ customerId: 'maya', limit: 50, cursor: null });
+  });
+
+  it('rejects a returned row at or above the decoded keyset cursor', async () => {
+    m.rpc.mockResolvedValueOnce({ customerId: 'maya', asOf, limit: 1, total: 2, orders: [order, older], hasMore: true });
+    const first = (await (await GETPage(pageRequest('?customerId=maya&limit=1'))).json()).data;
+    m.rpc.mockResolvedValueOnce({ customerId: 'maya', asOf, limit: 1, total: 2, orders: [order], hasMore: false });
+    expect((await GETPage(pageRequest('?customerId=maya&limit=1&cursor=' + encodeURIComponent(first.nextCursor)))).status).toBe(500);
   });
 });

@@ -7,9 +7,9 @@ Agreed pilot: the existing Dew Edit skincare workspace, US customers, Zapier int
 | Roadmap area | Implemented in this change | Exit gates still open |
 | --- | --- | --- |
 | Phase 0 — release integrity | Node 24 selection/enforcement and verified Vercel runtime; explicit provider-free database CI gate; source-fingerprinted build/test/HTTP evidence; isolated database restart/restore and interruption cleanup rehearsal; rollback runbook | Exact merged-commit CI, separate hosted staging/production, deployment association, hosted staging rollback and restore rehearsal |
-| Phase 1 — bounded data path | Paged customer/case/playbook APIs and consuming screens; bounded run summaries/event history in operator/approvals with customer evidence redaction; filtered counts/cursors; bounded skincare comparisons; managed measured read indexes | Remaining purchase/catalog/outcome reads; asynchronous projections; hosted index application/plans; complete mixed HTTP/UI workload and realistic retention |
+| Phase 1 — bounded data path | Paged customer/case/playbook APIs and consuming screens; bounded run summaries/event history in operator/approvals with customer evidence redaction; customer-owned historical order cursors; filtered counts/cursors; bounded skincare comparisons; managed measured read indexes | Remaining purchase/catalog/outcome reads; asynchronous projections; hosted index application/plans; complete mixed HTTP/UI workload and realistic retention |
 | Phase 2 — reliable integration execution | Default-off official Twilio binding, signed status/STOP routes, authenticated A2UI task links, safe mock Zapier ingress; synthetic campaign admission in 100-member chunks up to 10,000, exact Manager launch, fake quota/concurrency, ordering, leases/fences, failure replay and cancellation | Real SMS bulk-consent model, hosted workers/provider quotas and delivery reconciliation; full mixed-workload/burst/restart acceptance; production integration onboarding |
-| Phase 3 — daily operations | Search/paging and guarded source navigation; persisted fictional-staff ownership/handoff, internal notes, due/severity fields, optimistic revisions and immutable audit in case detail | Unified triage/assignment filters, saved filters, full workflow detail, real team provisioning and usability sessions |
+| Phase 3 — daily operations | Search/paging and guarded source navigation; persisted fictional-staff ownership/handoff, internal notes, due/severity fields, optimistic revisions and immutable audit; organization-wide triage with owner/severity/due filters and browser-scoped saved views | Full workflow detail, shared team views, real team provisioning and usability sessions |
 | Phase 4 — change management | Existing governed source-case/playbook decisions remain intact | Versioned evaluation sets, staged rollout/pause/rollback and outcome attribution by executable version |
 | Phase 5 — administration/trust | Existing single-business hosted roles remain; release and SMS setup procedures documented | Tenant provisioning/isolation throughout execution, full team administration, retention/export/deletion, backup/restore drills, alerts with owners and operational service plans |
 | Phase 6 — measured growth | No new capacity claim | Requires the 10,000-customer milestone, followed by separately measured 100,000/million-record workloads |
@@ -49,7 +49,7 @@ does not execute checkout or prove a real purchase.
 
 See [release integrity](34_RELEASE_INTEGRITY.md), [paged API contract](ADR_PAGED_COLLECTIONS.md), [bounded overview](34_BOUNDED_SKINCARE_OVERVIEW.md), [SMS outbox ADR](ADR_SMS_NOTIFICATION_OUTBOX.md), [SMS pilot guide](37_US_SMS_ZAPIER_PILOT.md), and [service budget](36_SERVICE_PLAN_AND_COSTS.md). Local verification results and the implementation pull request are recorded below when the final checks finish.
 
-Final local checks for this implementation:
+Previously verified foundation at `892bc64` (the following counts precede the triage/history extension):
 
 - Node 24 typecheck and production build passed.
 - Unit/UI suite: 2,775 passed; 123 optional environment-dependent checks explicitly skipped.
@@ -60,3 +60,5 @@ Final local checks for this implementation:
 - The connected Vercel project was verified on Node.js 24.x. GitHub's private-branch protection is blocked by the current account plan and needs Pro; no repository visibility/settings change was made.
 
 The implementation is prepared for review on `codex/business-roadmap-sms-foundation`. It is not a completed Phase 0/1 exit or a production-capacity release: hosted environment separation, deployment association, rollback/restore and full acceptance workload remain open.
+
+The next daily-operations/history extension is described in [its verification guide](41_DAILY_OPERATIONS_AND_HISTORY.md). Its two disposable SQL suites and built HTTP proofs are required by the updated release gate; current PR CI is the authority for the combined source revision. A mixed HTTP acceptance harness is being implemented separately; no full capacity result is claimed.

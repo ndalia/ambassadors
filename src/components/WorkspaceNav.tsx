@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowUpRight, BrainCircuit, ChartNoAxesCombined, CheckCheck, ContactRound, Inbox, Layers3, LifeBuoy, Megaphone, MessagesSquare, ShoppingBag, Workflow } from 'lucide-react';
+import { ArrowUpRight, BrainCircuit, ChartNoAxesCombined, CheckCheck, ContactRound, Inbox, Layers3, LifeBuoy, ListFilter, Megaphone, MessagesSquare, ShoppingBag, Workflow } from 'lucide-react';
 import { useDemoSession } from '@/components/DemoSessionProvider';
 
 export function WorkspaceNav() {
@@ -20,15 +20,16 @@ export function WorkspaceNav() {
   const analytics = { href: '/analytics', label: 'Analytics', icon: ChartNoAxesCombined };
   const demoLoop = { href: '/demo-loop', label: 'Customer journey', icon: ShoppingBag };
   const exceptionInbox = { href: '/operator', label: 'Exception inbox', icon: LifeBuoy };
+  const triageQueue = { href: '/operator/triage', label: 'Triage queue', icon: ListFilter };
   const growthLinks = audience?.some(customer => customer.beauty) ? [growth] : [];
   const roleLinks = workspaceRole === 'manager' ? [
     analytics, ...(growthLinks.length ? [demoLoop] : []), ...growthLinks, { href: '/approvals', label: 'Approvals', icon: CheckCheck }, workflows,
-    exceptionInbox, intelligence,
+    exceptionInbox, triageQueue, intelligence,
     outcomes, campaigns, customers, catalog, conversations, replies,
-  ] : [analytics, ...(growthLinks.length ? [demoLoop] : []), ...growthLinks, conversations, replies, customers, campaigns, exceptionInbox, workflows, intelligence, catalog, outcomes];
+  ] : [analytics, ...(growthLinks.length ? [demoLoop] : []), ...growthLinks, conversations, replies, customers, campaigns, exceptionInbox, triageQueue, workflows, intelligence, catalog, outcomes];
   const links = authMode === 'supabase' ? roleLinks.filter(link => !['/agent-lab', '/campaigns/queued'].includes(link.href)) : roleLinks;
   const groups = [
-    { label: 'Operations', paths: ['/workflows', '/operator', '/customer-replies', '/approvals'] },
+    { label: 'Operations', paths: ['/workflows', '/operator', '/operator/triage', '/customer-replies', '/approvals'] },
     { label: 'Customers & growth', paths: ['/customers', '/growth', '/campaigns/queued', '/catalog', '/agent-lab'] },
     { label: 'Learning & performance', paths: ['/intelligence', '/analytics', '/dashboard'] },
     { label: 'Walkthrough', paths: ['/demo-loop'] },
