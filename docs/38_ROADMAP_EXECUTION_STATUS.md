@@ -253,3 +253,31 @@ bursts, search/detail latency, 10k fake receipts and checkpoint restart passed.
 The earlier successful component run does not establish this newer revision's
 acceptance. Raw failures and timestamped diagnostic follow-up are recorded in
 [the capacity ledger](42_MIXED_HTTP_CAPACITY.md); thresholds remain unchanged.
+
+## Pushed customer-controls and public walkthrough checkpoint
+
+Commit `cd5397da4debfb06ad66de432c0c1e35093afc79` contains the completed
+customer-controls, bounded storefront picker and receipt-timestamp fixes above.
+Its public `/try` page renders A2UI v0.9.1 cards with an explicit confirmation
+and an illustrative outcome/reset; it makes no API, SMS or commerce calls.
+The new page has not been deployed to the hosted storefront.
+
+The matching local candidate tree
+`00586b2c1c1e5ba4b932407e18ea60d32af9cb2c` passed 3,028 unit/UI checks
+(135 optional skips), all 52 required SQL checks across 22 suites (zero skips),
+typecheck, build and built HTTP proofs. The final 15-second mixed smoke made
+8,901 requests with zero errors and search/detail p95/p99 bounds of 200/300 ms.
+The completed HTTP fixture retained eight customer order requests and seven
+canonical completion receipts after all later operations. Chrome verification
+at 390 × 844 showed three demo identity options for 10,012 profiles, all eight
+order requests and no document overflow or console errors. The public card,
+confirmation, outcome and reset were exercised at desktop and mobile widths.
+The SMS panel's browser check covered its honest disabled state; grant/revoke
+behavior is backed by UI, SQL and HTTP checks, not a live hosted sender trial.
+
+Exact-head [CI 41892295027](https://github.com/ndalia/ambassadors/actions/runs/41892295027)
+has passed the required short gates and is running the 30-minute component
+workload. Its outcome must be recorded before treating this commit as verified
+by full CI. A separate, uncommitted [durable SMS worker extension](ADR_SMS_WORKER_EXECUTION.md)
+is under verification and is not part of that run. It adds no live sender
+authority and remains disabled by default.

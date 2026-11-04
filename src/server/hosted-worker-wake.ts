@@ -5,13 +5,14 @@ import { AppError } from './errors';
 import { readBodyText } from './http';
 
 /** Null selects manual authentication; false is an already consumed or inapplicable wake. */
-export async function consumeHostedWorkerWake(request: Request, queue: 'relationship' | 'telegram'): Promise<boolean | null> {
+export async function consumeHostedWorkerWake(request: Request, queue: 'relationship' | 'telegram' | 'sms'): Promise<boolean | null> {
   const id = request.headers.get('x-ambassadors-wake-id');
   const token = request.headers.get('x-ambassadors-wake-token');
   if (id === null && token === null) return null;
   const url = new URL(request.url); const origin = 'https://ambassadors-mvp.vercel.app';
-  const path = queue === 'relationship' ? '/api/internal/relationship-agent/run' : '/api/internal/telegram/run';
-  const enabled = queue === 'relationship' ? process.env.AMBASSADORS_RELATIONSHIP_AGENT_ENABLED : process.env.AMBASSADORS_HOSTED_TELEGRAM_ENABLED;
+  const path = queue === 'relationship' ? '/api/internal/relationship-agent/run' : queue === 'telegram' ? '/api/internal/telegram/run' : '/api/internal/sms/run';
+  const enabled = queue === 'relationship' ? process.env.AMBASSADORS_RELATIONSHIP_AGENT_ENABLED
+    : queue === 'telegram' ? process.env.AMBASSADORS_HOSTED_TELEGRAM_ENABLED : process.env.AMBASSADORS_HOSTED_SMS_ENABLED;
   if (!hostedPilotEnabled() || getHostedAppOrigin() !== origin || enabled !== 'true' || request.method !== 'GET'
     || url.origin !== origin || url.pathname !== path || url.search || (request.headers.get('host') || url.host) !== new URL(origin).host
     || request.headers.has('authorization') || request.headers.has('cookie') || request.headers.has('origin')

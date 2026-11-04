@@ -12,6 +12,7 @@
     "telegram:connect": "node scripts/connect-telegram.mjs",
     "worker:workflows": "node scripts/workflow-worker.mjs",
     "worker:relationships": "node scripts/relationship-agent-worker.mjs",
+    "worker:sms": "node scripts/sms-worker.mjs",
     "eval:recommendations": "node scripts/evaluate-recommendations.mjs",
     "build": "node scripts/build-with-evidence.mjs",
     "start": "next start",
@@ -27,6 +28,7 @@
     "pretest": "node scripts/check-runtime.mjs",
     "preworker:workflows": "node scripts/check-runtime.mjs",
     "preworker:relationships": "node scripts/check-runtime.mjs",
+    "preworker:sms": "node scripts/check-runtime.mjs",
     "test:integration": "node scripts/test-integration.mjs",
     "release:manifest": "node scripts/release-manifest.mjs",
     "benchmark:capacity": "node scripts/benchmark-capacity.mjs"

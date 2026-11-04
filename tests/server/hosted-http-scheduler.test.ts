@@ -12,7 +12,7 @@ it('prepares private fixed-queue artifacts offline without Vault IDs or reusable
   const temporary = mkdtempSync(`${tmpdir()}/hosted-http-artifacts-`);
   try {
     const artifacts: string[] = [];
-    for (const flags of [['--prepare-network'], ['--queue', 'relationship', '--enable'], ['--queue', 'telegram', '--enable'], ['--queue', 'relationship', '--disable']]) {
+    for (const flags of [['--prepare-network'], ['--queue', 'relationship', '--enable'], ['--queue', 'telegram', '--enable'], ['--queue', 'sms', '--enable'], ['--queue', 'relationship', '--disable']]) {
       const path = `${temporary}/${artifacts.length}.sql`;
       execFileSync(process.execPath, [script, '--project-ref', 'swvvnbnatmxuzfptufkc', ...flags, '--output', path], { env: cleanEnv, stdio: 'pipe' });
       expect(statSync(path).mode & 0o077).toBe(0); const sql = readFileSync(path, 'utf8'); artifacts.push(sql);
@@ -24,8 +24,9 @@ it('prepares private fixed-queue artifacts offline without Vault IDs or reusable
     expect(artifacts[1]).toContain('ambassadors_hosted_scheduler_configure(false,false'); expect(artifacts[1]).toContain('ambassadors_relationship_planner_configure(true)');
     expect(artifacts[1]).toContain("where jobname in ('ambassadors-relationship-observer','ambassadors-relationship-execution')");
     expect(artifacts[1]).toContain("cron.schedule('ambassadors-http-relationship'"); expect(artifacts[1]).toContain('ambassadors_hosted_http_scheduler_configure_v2');
-    expect(artifacts[2]).not.toContain('legacy-cutover'); expect(artifacts[3]).toContain('ambassadors_relationship_planner_configure(false)');
-    expect(artifacts[3]).not.toContain('create extension'); expect(artifacts[3]).toContain("where jobname='ambassadors-http-relationship'");
+    expect(artifacts[3]).not.toContain('legacy-cutover'); expect(artifacts[3]).toContain("cron.schedule('ambassadors-http-sms'"); expect(artifacts[3]).toContain("configure_v2('sms',true");
+    expect(artifacts[4]).toContain('ambassadors_relationship_planner_configure(false)');
+    expect(artifacts[4]).not.toContain('create extension'); expect(artifacts[4]).toContain("where jobname='ambassadors-http-relationship'");
     for (const flags of [['--queue', 'foreign', '--enable'], ['--queue', 'relationship', '--enable', '--secret-id', randomUUID()], ['--prepare-network', '--queue', 'relationship'], ['--queue', 'relationship', '--enable', '--disable']]) {
       expect(() => execFileSync(process.execPath, [script, '--project-ref', 'swvvnbnatmxuzfptufkc', ...flags, '--output', `${temporary}/bad.sql`], { env: cleanEnv, stdio: 'pipe' })).toThrow();
     }
@@ -42,7 +43,7 @@ describe.skipIf(process.env.AMBASSADORS_HOSTED_HTTP_SCHEDULER_EVALUATION !== 'tr
       const rpc = (name: string, args: string) => json(`set role service_role;select to_jsonb(public.ambassadors_hosted_http_scheduler_${name}(${args}));`);
       const configure = (queue: string, enabled: boolean, requestKey = key()) => rpc('configure_v2', `${q(queue)},${enabled},${q(requestKey)}`);
       const tick = (queue = 'relationship') => rpc('tick', q(queue)); const status = (queue = 'relationship') => rpc('status', q(queue));
-      const request = (queue = 'relationship') => json(`select jsonb_build_object('id',id,'headers',headers,'url',url,'timeout',timeout_milliseconds) from net.http_request_queue where url like ${q(queue === 'relationship' ? '%relationship-agent/run' : '%telegram/run')} order by id desc limit 1;`);
+      const request = (queue = 'relationship') => json(`select jsonb_build_object('id',id,'headers',headers,'url',url,'timeout',timeout_milliseconds) from net.http_request_queue where url like ${q(queue === 'relationship' ? '%relationship-agent/run' : queue === 'telegram' ? '%telegram/run' : '%sms/run')} order by id desc limit 1;`);
       const consume = (r: any, queue = 'relationship', token = r.headers['x-ambassadors-wake-token']) => rpc('consume', `${q(queue)},${q(r.headers['x-ambassadors-wake-id'])}::uuid,${q(token)}`);
       const suffix = randomUUID().replaceAll('-', ''); const login = `http_canary_${suffix}`; const owner = `http_ext_${suffix}`; const project = `http_project_${suffix}`; let created = false; const roles: string[] = [];
       const asyncSql = (input: string) => new Promise<string>((resolve, reject) => {
@@ -55,7 +56,8 @@ describe.skipIf(process.env.AMBASSADORS_HOSTED_HTTP_SCHEDULER_EVALUATION !== 'tr
         expect(sql(`select exists(select 1 from pg_database where datname=${q(database)});`, 'postgres')).toBe('f'); sql(`create database ${database};`, 'postgres'); created = true;
         for (const role of [login, owner, project]) { sql(`create role ${role} login inherit;`, 'postgres'); roles.push(role); }
         sql(`grant pg_read_all_data to ${login};grant service_role to ${project};`, 'postgres');
-        prepareHostedCompatibilityAuthFixture(sql, database); const migrations = managedMigrations(root).filter((m: { name: string }) => m.name <= '20261102022248_hosted_one_shot_worker_wakes.sql');
+        prepareHostedCompatibilityAuthFixture(sql, database); const allMigrations = managedMigrations(root); const migrations = allMigrations.filter((m: { name: string }) => m.name <= '20261102022248_hosted_one_shot_worker_wakes.sql');
+        migrations.push(allMigrations.find((m: { name: string }) => m.name === '20261104193000_hosted_sms_scheduler.sql')!);
         applyHostedCompatibilityMigrations(sql, root, database, migrations.map((m: { name: string }) => m.name)); seedHostedCompatibilityCanonicalRecords(sql, database);
         expect(status()).toMatchObject({ enabled: false, status: 'disabled', latest: null }); expect(tick().outcome).toBe('disabled');
         expect(() => configure('relationship', true)).toThrow(/NOT_CONFIGURED/);
@@ -73,19 +75,23 @@ describe.skipIf(process.env.AMBASSADORS_HOSTED_HTTP_SCHEDULER_EVALUATION !== 'tr
         expect(() => sql("set role anon;select public.ambassadors_hosted_http_scheduler_tick('relationship');")).toThrow(/permission denied/);
         expect(() => rpc('configure', `'relationship',true,null,${q(key())}`)).toThrow(/NOT_CONFIGURED/);
         const originalKey = key(); const receipt = configure('relationship', true, originalKey); expect(configure('relationship', true, originalKey)).toEqual(receipt);
-        expect(() => configure('relationship', false, originalKey)).toThrow(/CONFLICT/); configure('telegram', true);
-        expect(tick().queued).toBe(true); expect(tick().outcome).toBe('pending'); expect(tick('telegram').queued).toBe(true);
+        expect(() => configure('relationship', false, originalKey)).toThrow(/CONFLICT/); configure('telegram', true); configure('sms', true);
+        expect(() => rpc('configure', `'sms',true,null,${q(key())}`)).toThrow(/NOT_CONFIGURED/);
+        expect(tick().queued).toBe(true); expect(tick().outcome).toBe('pending'); expect(tick('telegram').queued).toBe(true); expect(tick('sms').queued).toBe(true);
         expect(sql(`set role ${login};select count(*) from ambassadors_hosted.http_wakes;`)).toBe('0');
-        expect(sql('select count(*) from ambassadors_hosted.http_wakes;')).toBe('2');
-        const r = request(); const t = request('telegram'); expect(r.url).toBe('https://ambassadors-mvp.vercel.app/api/internal/relationship-agent/run'); expect(r.timeout).toBe(35000); expect(t.timeout).toBe(65000);
+        expect(sql('select count(*) from ambassadors_hosted.http_wakes;')).toBe('3');
+        const r = request(); const t = request('telegram'); const s = request('sms'); expect(r.url).toBe('https://ambassadors-mvp.vercel.app/api/internal/relationship-agent/run'); expect(r.timeout).toBe(35000); expect(t.timeout).toBe(65000); expect(s.url).toBe('https://ambassadors-mvp.vercel.app/api/internal/sms/run'); expect(s.timeout).toBe(35000);
         expect(Object.keys(r.headers).sort()).toEqual(['Accept', 'x-ambassadors-wake-id', 'x-ambassadors-wake-token']); expect(r.headers['x-ambassadors-wake-token']).toMatch(/^[A-Za-z0-9_-]{43}$/);
         expect(sql(`set role ${login};select headers->>'x-ambassadors-wake-token' from net.http_request_queue where id=${r.id};`)).toBe(r.headers['x-ambassadors-wake-token']);
         const ledger = sql('select jsonb_agg(to_jsonb(w)) from ambassadors_hosted.http_wakes w;'); expect(ledger).not.toContain(r.headers['x-ambassadors-wake-token']);
-        expect(consume(r, 'telegram')).toBe(false); expect(consume(r, 'relationship', 'x'.repeat(43))).toBe(false);
+        expect(consume(r, 'telegram')).toBe(false); expect(consume(r, 'relationship', 'x'.repeat(43))).toBe(false); expect(consume(s, 'telegram')).toBe(false); expect(consume(s, 'sms', 'x'.repeat(43))).toBe(false);
         const consumeSql = `set role service_role;select public.ambassadors_hosted_http_scheduler_consume('relationship',${q(r.headers['x-ambassadors-wake-id'])}::uuid,${q(r.headers['x-ambassadors-wake-token'])});`;
         expect((await Promise.all([asyncSql(consumeSql), asyncSql(consumeSql)])).sort()).toEqual(['f', 't']); expect(consume(r)).toBe(false);
-        expect(JSON.stringify(status())).not.toContain(r.headers['x-ambassadors-wake-token']);
+        const smsConsumeSql = `set role service_role;select public.ambassadors_hosted_http_scheduler_consume('sms',${q(s.headers['x-ambassadors-wake-id'])}::uuid,${q(s.headers['x-ambassadors-wake-token'])});`;
+        expect((await Promise.all([asyncSql(smsConsumeSql), asyncSql(smsConsumeSql)])).sort()).toEqual(['f', 't']); expect(consume(s)).toBe(false);
+        expect(JSON.stringify(status())).not.toContain(r.headers['x-ambassadors-wake-token']); expect(JSON.stringify(status('sms'))).not.toContain(s.headers['x-ambassadors-wake-token']);
         configure('telegram', false); expect(consume(t, 'telegram')).toBe(false); configure('telegram', true); expect(consume(t, 'telegram')).toBe(false);
+        sql(`insert into net._http_response(id,status_code,content) values(${s.id},204,'{}');`); expect(tick('sms').queued).toBe(true); const fencedSms = request('sms'); configure('sms', false); expect(consume(fencedSms, 'sms')).toBe(false); configure('sms', true); expect(consume(fencedSms, 'sms')).toBe(false);
         sql(`insert into net._http_response(id,status_code,content) values(${r.id},200,'{"ok":true,"data":{"processed":true},"ignored":"PRIVATE_RESPONSE_CANARY"}');`); expect(tick().queued).toBe(true);
         expect(status().lastCompleted).toMatchObject({ outcome: 'accepted', processed: true }); expect(JSON.stringify(status())).not.toContain('PRIVATE_RESPONSE_CANARY');
         const finalized = request();sql(`update ambassadors_hosted.http_dispatches set outcome='http_error',http_status=503,observed_at=clock_timestamp() where id=${q(finalized.headers['x-ambassadors-wake-id'])};`);

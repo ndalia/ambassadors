@@ -150,3 +150,39 @@ it must not imply that a provider message was sent.
 The mock path therefore needs no Zapier, Twilio, SMS, or payment subscription.
 For eventual live operation, see `docs/36_SERVICE_PLAN_AND_COSTS.md` for the
 separate Zapier/Twilio/hosting cost and enablement checklist.
+
+## Durable worker activation procedure (implementation under verification)
+
+The [worker design](ADR_SMS_WORKER_EXECUTION.md) adds execution for already
+admitted one-message pilot intents. It does not admit marketing campaigns or
+grant customer consent. Keep both `AMBASSADORS_SMS_NOTIFICATIONS_ENABLED` and
+`AMBASSADORS_HOSTED_SMS_ENABLED` false until the release and sender gates pass.
+
+For an approved local sender trial, use the exact loopback app origin, the
+server-only Twilio configuration and a distinct random
+`AMBASSADORS_SMS_WORKER_TOKEN`. Start the single-flight runner with:
+
+```sh
+npm run worker:sms -- --origin http://127.0.0.1:3008
+```
+
+The runner targets only `/api/internal/sms/run`; it accepts no recipient or
+message text. A lost acknowledgment reuses the same run key. Stop it with
+Ctrl-C. Do not place a credential in a command argument or enable this runner
+as part of the provider-free mock-order walkthrough.
+
+Hosted operation uses the separately gated, fixed `sms` queue and single-use
+wake transport. It requires the managed SMS worker and scheduler migrations,
+the exact production HTTPS target and verified server/provider configuration.
+Reusable bearer scheduling is not supported for SMS. Configuration in source
+is not evidence of an installed or functioning hosted schedule.
+The prepared schedule wakes once per minute and each turn selects at most one
+due intent. This bounded three-customer sender is not a bulk-campaign worker;
+10,000-message budget estimates do not establish its throughput.
+
+An ambiguous provider result or a process crash after send begins becomes
+`unknown`; it must not be resent automatically. Investigate the signed callback
+and provider evidence against the original intent and attempt. Known safe
+Twilio 20429 throttling can retry with bounded backoff, at most three attempts,
+while the original consent and expiry still permit it. `accepted`, `delivered`,
+task completion and purchase remain distinct outcomes.
