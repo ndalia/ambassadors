@@ -10,13 +10,16 @@ public business website have not been verified for live SMS registration.
 
 On 2026-11-03, a read-only SDK lookup of the project-configured Twilio account returned `type: Trial`, `status: active`. The SMS provider adapter requires an active Full account for this custom-link flow. Upgrade the existing account when activating live SMS; no billing change or message send was performed. Sender registration, Messaging Service and recipient consent remain separate setup gates.
 
-Read-only project inventory also showed one Ambassadors Vercel project and one
-Ambassadors Supabase project; a separate Ambassadors staging project was not
-present. The connectors did not expose the current billing plans, so this is
-not an audit of existing invoices. The Supabase organization also has another
-active project: if it shares the paid organization, its compute is additional
-to the two-project Ambassadors example below. One extra Micro adds about
-$10/month; the organization's compute credit is shared, not granted per project.
+On 2026-11-04, a read-only Supabase `get_organization` result identified
+organization `supply` (`vrynkbkymcdydsbuazwv`) as `plan: free`, `tier: tier_free`.
+The active Ambassadors Supabase project is `swvvnbnatmxuzfptufkc`; another
+active `supply` project is in the same organization, and no separate Ambassadors
+staging project is present. The Vercel plan remains unverified. No billing
+changes were made. The existing two-Ambassadors-Micro illustration remains
+about $35/month; if the other active project also uses a Micro, three active
+Micro projects would be about $45/month for the organization, conditional on
+actual compute. Live use requires upgrading the free Supabase organization;
+these figures are not an invoice or a claim that any upgrade was made.
 
 The repository is private and owned by a personal GitHub account. A read-only
 branch-protection API check returned HTTP 403 with GitHub's explicit upgrade-to-Pro
@@ -105,7 +108,7 @@ No separate Zapier Agents, Twilio Flex/Segment, vector database, Redis queue, ex
 
 ## Account setup order
 
-1. Confirm the existing Vercel/Supabase plans and add staging isolation.
+1. Confirm the unverified Vercel plan, upgrade the free Supabase organization for live use, and add Ambassadors staging isolation.
 2. Create/upgrade Twilio, register the business and sender, configure Messaging Service and Advanced Opt-Out. Registration approval is an external gate.
 3. Connect Zapier Professional to the chosen merchant; use mock order fixtures until that source exists. Confirm expected monthly events and action count before selecting a task tier.
 4. Verify existing scheduled dispatch, configure monitoring and Auth SMTP, and verify backups/restore. Add a separate worker host only if measured throughput/queue-age needs require it.

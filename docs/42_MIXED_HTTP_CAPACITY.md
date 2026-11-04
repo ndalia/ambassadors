@@ -62,8 +62,11 @@ steady load, each of two waves adds the other 50 sessions for a sustained
 window, so the active-session peak is 100 rather than 50 reused cookies. In
 full mode each window is 60 seconds; short smoke scales each window to
 `durationMs / 6` and reports requested and observed window durations. The workload mixes
-bounded customer search/detail, case triage, run summary/events and approval
-reads.
+bounded customer search/detail, case triage, run summary/events, approval
+reads and the default Dew Edit promotion preview. The promotion response is
+validated as a bounded comparison (at most three profiles and three recommendations
+each), with exact audience metadata and no legacy outcomes array; synthetic
+capacity profiles must not enter the skincare comparison.
 
 `runAdjoin` is the one optional callback supplied by the existing operations
 helper. It receives `{ signal }` and runs during steady load. Its exact result
@@ -223,3 +226,11 @@ use it too. Browser checks measured 20 directory rows and 21 default sidebar
 options on the same 10,012-profile shape, including out-of-page selection,
 search and 390-pixel layout checks. This closes that consumer-bounds gap, not
 the initial usable-page timing or production-capacity gates.
+
+The next candidate adds the promotion preview to the steady/burst mix; all 15
+capacity module tests pass, including expired keep-alive handling with loopback
+access. Its built 15-second HTTP rehearsal passed with 8,232 requests and zero
+errors. This seven-operation mix differs from the earlier six-operation smokes,
+so request totals are not a like-for-like throughput comparison. A full rerun is
+still required. The planner SQL verifier also now waits for process `close`
+before asserting the concurrent loser stderr; no CAS assertions were weakened.
