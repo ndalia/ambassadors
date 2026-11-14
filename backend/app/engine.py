@@ -105,6 +105,7 @@ def namespace(db: Session, case: Case) -> dict[str, Any]:
     return {
         "org": {"id": org.id, "name": org.name, **(org.branding or {})},
         "agent_name": (org.branding or {}).get("agent_name", "your coordinator"),
+        "org_name": org.name,
         "customer": customer_view(customer),
         "entity": {"id": entity.id, **(entity.structured_attributes or {})} if entity else {},
         "event": ctx.get("event", {}),
@@ -136,12 +137,19 @@ def post_message(db: Session, case_or_customer: Case | Customer, sender: str, co
     conv = conversation_for(db, customer_id)
     if isinstance(case_or_customer, Case):
         meta.setdefault("case_id", case_or_customer.id)
+    from datetime import timedelta
+    from sqlalchemy import func, select as _select
+
+    ts = clock.now(db)
+    last = db.scalar(_select(func.max(Message.timestamp)).where(Message.conversation_id == conv.id))
+    if last and ts <= last:
+        ts = last + timedelta(seconds=1)
     msg = Message(
         organization_id=conv.organization_id,
         conversation_id=conv.id,
         sender_type=sender,
         content=content,
-        timestamp=clock.now(db),
+        timestamp=ts,
         meta={"kind": "text", **meta},
     )
     db.add(msg)

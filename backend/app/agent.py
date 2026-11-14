@@ -45,6 +45,7 @@ def _ns(db: Session, org: Organization, customer: Customer, entity: Entity | Non
     return {
         "org": {"id": org.id, "name": org.name, **(org.branding or {})},
         "agent_name": (org.branding or {}).get("agent_name", "your coordinator"),
+        "org_name": org.name,
         "customer": engine.customer_view(customer),
         "entity": {"id": entity.id, **(entity.structured_attributes or {})} if entity else {},
     }
@@ -132,7 +133,7 @@ def handle_customer_message(db: Session, customer: Customer, text: str, actor: s
     for rule in vertical.escalation:
         if rule.action == "agent_allowed" or not any(_has(lowered, k.lower()) for k in rule.keywords):
             continue
-        reasoning = {"intent": "safety_policy", "policy": rule.policy, "summary": f"Message matched the '{rule.label}' policy, which requires {rule.assigned_role.lower()} review. Did not answer clinically; routed to a human.", "memories_stored": stored}
+        reasoning = {"intent": "safety_policy", "policy": rule.policy, "summary": f"Message matched the '{rule.label}' policy, which requires {rule.assigned_role.lower()} review. Did not answer it directly; routed to a human.", "memories_stored": stored}
         reply_text = render(rule.customer_reply, ns)
         if case and case.status == "waiting_human":
             intervention = db.scalar(select(HumanIntervention).where(HumanIntervention.case_id == case.id, HumanIntervention.status == "open"))
@@ -193,7 +194,7 @@ def handle_customer_message(db: Session, customer: Customer, text: str, actor: s
             reasoning["summary"] = f"Recall question; retrieved {len(used)} relevant memories for {customer.name.split()[0]} only."
         else:
             reasoning["summary"] = f"Matched the '{intent.key}' intent."
-        direct = intent.memory_query and reasoning.get("memories_used") and reasoning["memories_used"][0].get("direct")
+        direct = intent.memory_query and (not reasoning.get("memories_used") or reasoning["memories_used"][0].get("direct"))
         _reply(db, customer, ns["memory"] if direct else render(intent.reply, ns), reasoning)
         if intent.start_workflow:
             ev = next((e for e in vertical.events if e.workflow == intent.start_workflow), None)
@@ -234,10 +235,20 @@ def _recall(db, org, customer, entity, text) -> tuple[str, list[dict]]:
     booked = str(attrs.get("next_appointment") or "")
     if entity and asks_when and booked and not booked.lower().startswith("none"):
         return f"{attrs.get('name', 'Your')}'s next appointment: {booked}.", [{"source": "Entity record", "content": f"next_appointment: {booked}", "direct": True}]
+    for key, val in (attrs or {}).items():
+        label = key.replace("_", " ")
+        if key not in {"name", "next_appointment"} and isinstance(val, str) and val and _has(lowered, label):
+            return f"{attrs.get('name', 'Your')}'s {label}: {val}.", [{"source": "Entity record", "content": f"{key}: {val}", "direct": True}]
     if entity and "next" in lowered and "appointment" in lowered:
         parts.append(f"next appointment — {attrs.get('next_appointment', 'none scheduled')}.")
         used.append({"source": "Entity record", "content": f"next_appointment: {attrs.get('next_appointment')}"})
     hits = memory.retrieve(db, org.id, customer.id, text, k=2, min_score=0.12)
+    if not hits:
+        words = {w.rstrip("s") for w in re.findall(r"[a-z]{4,}", lowered)} - {"what", "when", "does", "have", "about", "there", "your", "enjoy", "like"}
+        for mem in memory.for_customer(db, org.id, customer.id):
+            tags = {w.rstrip("s") for w in re.findall(r"[a-z]{4,}", f"{mem.source} {mem.memory_type.replace('_', ' ')}".lower())}
+            if words & tags:
+                hits.append((mem, 0.0))
     for mem, score in hits:
         if len(parts) >= 2:
             break

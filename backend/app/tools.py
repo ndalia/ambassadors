@@ -162,7 +162,7 @@ def _book(ctx: ToolContext, args: dict, tool: ToolDef) -> dict:
         customer_id=ctx.customer.id,
         entity_id=ctx.entity.id if ctx.entity else None,
         memory_type="appointments",
-        content=f"{service_label.capitalize()} {'requested (awaiting confirmation)' if requested else 'booked'} {when_txt} with {option.get('provider', 'the provider')} at {option.get('location', '')} (confirmation {record.data['confirmation']}).",
+        content=f"{service_label.capitalize()} {'requested (awaiting confirmation)' if requested else 'booked'} {when_txt} with {option.get('provider', 'the provider')}{(' at ' + option['location']) if option.get('location') and option.get('location') != option.get('provider') else ''} (confirmation {record.data['confirmation']}).",
         source=f"Agent action · {tool.system}",
         confidence=1.0,
     )

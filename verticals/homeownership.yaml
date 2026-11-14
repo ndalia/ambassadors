@@ -107,7 +107,7 @@ workflows:
         proactive: true
         requested_from: customer
         action: "Book the {event.system} tune-up"
-        message: "Hi {customer.first_name} — your {event.system} tune-up is included in your Keystone warranty and is due before {event.season}. You mentioned mornings work best, so here are the earliest morning openings. Want me to book one?"
+        message: "Hi {customer.first_name} — your {event.system} tune-up is included in your Keystone warranty and is due before {event.season}. You mentioned mornings work best, so I've listed morning openings first. Want me to book one?"
         options: "{ctx.find_slots.options}"
         on_reject:
           message: "No problem — I'll check back in a couple of weeks."

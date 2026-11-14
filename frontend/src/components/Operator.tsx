@@ -98,7 +98,7 @@ export default function Operator({ ctx, goLive }: { ctx: Ctx; goLive: () => void
             <div className="card-b stack">
               <div className="notice warn"><b>Why the agent escalated:</b> {current.issue}</div>
               <dl className="kv">
-                <dt>Objective</dt><dd>{current.objective}</dd>
+                {current.objective !== current.issue && <><dt>Objective</dt><dd>{current.objective}</dd></>}
                 <dt>Policy</dt><dd>{current.policy.replace(/_/g, " ")} → {current.assigned_role}</dd>
                 {current.context.guidance && (<><dt>Guidance</dt><dd>{current.context.guidance}</dd></>)}
               </dl>

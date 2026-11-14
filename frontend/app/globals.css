@@ -200,3 +200,15 @@ pre.json { background: #161b26; color: #e3dfd6; border-radius: 10px; padding: 10
 
 .tool details summary { cursor: pointer; margin-top: 4px; }
 .tool pre.json { max-height: 220px; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font-size: 11px; white-space: pre-wrap; word-break: break-word; }
+
+.topbar button, .topbar .pill, .tabs button, .tabs a, .event-btn .small { white-space: nowrap; }
+.event-btn { gap: 8px; }
+.event-btn > span:first-child { min-width: 0; }
+@media (max-width: 720px) {
+  html, body { overflow-x: hidden; }
+  .topbar { padding: 8px 12px; gap: 8px; }
+  .topbar .sel { flex: 1 1 100%; min-width: 0; }
+  .topbar select { max-width: none; }
+  .topbar .spacer { display: none; }
+  .tabs { padding: 0 8px; }
+}

@@ -107,3 +107,17 @@ def test_refill_review_gives_staff_medication_context_and_relays_note(demo):
     snap = demo.snapshot(SARAH, admin)
     assert snap["focus_case"]["status"] == "completed"
     assert "Give with food." in snap["messages"][-1]["content"]
+
+
+def test_messages_keep_order_and_intro_names_the_enterprise(demo):
+    for slug in ("insurance", "senior_care"):
+        admin = demo.user(slug, role="admin")
+        cust = next(u["customer_id"] for u in demo.org(slug)["users"] if u.get("customer_id"))
+        headers = demo.user(slug, customer_id=cust)
+        demo.c.post(f"/api/customers/{cust}/messages", json={"content": "Is this a real person?"}, headers=headers)
+        demo.c.post(f"/api/customers/{cust}/messages", json={"content": "Thanks!"}, headers=headers)
+        msgs = demo.snapshot(cust, admin)["messages"]
+        texts = [m["content"] for m in msgs]
+        intro = next(t for t in texts if t.startswith("I'm "))
+        assert " from ." not in intro and "from " in intro
+        assert texts.index("Is this a real person?") < texts.index(intro) < texts.index("Thanks!")

@@ -102,7 +102,7 @@ workflows:
         proactive: true
         requested_from: customer
         action: "Book {entity.name}'s {event.specialty} visit and shuttle"
-        message: "Hi {customer.first_name} — {event.requested_by} asked for an {event.specialty} follow-up for your dad. I found two morning-friendly times with the Harbor shuttle included (I skipped late-afternoon slots since he tires then). Which works?"
+        message: "Hi {customer.first_name} — {event.requested_by} asked for an {event.specialty} follow-up for your dad. I found two times that fit his routine, with the Harbor shuttle included (I skipped late-afternoon slots since he tires then). Which works?"
         options: "{ctx.find_slots.options}"
         on_reject:
           message: "Understood — nothing is booked. I'll let the nursing team know you'd like to arrange it differently."

@@ -62,9 +62,9 @@ tools:
     data:
       slots:
         estimate:
-          - {day_offset: 1, time: "09:00", provider: "Northside Collision", location: "Northside Collision · 2.1 mi", distance_miles: 2.1}
-          - {day_offset: 1, time: "17:30", provider: "Precision Auto Body", location: "Precision Auto Body · 4.8 mi", distance_miles: 4.8}
-          - {day_offset: 2, time: "12:00", provider: "Northside Collision", location: "Northside Collision · 2.1 mi", distance_miles: 2.1}
+          - {day_offset: 1, time: "09:00", provider: "Northside Collision", location: "Northside Collision", distance_miles: 2.1}
+          - {day_offset: 1, time: "17:30", provider: "Precision Auto Body", location: "Precision Auto Body", distance_miles: 4.8}
+          - {day_offset: 2, time: "12:00", provider: "Northside Collision", location: "Northside Collision", distance_miles: 2.1}
   - name: request_appointment
     description: Book an estimate appointment
     handler: mock.book
