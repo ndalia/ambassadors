@@ -94,7 +94,9 @@ def s_case(c: Case, db: Session, detail: bool = False) -> dict:
         "completed_at": iso(c.completed_at),
     }
     steps = engine.steps_for(db, c.id)
-    data["progress"] = {"done": sum(1 for s in steps if s.status in {"completed", "skipped"}), "total": len(steps)}
+    done = sum(1 for s in steps if s.status in {"completed", "skipped"})
+    current = next((i + 1 for i, s in enumerate(steps) if s.status not in {"completed", "skipped"}), len(steps))
+    data["progress"] = {"done": done, "total": len(steps), "current": current}
     if detail:
         tools = list(db.scalars(select(ToolExecution).where(ToolExecution.case_id == c.id).order_by(ToolExecution.timestamp)))
         data["steps"] = [

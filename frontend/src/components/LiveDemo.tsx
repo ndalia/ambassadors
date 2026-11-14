@@ -164,7 +164,7 @@ export default function LiveDemo({ ctx, goOperator }: { ctx: Ctx; goOperator: ()
             <div className="card-b stack">
               <div className="small">{active.objective}</div>
               <div className="small muted">
-                Step {Math.min((active.steps?.findIndex((s: any) => !["completed", "skipped", "rejected"].includes(s.status)) ?? -1) + 1 || active.progress.total, active.progress.total)} of {active.progress.total}
+                Step {active.progress.current ?? Math.min(active.progress.done + 1, active.progress.total)} of {active.progress.total}
               </div>
               {active.status === "waiting_human" && (
                 <button className="btn accent" onClick={goOperator}>

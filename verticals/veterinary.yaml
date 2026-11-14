@@ -248,8 +248,8 @@ workflows:
           acknowledge: "Will do — I've let the team know you'd like a follow-up. I'll come back with options as soon as they've reviewed {entity.possessive} notes."
         guidance: The agent does not diagnose. Choose the administrative next step; the agent will coordinate it with the owner.
         resolution_options:
-          - {key: recheck, label: Book a recheck exam within 48 hours, service: recheck_exam, service_label: recheck exam}
-          - {key: urgent, label: Same-day urgent visit, service: urgent_visit, service_label: same-day visit}
+          - {key: recheck, label: Book a recheck exam within 48 hours, service: recheck_exam, service_label: recheck exam, reminder_text: the evening before}
+          - {key: urgent, label: Same-day urgent visit, service: urgent_visit, service_label: same-day visit, reminder_text: an hour before}
           - {key: monitor, label: Continue home monitoring; check in again in 2 days}
       - key: monitor_reply
         name: Relay monitoring plan
@@ -301,7 +301,7 @@ workflows:
         name: Confirm with the owner
         type: customer_message
         when: {path: ctx.escalate.option, in: [recheck, urgent]}
-        message: "You're all set — {entity.name} is booked {ctx.approve_booking.selected.when_text} with {ctx.approve_booking.selected.provider}. I've let Dr. Patel know and I'll send you a reminder the evening before."
+        message: "You're all set — {entity.name} is booked {ctx.approve_booking.selected.when_text} with {ctx.approve_booking.selected.provider}. I've let Dr. Patel know and I'll send you a reminder {ctx.escalate.option_data.reminder_text}."
       - key: remember_outcome
         name: Update care memory
         type: memory_update
