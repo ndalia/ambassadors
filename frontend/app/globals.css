@@ -212,3 +212,8 @@ pre.json { background: #161b26; color: #e3dfd6; border-radius: 10px; padding: 10
   .topbar .spacer { display: none; }
   .tabs { padding: 0 8px; }
 }
+@media (max-width: 720px) {
+  .card, .card-b { min-width: 0; overflow-wrap: anywhere; }
+  .kv { grid-template-columns: 96px minmax(0, 1fr); }
+  .table { display: block; overflow-x: auto; }
+}

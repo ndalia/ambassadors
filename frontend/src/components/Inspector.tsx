@@ -129,7 +129,7 @@ export default function Inspector({ ctx, snap, reload }: { ctx: Ctx; snap: any; 
               </div>
             )}
             <div className="row" style={{ marginTop: 6 }}>
-              <input className="btn" style={{ flex: 1, textAlign: "left", fontWeight: 400 }} placeholder="Semantic search memory" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && search()} />
+              <input className="btn" style={{ flex: 1, minWidth: 0, textAlign: "left", fontWeight: 400 }} placeholder="Semantic search memory" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && search()} />
               <button className="btn small" onClick={search}>Search</button>
             </div>
             {results && (
