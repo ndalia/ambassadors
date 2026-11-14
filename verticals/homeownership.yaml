@@ -1,0 +1,220 @@
+id: homeownership
+name: Homeownership
+description: A personal home coordinator for homeowners — warranty claims, seasonal maintenance and service visits, with consequential actions approved by the homeowner.
+primary_entity: home
+
+agent:
+  role: Personal Home Coordinator
+  communication_style: friendly_practical
+  proactive: true
+  system_instructions: |
+    You are {agent_name}, the home coordinator {org_name} provides to {customer_first_name}.
+    You coordinate maintenance, warranty claims and service visits. You never give safety-critical repair instructions
+    (gas, electrical, structural); you route those to a licensed technician and advise calling emergency services if there is danger.
+    Never claim an action succeeded unless a tool result confirms it. Integrations in this demo are simulated.
+
+entity_schemas:
+  home:
+    label: Home
+    title_field: name
+    fields:
+      - {key: name, label: Name}
+      - {key: address, label: Address}
+      - {key: year_built, label: Year built}
+      - {key: systems, label: Major systems}
+      - {key: warranty, label: Warranty}
+      - {key: known_preferences, label: Known preferences}
+      - {key: recent_event, label: Recent event}
+      - {key: outstanding_task, label: Outstanding task}
+      - {key: next_appointment, label: Next appointment}
+
+memory_categories:
+  - {key: home_systems, label: Home systems}
+  - {key: service_history, label: Service history}
+  - {key: appointments, label: Appointments}
+  - {key: owner_preferences, label: Owner preferences}
+  - {key: interactions, label: Interaction notes}
+
+memory_extraction:
+  - {type: owner_preferences, keywords: [prefer, rather, mornings, afternoons, weekend, dog, gate code, "text me", "call me"]}
+
+events:
+  - type: maintenance_due
+    label: Seasonal HVAC maintenance due
+    description: The annual furnace tune-up included in the home warranty is due before winter.
+    workflow: hvac_maintenance
+    default_payload: {season: winter, system: furnace}
+  - type: warranty_issue_reported
+    label: Warranty issue reported
+    description: A sensor reports the AC condensate line is backing up.
+    workflow: human_review
+    default_payload: {issue: "Smart sensor reported a condensate overflow alert on the AC air handler. Decide whether a technician visit is covered under warranty.", policy: warranty_coverage, assigned_role: Warranty desk, customer_reply: "I've asked the warranty desk to confirm coverage for the AC alert and I'll be right back with next steps."}
+
+tools:
+  - name: get_entity_history
+    description: Read the home's system and service history
+    handler: mock.entity_history
+    system: Keystone CRM (simulated)
+    scope: customer:read
+  - name: get_appointments
+    description: Find technician availability
+    handler: mock.availability
+    system: Keystone dispatch (simulated)
+    scope: schedule:read
+    data:
+      slots:
+        hvac_tuneup:
+          - {day_offset: 2, time: "08:00", provider: "Luis Ortega, HVAC technician", location: Keystone Home Services}
+          - {day_offset: 3, time: "13:00", provider: "Priya Nair, HVAC technician", location: Keystone Home Services}
+          - {day_offset: 6, time: "10:00", provider: "Luis Ortega, HVAC technician", location: Keystone Home Services}
+  - name: request_appointment
+    description: Book a technician visit
+    handler: mock.book
+    system: Keystone dispatch (simulated)
+    scope: schedule:write
+    policy: requires_approval
+  - name: notify_party
+    description: Notify the assigned technician
+    handler: mock.notify
+    system: Technician app (simulated)
+    scope: notify:write
+  - name: schedule_followup
+    description: Schedule a reminder
+    handler: mock.reminder
+    system: Agent scheduler
+    scope: events:write
+
+workflows:
+  hvac_maintenance:
+    name: HVAC maintenance
+    objective: "Schedule the {event.season} {event.system} tune-up for {entity.name}"
+    minutes_saved: 14
+    outcome_label: Tune-up booked
+    steps:
+      - key: review
+        name: Review home systems
+        type: tool
+        tool: get_entity_history
+        args: {entity_id: "{entity.id}"}
+      - key: find_slots
+        name: Find technician availability
+        type: tool
+        tool: get_appointments
+        args: {service: hvac_tuneup}
+      - key: approve_booking
+        name: Offer visit times
+        type: approval
+        proactive: true
+        requested_from: customer
+        action: "Book the {event.system} tune-up"
+        message: "Hi {customer.first_name} — your {event.system} tune-up is included in your Keystone warranty and is due before {event.season}. You mentioned mornings work best, so here are the earliest morning openings. Want me to book one?"
+        options: "{ctx.find_slots.options}"
+        on_reject:
+          message: "No problem — I'll check back in a couple of weeks."
+      - key: book
+        name: Book the technician
+        type: tool
+        tool: request_appointment
+        requires_approval: approve_booking
+        args: {option: "{ctx.approve_booking.selected}", service_label: "{event.system} tune-up"}
+      - key: notify
+        name: Brief the technician
+        type: tool
+        tool: notify_party
+        args: {recipient: "{ctx.book.appointment.provider}", message: "Gate code on file; friendly dog (Juniper) — homeowner asks to text on arrival."}
+      - key: reminder
+        name: Schedule reminder
+        type: tool
+        tool: schedule_followup
+        args: {event_type: appointment_reminder, days_from_now: 1, note: "Reminder: {event.system} tune-up {ctx.book.appointment.label}"}
+      - key: confirm
+        name: Confirm with the homeowner
+        type: customer_message
+        message: "Booked — {ctx.book.appointment.provider} will be there {ctx.book.appointment.label}. I passed along the gate code and a heads-up about Juniper, and they'll text when they arrive."
+      - key: remember
+        name: Update home memory
+        type: memory_update
+        memories:
+          - {type: service_history, content: "{event.system} tune-up booked for {ctx.book.appointment.label} with {ctx.book.appointment.provider}."}
+        entity_updates:
+          outstanding_task: None
+      - key: complete
+        name: Mark case completed
+        type: complete
+
+escalation:
+  - policy: safety_hazard
+    label: Safety hazard
+    action: require_human
+    assigned_role: Emergency dispatch
+    keywords: [gas, smell gas, sparks, smoke, flooding, "carbon monoxide", fire, burning smell]
+    customer_reply: "That could be a safety issue — if you smell gas or see smoke, leave the house and call 911 or your utility first. I've alerted Keystone's emergency dispatch so a licensed technician can follow up right away."
+
+intents:
+  - {key: greeting, keywords: [hi, hello, hey], reply: "Hi {customer.first_name}! Anything I can help with around {entity.name}?"}
+  - {key: thanks, keywords: [thank, thanks], reply: "Anytime, {customer.first_name}."}
+  - {key: simulated, keywords: [real, simulated, demo, bot], reply: "I'm {agent_name}, an AI home coordinator from {org_name}. The scheduling and warranty systems in this demo are simulated."}
+  - {key: recall, keywords: [when, last, warranty, filter, service, appointment, history, furnace, hvac], memory_query: true, reply: "Here's what I have on file for {entity.name}: {memory}"}
+
+default_suggestions:
+  - "When was the furnace last serviced?"
+  - "What does my warranty cover?"
+  - "Thanks!"
+
+metrics:
+  labor_rate_per_hour: 42
+  agent_cost_per_case: 0.38
+  agent_cost_per_message: 0.004
+  appointment_value: 189
+  labels: {appointments: Service visits booked by agents}
+
+scenarios:
+  - id: home_maintenance
+    name: "A · Seasonal maintenance"
+    customer_id: cus_alex
+    event_type: maintenance_due
+    summary: The agent proactively schedules a warranty-covered furnace tune-up using known preferences.
+    talk_track:
+      - Fire "Seasonal HVAC maintenance due" — the agent offers morning slots (it remembers Alex's preference).
+      - Approve a slot; watch the technician brief include the gate code and dog note from memory.
+  - id: home_warranty
+    name: "B · Warranty question"
+    customer_id: cus_alex
+    event_type: warranty_issue_reported
+    summary: A sensor alert routes to the warranty desk; the operator's note is relayed back to the homeowner.
+    talk_track:
+      - Fire "Warranty issue reported"; resolve in the Operator queue with a note.
+
+fixtures:
+  organizations:
+    - id: org_keystone
+      name: Keystone Home Services
+      branding: {accent: "#8A5A2B", accent_soft: "#F3E9DD", logo_initials: K, agent_name: Harper, tagline: Your home, handled, phone: (555) 020-4400}
+      configuration: {quiet_hours: {start: 21, end: 8}, max_proactive_per_day: 3, timezone: America/Denver}
+      users:
+        - {id: usr_keystone_admin, name: Rachel Stone, role: admin, title: Customer experience director}
+        - {id: usr_keystone_desk, name: Owen Park, role: operator, title: Warranty desk}
+      customers:
+        - id: cus_alex
+          name: Alex Rivera
+          first_name: Alex
+          consent_status: opted_in
+          contact_preferences: {channel: sms, preferred_times: mornings}
+          entities:
+            - id: ent_alex_home
+              type: home
+              attributes: {name: "The Rivera home", address: "418 Aspen Ridge Dr, Boulder, CO", year_built: 2016, systems: "Gas furnace (2016), central AC, tankless water heater", warranty: "Keystone Platinum — HVAC, plumbing, electrical (renews in March)", known_preferences: "Morning visits; text on arrival; friendly dog Juniper", recent_event: "Furnace tune-up due before winter", outstanding_task: "Schedule annual furnace tune-up", next_appointment: None scheduled}
+          memories:
+            - {type: home_systems, entity: ent_alex_home, days_ago: 400, confidence: 1.0, source: "Keystone CRM (simulated)", content: "Gas furnace installed 2016; last tune-up 13 months ago by Luis Ortega. Filter size 16x25x1."}
+            - {type: service_history, entity: ent_alex_home, days_ago: 210, confidence: 1.0, source: "Keystone CRM (simulated)", content: "AC condensate line cleared under warranty 7 months ago."}
+            - {type: owner_preferences, days_ago: 90, confidence: 0.9, source: "Conversation with Alex", content: "Alex prefers morning visits and a text on arrival. Gate code is on file; friendly dog named Juniper."}
+          history: []
+      history:
+        days: 30
+        cases: 74
+        mix: {hvac_maintenance: 1.0}
+        completion_rate: 0.84
+        escalation_rate: 0.12
+        response_rate: 0.81
+        appointment_rate: 0.7
+        active_agents: 3820

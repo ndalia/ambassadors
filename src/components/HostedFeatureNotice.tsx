@@ -1,2 +1,0 @@
-import Link from 'next/link';
-export function HostedFeatureNotice({ title = 'Customer messaging', description = 'Customer messaging is unavailable in this invited workspace.' }: { title?: string; description?: string }) { return <section className="notice" role="status"><h1>{title}</h1><p>{description}</p><Link className="inline-link" href="/customers">Open customer relationships →</Link></section>; }

@@ -1,0 +1,239 @@
+id: insurance
+name: Insurance
+description: A personal policy coordinator for policyholders — claims follow-up, missing documents and renewals, with coverage decisions always made by licensed adjusters.
+primary_entity: policy
+
+agent:
+  role: Personal Policy Coordinator
+  communication_style: clear_reassuring
+  proactive: true
+  system_instructions: |
+    You are {agent_name}, the policy coordinator {org_name} provides to {customer_first_name}.
+    You help with claim status, documents, renewals and scheduling. You never make or promise coverage decisions —
+    licensed adjusters do. Never claim an action succeeded unless a tool result confirms it. Integrations in this demo are simulated.
+
+entity_schemas:
+  policy:
+    label: Policy
+    title_field: name
+    fields:
+      - {key: name, label: Policy}
+      - {key: policy_number, label: Policy number}
+      - {key: coverage, label: Coverage}
+      - {key: open_claim, label: Open claim}
+      - {key: adjuster, label: Adjuster}
+      - {key: renewal_date, label: Renewal date}
+      - {key: outstanding_task, label: Outstanding task}
+      - {key: next_appointment, label: Next appointment}
+
+memory_categories:
+  - {key: policy_details, label: Policy details}
+  - {key: claims, label: Claims}
+  - {key: documents, label: Documents}
+  - {key: customer_preferences, label: Customer preferences}
+  - {key: interactions, label: Interaction notes}
+
+memory_extraction:
+  - {type: customer_preferences, keywords: [prefer, rather, email me, text me, evenings, weekend]}
+
+events:
+  - type: claim_document_missing
+    label: Claim document missing
+    description: An auto claim is stalled waiting on the repair estimate.
+    workflow: missing_document
+    default_payload: {claim: "CLM-48213", document: repair estimate, days_stalled: 5}
+  - type: coverage_question
+    label: Coverage question flagged
+    description: A policyholder asked whether a rental car is covered (adjuster decides).
+    workflow: human_review
+    default_payload: {issue: "Jordan asked whether a rental car is covered while the car is in the shop. Adjuster to confirm rental reimbursement coverage.", policy: coverage_decision, assigned_role: Claims adjuster, customer_reply: "Coverage questions are answered by your adjuster — I've asked Kim Alvarez to confirm and I'll pass along her answer."}
+
+tools:
+  - name: get_entity_history
+    description: Read policy and claim notes
+    handler: mock.entity_history
+    system: Meridian policy admin (simulated)
+    scope: customer:read
+  - name: get_appointments
+    description: Find partner repair-shop estimate appointments
+    handler: mock.availability
+    system: Meridian repair network (simulated)
+    scope: schedule:read
+    data:
+      slots:
+        estimate:
+          - {day_offset: 1, time: "09:00", provider: "Northside Collision", location: "Northside Collision · 2.1 mi", distance_miles: 2.1}
+          - {day_offset: 1, time: "17:30", provider: "Precision Auto Body", location: "Precision Auto Body · 4.8 mi", distance_miles: 4.8}
+          - {day_offset: 2, time: "12:00", provider: "Northside Collision", location: "Northside Collision · 2.1 mi", distance_miles: 2.1}
+  - name: request_appointment
+    description: Book an estimate appointment
+    handler: mock.book
+    system: Meridian repair network (simulated)
+    scope: schedule:write
+    policy: requires_approval
+  - name: update_claim
+    description: Update the claim work queue
+    handler: mock.work_queue
+    system: Meridian claims (simulated)
+    scope: claims:write
+  - name: notify_party
+    description: Notify the adjuster
+    handler: mock.notify
+    system: Meridian claims messaging (simulated)
+    scope: notify:write
+
+workflows:
+  missing_document:
+    name: Missing claim document
+    objective: "Unblock claim {event.claim} by getting the {event.document}"
+    minutes_saved: 28
+    outcome_label: Claim unblocked
+    steps:
+      - key: review
+        name: Review claim notes
+        type: tool
+        tool: get_entity_history
+        args: {entity_id: "{entity.id}"}
+      - key: ask
+        name: Explain what's missing
+        type: customer_message
+        proactive: true
+        message: "Hi {customer.first_name} — your claim {event.claim} is waiting on a {event.document}. Do you already have one from a shop, or would you like me to book a free estimate at a partner shop near you?"
+        await_reply: true
+        suggestions: ["Please book an estimate for me.", "I already have one — I'll upload it."]
+        classify:
+          default: book
+          labels:
+            - {key: has_document, keywords: [have one, already, upload, attached, "i have"]}
+            - {key: book, keywords: [book, estimate, schedule, "set up", please]}
+      - key: has_doc
+        name: Send upload link
+        type: customer_message
+        when: {path: ctx.ask.label, equals: has_document}
+        message: "Perfect — you can upload it from the Meridian app under Claims → {event.claim} → Documents (simulated link). I'll let Kim know to watch for it."
+      - key: find_slots
+        name: Find partner shop openings
+        type: tool
+        tool: get_appointments
+        when: {path: ctx.ask.label, equals: book}
+        args: {service: estimate}
+      - key: approve_booking
+        name: Ask to approve a time
+        type: approval
+        when: {path: ctx.ask.label, equals: book}
+        requested_from: customer
+        action: "Book a repair estimate for claim {event.claim}"
+        message: "Here are the closest partner shops with openings — estimates are free and go straight to your adjuster. Which works?"
+        options: "{ctx.find_slots.options}"
+        on_reject:
+          message: "No problem — nothing booked. Upload an estimate whenever you have one and I'll pass it along."
+      - key: book
+        name: Book the estimate
+        type: tool
+        tool: request_appointment
+        when: {path: ctx.ask.label, equals: book}
+        requires_approval: approve_booking
+        args: {option: "{ctx.approve_booking.selected}", service_label: repair estimate}
+      - key: update_claim
+        name: Update the claim
+        type: tool
+        tool: update_claim
+        args: {item: "{event.claim}", status: awaiting_estimate, note: "Policyholder engaged by agent; next step {ctx.ask.label}"}
+      - key: notify
+        name: Notify the adjuster
+        type: tool
+        tool: notify_party
+        args: {recipient: "{entity.adjuster}", message: "Claim {event.claim}: policyholder responded ({ctx.ask.label}). {ctx.book.summary}"}
+      - key: confirm
+        name: Confirm with the policyholder
+        type: customer_message
+        when: {path: ctx.ask.label, equals: book}
+        message: "Booked — {ctx.book.appointment.provider}, {ctx.book.appointment.label}. They'll send the estimate directly to Kim and I'll update you when your claim moves forward."
+      - key: remember
+        name: Update claim memory
+        type: memory_update
+        memories:
+          - {type: claims, content: "Claim {event.claim}: estimate booked at {ctx.book.appointment.provider} {ctx.book.appointment.label}.", when: {path: ctx.ask.label, equals: book}}
+          - {type: claims, content: "Claim {event.claim}: policyholder will upload their own {event.document}.", when: {path: ctx.ask.label, equals: has_document}}
+        entity_updates:
+          outstanding_task: "Await {event.document} for {event.claim}"
+      - key: complete
+        name: Mark case completed
+        type: complete
+
+escalation:
+  - policy: coverage_decision
+    label: Coverage decision
+    action: require_specialist
+    assigned_role: Claims adjuster
+    keywords: [covered, coverage, "will you pay", deductible, deny, denied, "how much will", payout, settlement, lawyer, attorney]
+    customer_reply: "Coverage and payment decisions are made by your licensed adjuster, so I've sent your question to Kim Alvarez. I'll pass along her answer as soon as she replies."
+
+intents:
+  - {key: greeting, keywords: [hi, hello, hey], reply: "Hi {customer.first_name}! How can I help with your policy today?"}
+  - {key: thanks, keywords: [thank, thanks], reply: "Happy to help, {customer.first_name}."}
+  - {key: simulated, keywords: [real, simulated, demo, bot], reply: "I'm {agent_name}, an AI policy coordinator from {org_name}. Claims systems in this demo are simulated, and adjusters make every coverage decision."}
+  - {key: recall, keywords: [when, status, claim, renewal, policy, estimate, appointment], memory_query: true, reply: "Here's what I have: {memory}"}
+
+default_suggestions:
+  - "What's the status of my claim?"
+  - "When does my policy renew?"
+  - "Thanks!"
+
+metrics:
+  labor_rate_per_hour: 46
+  agent_cost_per_case: 0.4
+  agent_cost_per_message: 0.004
+  appointment_value: 0
+  labels: {appointments: Estimates booked by agents}
+
+scenarios:
+  - id: ins_missing_doc
+    name: "A · Missing claim document"
+    customer_id: cus_jordan
+    event_type: claim_document_missing
+    summary: The agent unblocks a stalled auto claim by booking a partner-shop estimate with approval.
+    talk_track:
+      - Fire "Claim document missing"; reply "Please book an estimate for me."
+      - Approve the closest shop; the adjuster and claim queue are updated.
+  - id: ins_coverage
+    name: "B · Coverage question"
+    customer_id: cus_jordan
+    event_type: coverage_question
+    summary: Coverage questions always route to a licensed adjuster.
+    talk_track:
+      - Ask "Is a rental car covered?" in chat, or fire the event; resolve as the adjuster.
+
+fixtures:
+  organizations:
+    - id: org_meridian
+      name: Meridian Mutual
+      branding: {accent: "#4B3F8F", accent_soft: "#ECEAF6", logo_initials: M, agent_name: Morgan, tagline: Coverage that checks in, phone: (555) 040-1100}
+      configuration: {quiet_hours: {start: 21, end: 8}, max_proactive_per_day: 3, timezone: America/Chicago}
+      users:
+        - {id: usr_meridian_admin, name: Leah Grant, role: admin, title: VP, policyholder experience}
+        - {id: usr_meridian_adjuster, name: Kim Alvarez, role: operator, title: Claims adjuster}
+      customers:
+        - id: cus_jordan
+          name: Jordan Blake
+          first_name: Jordan
+          consent_status: opted_in
+          contact_preferences: {channel: sms, preferred_times: any}
+          entities:
+            - id: ent_jordan_auto
+              type: policy
+              attributes: {name: "Auto policy · 2021 Subaru Outback", policy_number: "AUT-2209-7714", coverage: "Collision, comprehensive, liability; $500 deductible", open_claim: "CLM-48213 · rear bumper (parking lot)", adjuster: Kim Alvarez, renewal_date: "March 3", outstanding_task: "Repair estimate missing for CLM-48213", next_appointment: None scheduled}
+          memories:
+            - {type: claims, entity: ent_jordan_auto, days_ago: 9, confidence: 1.0, source: "Meridian claims (simulated)", content: "Claim CLM-48213 opened 9 days ago for rear-bumper damage in a parking lot; photos received; repair estimate outstanding."}
+            - {type: policy_details, entity: ent_jordan_auto, days_ago: 300, confidence: 1.0, source: "Meridian policy admin (simulated)", content: "Auto policy AUT-2209-7714 renews March 3; $500 collision deductible."}
+            - {type: customer_preferences, days_ago: 40, confidence: 0.85, source: "Conversation with Jordan", content: "Jordan prefers quick texts over phone calls."}
+          history: []
+      history:
+        days: 30
+        cases: 66
+        mix: {missing_document: 1.0}
+        completion_rate: 0.8
+        escalation_rate: 0.18
+        response_rate: 0.74
+        appointment_rate: 0.45
+        active_agents: 5210

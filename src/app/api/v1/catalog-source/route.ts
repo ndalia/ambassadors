@@ -1,8 +1,0 @@
-import { AppError, handle } from '../../../../server/http';
-import { assertOperationalStaffRequest } from '../../../../server/runtime';
-import { getZapierCatalogSource } from '../../../../server/integrations/zapier-catalog-updates';
-export const GET = (request: Request) => handle(request, principal => {
-  assertOperationalStaffRequest(request);
-  if (new URL(request.url).search) throw new AppError('INVALID_INPUT', 'The catalog source accepts no query parameters.');
-  return getZapierCatalogSource(principal);
-}, { role: 'staff' });

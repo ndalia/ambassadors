@@ -1,100 +1,53 @@
 name: CI
-
 on:
   pull_request:
   push:
     branches: [main]
 
-permissions:
-  contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  verify:
+  backend:
     runs-on: ubuntu-latest
-    timeout-minutes: 65
-    env:
-      AMBASSADORS_TEST_POSTGRES_IMAGE: postgres:17@sha256:3b0cda93be7c8dba2ed484d19393d93845dc3dafb88973e248ba8e6d99d784e1
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ambassadors
+          POSTGRES_PASSWORD: ambassadors
+          POSTGRES_DB: ambassadors
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U ambassadors" --health-interval 3s --health-retries 20
+    strategy:
+      matrix:
+        db: [sqlite, postgres]
     steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          persist-credentials: false
-      - name: Set up Node.js 24
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - name: Install dependencies
-        run: npm ci
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Test
-        run: npm test -- --reporter=default --reporter=json --outputFile=output/release/unit-tests.json
-      - name: Prepare disposable PostgreSQL fixture roles
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y postgresql-client
-          # Host networking preserves the loopback server identity required by SQL safety guards.
-          docker run --detach --name ambassadors-integration-db --network host -e POSTGRES_USER=runner -e POSTGRES_DB=postgres -e POSTGRES_HOST_AUTH_METHOD=trust "$AMBASSADORS_TEST_POSTGRES_IMAGE" -p 54329 -c listen_addresses=127.0.0.1
-          for attempt in $(seq 1 30); do
-            if pg_isready -h 127.0.0.1 -p 54329 -U runner -d postgres; then break; fi
-            sleep 1
-          done
-          psql -X -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54329 -U runner -d postgres -c 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;'
-      - name: Required provider-free database integration gates
-        run: npm run test:integration
-      - name: Synthetic database capacity smoke (not production acceptance)
-        run: node scripts/benchmark-capacity.mjs --confirm-disposable-db=ambassadors_capacity_test --duration-seconds=30 --concurrency=50 > output/release/capacity-summary.json 2> output/release/capacity.log
-      - name: Build
-        run: npm run build
-      - name: Provider-free HTTP and recovery rehearsal
+          python-version: "3.12"
+      - run: pip install -r backend/requirements-dev.txt
+      - name: Tests (SQLite)
+        if: matrix.db == 'sqlite'
+        working-directory: backend
+        run: python -m pytest -q
+      - name: Tests (PostgreSQL)
+        if: matrix.db == 'postgres'
+        working-directory: backend
         env:
-          POSTGREST_URL: https://github.com/PostgREST/postgrest/releases/download/v16.5/postgrest-v16.5-linux-static-x86-64.tar.xz
-          POSTGREST_SHA256: 5099e7ada38f9f6846cd87c14c5f158b7c165f1e9959665ad412e61f4dceba95
-        run: |
-          sudo install -d -m 0755 /etc/apt/keyrings
-          curl --fail --silent --show-error --location https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor | sudo tee /etc/apt/keyrings/postgresql.gpg >/dev/null
-          printf 'deb [signed-by=/etc/apt/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt %s-pgdg main\n' "$(. /etc/os-release && printf '%s' "$VERSION_CODENAME")" | sudo tee /etc/apt/sources.list.d/postgresql.list >/dev/null
-          sudo apt-get update -qq
-          sudo apt-get install -y postgresql-17 postgresql-client-17
-          archive="$RUNNER_TEMP/postgrest-v16.5-linux-static-x86-64.tar.xz"
-          curl --fail --silent --show-error --location --retry 3 --output "$archive" "$POSTGREST_URL"
-          printf '%s  %s\n' "$POSTGREST_SHA256" "$archive" | sha256sum --check --status
-          install_dir="$RUNNER_TEMP/postgrest-v16.5"
-          mkdir -p "$install_dir"
-          tar -xJf "$archive" -C "$install_dir"
-          chmod 0755 "$install_dir/postgrest"
-          export AMBASSADORS_POSTGREST_BIN="$install_dir/postgrest"
-          export AMBASSADORS_POSTGRES_BIN_DIR=/usr/lib/postgresql/17/bin
-          node scripts/verify-roadmap-http.mjs --restart-drill --capacity-seconds=15
-          node scripts/verify-roadmap-interruption.mjs > output/release/interruption.json
-      - name: Full provider-free mixed HTTP capacity component run
-        if: contains(github.event.pull_request.labels.*.name, 'capacity-acceptance')
-        env:
-          AMBASSADORS_POSTGREST_BIN: ${{ runner.temp }}/postgrest-v16.5/postgrest
-          AMBASSADORS_POSTGRES_BIN_DIR: /usr/lib/postgresql/17/bin
-        run: node scripts/verify-roadmap-http.mjs --restart-drill --capacity-seconds=1800
-      - name: Associate source, migrations, checks and build
-        run: npm run release:manifest
-      - name: Retain release evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+          TEST_DATABASE_URL: postgresql+psycopg://ambassadors:ambassadors@localhost:5432/ambassadors
+        run: python -m pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          name: release-evidence-${{ github.sha }}
-          path: |
-            output/release/
-            output/capacity/
-            output/hosted-compatibility/
-            output/hosted-telegram/
-            output/relationship-agent/
-            output/relationship-planner/
-            output/relationship-knowledge/
-            output/relationship-execution/
-          retention-days: 30
-      - name: Remove disposable PostgreSQL instance
-        if: always()
-        run: docker rm --force ambassadors-integration-db || true
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run typecheck
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend

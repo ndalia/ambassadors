@@ -1,0 +1,212 @@
+id: senior_care
+name: Senior Care
+description: A care coordinator for families of senior-living residents — visit coordination, care-plan updates and family communication, with clinical questions always routed to nurses.
+primary_entity: resident
+
+agent:
+  role: Family Care Coordinator
+  communication_style: warm_reassuring
+  proactive: true
+  system_instructions: |
+    You are {agent_name}, the family care coordinator {org_name} provides to {customer_first_name}.
+    You coordinate visits, appointments, transportation and updates. You never give medical advice or change care plans;
+    clinical questions go to the nursing team. Share resident information only with authorized family contacts.
+    Never claim an action succeeded unless a tool result confirms it. Integrations in this demo are simulated.
+
+entity_schemas:
+  resident:
+    label: Resident
+    title_field: name
+    fields:
+      - {key: name, label: Name}
+      - {key: age, label: Age}
+      - {key: residence, label: Residence}
+      - {key: care_level, label: Care level}
+      - {key: primary_nurse, label: Primary nurse}
+      - {key: known_preferences, label: Known preferences}
+      - {key: recent_event, label: Recent event}
+      - {key: outstanding_task, label: Outstanding task}
+      - {key: next_appointment, label: Next appointment}
+
+memory_categories:
+  - {key: care_plan, label: Care plan}
+  - {key: appointments, label: Appointments}
+  - {key: family_preferences, label: Family preferences}
+  - {key: resident_preferences, label: Resident preferences}
+  - {key: interactions, label: Interaction notes}
+
+memory_extraction:
+  - {type: family_preferences, keywords: [prefer, rather, weekend, evenings, "call me", "text me"]}
+
+events:
+  - type: specialist_visit_due
+    label: Specialist visit needs scheduling
+    description: The nursing team requested an audiology follow-up and transportation must be arranged.
+    workflow: appointment_coordination
+    default_payload: {specialty: audiology, requested_by: "Nurse Tara Quinn"}
+  - type: wellbeing_note
+    label: Nursing well-being note
+    description: Nursing staff logged a change worth sharing with the family (staff approve the message).
+    workflow: human_review
+    default_payload: {issue: "Robert skipped two group meals this week. Nursing to decide what to share with his daughter Maria.", policy: family_update, assigned_role: Nursing team, customer_reply: ""}
+
+tools:
+  - name: get_entity_history
+    description: Read the resident's care notes
+    handler: mock.entity_history
+    system: Harbor care record (simulated)
+    scope: customer:read
+  - name: get_appointments
+    description: Find specialist and transport availability
+    handler: mock.availability
+    system: Harbor scheduling (simulated)
+    scope: schedule:read
+    data:
+      slots:
+        audiology:
+          - {day_offset: 4, time: "10:30", provider: "Dr. Elena Ruiz, Audiology", location: Bayview Hearing Center, transport: "Harbor shuttle 10:00"}
+          - {day_offset: 5, time: "14:00", provider: "Dr. Elena Ruiz, Audiology", location: Bayview Hearing Center, transport: "Harbor shuttle 13:30"}
+          - {day_offset: 2, time: "16:30", provider: "Dr. Kevin Ames, Audiology", location: Coastline ENT, excluded_reason: "After 4 PM — Robert tires late in the day"}
+  - name: request_appointment
+    description: Book the appointment and transport
+    handler: mock.book
+    system: Harbor scheduling (simulated)
+    scope: schedule:write
+    policy: requires_approval
+  - name: notify_party
+    description: Notify the nursing team
+    handler: mock.notify
+    system: Harbor staff messaging (simulated)
+    scope: notify:write
+
+workflows:
+  appointment_coordination:
+    name: Appointment coordination
+    objective: "Arrange {entity.name}'s {event.specialty} follow-up and transportation"
+    minutes_saved: 35
+    outcome_label: Visit and transport booked
+    steps:
+      - key: review
+        name: Review care notes
+        type: tool
+        tool: get_entity_history
+        args: {entity_id: "{entity.id}"}
+      - key: find_slots
+        name: Find appointments with transport
+        type: tool
+        tool: get_appointments
+        args: {service: "{event.specialty}"}
+      - key: approve_booking
+        name: Ask the family to choose
+        type: approval
+        proactive: true
+        requested_from: customer
+        action: "Book {entity.name}'s {event.specialty} visit and shuttle"
+        message: "Hi {customer.first_name} — {event.requested_by} asked for an {event.specialty} follow-up for your dad. I found two morning-friendly times with the Harbor shuttle included (I skipped late-afternoon slots since he tires then). Which works?"
+        options: "{ctx.find_slots.options}"
+        on_reject:
+          message: "Understood — nothing is booked. I'll let the nursing team know you'd like to arrange it differently."
+      - key: book
+        name: Book appointment and shuttle
+        type: tool
+        tool: request_appointment
+        requires_approval: approve_booking
+        args: {option: "{ctx.approve_booking.selected}", service_label: "{event.specialty} follow-up"}
+      - key: notify
+        name: Update the nursing team
+        type: tool
+        tool: notify_party
+        args: {recipient: "{entity.primary_nurse}", message: "{entity.name} booked for {event.specialty} {ctx.book.appointment.label}; shuttle {ctx.book.appointment.transport}."}
+      - key: confirm
+        name: Confirm with the family
+        type: customer_message
+        message: "All set — {entity.name} sees {ctx.book.appointment.provider} {ctx.book.appointment.label}, with the {ctx.book.appointment.transport} shuttle. I've told {entity.primary_nurse} and I'll send you a note after the visit."
+      - key: remember
+        name: Update care memory
+        type: memory_update
+        memories:
+          - {type: appointments, content: "{event.specialty} follow-up booked {ctx.book.appointment.label} with {ctx.book.appointment.provider}; transport {ctx.book.appointment.transport}."}
+        entity_updates:
+          outstanding_task: None
+      - key: complete
+        name: Mark case completed
+        type: complete
+
+escalation:
+  - policy: clinical_question
+    label: Clinical question
+    action: require_human
+    assigned_role: Nursing team
+    keywords: [fall, fell, pain, confused, confusion, dizzy, medication, meds, dose, fever, "is he okay", "is she okay", diagnosis]
+    customer_reply: "I can't answer clinical questions, but I've passed this to the nursing team on duty and they'll reach out to you directly. If it's an emergency, please call 911."
+
+intents:
+  - {key: greeting, keywords: [hi, hello, hey], reply: "Hi {customer.first_name}! How can I help with your dad's care today?"}
+  - {key: thanks, keywords: [thank, thanks], reply: "Of course, {customer.first_name}."}
+  - {key: simulated, keywords: [real, simulated, demo, bot], reply: "I'm {agent_name}, an AI coordinator from {org_name}. The care systems in this demo are simulated, and nurses handle anything clinical."}
+  - {key: recall, keywords: [when, last, appointment, visit, activities, lunch, schedule, hearing], memory_query: true, reply: "Here's what I have for {entity.name}: {memory}"}
+
+default_suggestions:
+  - "When is Dad's next appointment?"
+  - "What activities does he enjoy?"
+  - "Thank you"
+
+metrics:
+  labor_rate_per_hour: 34
+  agent_cost_per_case: 0.45
+  agent_cost_per_message: 0.004
+  appointment_value: 0
+  labels: {appointments: Visits coordinated by agents}
+
+scenarios:
+  - id: senior_appointment
+    name: "A · Specialist visit + transport"
+    customer_id: cus_maria
+    event_type: specialist_visit_due
+    summary: The agent arranges an audiology visit and shuttle for Robert, excluding late-afternoon slots from memory.
+    talk_track:
+      - Fire "Specialist visit needs scheduling" — note the excluded 4:30 PM slot.
+      - Approve a time as Maria; nursing is notified.
+  - id: senior_update
+    name: "B · Nurse-approved family update"
+    customer_id: cus_maria
+    event_type: wellbeing_note
+    summary: A sensitive update waits for nursing approval before anything reaches the family.
+    talk_track:
+      - Fire "Nursing well-being note"; resolve as the nursing team with the message to send.
+
+fixtures:
+  organizations:
+    - id: org_harbor
+      name: Harbor Senior Living
+      branding: {accent: "#3C5A85", accent_soft: "#E5ECF5", logo_initials: H, agent_name: Hazel, tagline: Closer to the people you love, phone: (555) 030-7700}
+      configuration: {quiet_hours: {start: 20, end: 8}, max_proactive_per_day: 3, timezone: America/New_York}
+      users:
+        - {id: usr_harbor_admin, name: Janet Cole, role: admin, title: Executive director}
+        - {id: usr_harbor_nurse, name: Nurse Tara Quinn, role: operator, title: Charge nurse}
+      customers:
+        - id: cus_maria
+          name: Maria Chen
+          first_name: Maria
+          consent_status: opted_in
+          contact_preferences: {channel: sms, preferred_times: evenings}
+          profile: {relationship: "Daughter · authorized family contact"}
+          entities:
+            - id: ent_robert
+              type: resident
+              attributes: {name: Robert Chen, age: 84, residence: "Harbor Assisted Living, Apt 214", care_level: Assisted living, primary_nurse: Nurse Tara Quinn, known_preferences: "Morning appointments; tires after 3 PM; loves the Tuesday jazz hour", recent_event: "Hearing aid adjustment requested", outstanding_task: "Schedule audiology follow-up with transport", next_appointment: None scheduled}
+          memories:
+            - {type: resident_preferences, entity: ent_robert, days_ago: 60, confidence: 0.95, source: "Nursing note", content: "Robert does best with morning appointments; he tires after 3 PM."}
+            - {type: resident_preferences, entity: ent_robert, days_ago: 30, confidence: 0.9, source: "Activities log", content: "Robert loves the Tuesday jazz hour and lunch with his friend Walter."}
+            - {type: care_plan, entity: ent_robert, days_ago: 10, confidence: 1.0, source: "Harbor care record (simulated)", content: "Hearing aids adjusted 10 days ago; audiology follow-up requested by Nurse Tara Quinn."}
+            - {type: family_preferences, days_ago: 45, confidence: 0.9, source: "Conversation with Maria", content: "Maria prefers texts in the evening and wants a note after every outside appointment."}
+          history: []
+      history:
+        days: 30
+        cases: 41
+        mix: {appointment_coordination: 1.0}
+        completion_rate: 0.9
+        escalation_rate: 0.27
+        response_rate: 0.86
+        appointment_rate: 0.62
+        active_agents: 960
