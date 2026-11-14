@@ -229,7 +229,7 @@ class AuditEvent(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("aud"))
     organization_id: Mapped[str] = mapped_column(String(64), index=True)
     case_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
-    actor: Mapped[str] = mapped_column(String(100))
+    actor: Mapped[str] = mapped_column(String(255))
     action: Mapped[str] = mapped_column(String(100))
     resource: Mapped[str] = mapped_column(String(200))
     timestamp: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
