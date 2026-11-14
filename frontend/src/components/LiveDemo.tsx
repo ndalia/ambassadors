@@ -4,10 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, fmtDay, fmtTime, post, STATUS_LABEL } from "@/lib/api";
 import type { Ctx } from "./DemoApp";
 import Inspector from "./Inspector";
+import { BrandMark } from "./ProspectBranding";
 
 export default function LiveDemo({ ctx, goOperator }: { ctx: Ctx; goOperator: () => void }) {
   const { org, config, adminToken, customerId, customerToken, toast } = ctx;
-  const [snap, setSnap] = useState<any>(null);
+  const [rawSnap, setSnap] = useState<any>(null);
+  const snap = ctx.present(rawSnap);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [scenarioId, setScenarioId] = useState<string>("");
@@ -187,9 +189,7 @@ export default function LiveDemo({ ctx, goOperator }: { ctx: Ctx; goOperator: ()
         <div className="phone">
           <div className="phone-in">
             <div className="phone-head">
-              <div className="avatar" style={{ background: org.branding.accent }}>
-                {org.branding.logo_initials}
-              </div>
+              <BrandMark org={org} />
               <div className="who">
                 <b>{agentName && org.name.toLowerCase().startsWith(agentName.toLowerCase()) ? org.name : `${agentName} · ${org.name}`}</b>
                 <span>{config?.agent?.role} for {snap?.customer?.name || "…"}</span>

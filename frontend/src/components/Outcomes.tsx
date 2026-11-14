@@ -6,7 +6,8 @@ import type { Ctx } from "./DemoApp";
 
 export default function Outcomes({ ctx }: { ctx: Ctx }) {
   const [m, setM] = useState<any>(null);
-  const [activity, setActivity] = useState<any[]>([]);
+  const [rawActivity, setActivity] = useState<any[]>([]);
+  const activity = ctx.present(rawActivity);
   useEffect(() => {
     const load = () => {
       api(`/api/orgs/${ctx.org.id}/metrics`, ctx.adminToken).then(setM).catch(() => {});
