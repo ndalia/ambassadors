@@ -116,11 +116,11 @@ workflows:
         name: Update the nursing team
         type: tool
         tool: notify_party
-        args: {recipient: "{entity.primary_nurse}", message: "{entity.name} booked for {event.specialty} {ctx.book.appointment.label}; shuttle {ctx.book.appointment.transport}."}
+        args: {recipient: "{entity.primary_nurse}", message: "{entity.name} booked for {event.specialty} {ctx.book.appointment.label}; transport: {ctx.book.appointment.transport}."}
       - key: confirm
         name: Confirm with the family
         type: customer_message
-        message: "All set — {entity.name} sees {ctx.book.appointment.provider} {ctx.book.appointment.label}, with the {ctx.book.appointment.transport} shuttle. I've told {entity.primary_nurse} and I'll send you a note after the visit."
+        message: "All set — {entity.name} sees {ctx.book.appointment.provider} {ctx.book.appointment.label}, with the {ctx.book.appointment.transport} pickup. I've told {entity.primary_nurse} and I'll send you a note after the visit."
       - key: remember
         name: Update care memory
         type: memory_update

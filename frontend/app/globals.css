@@ -70,7 +70,7 @@ a { color: inherit; }
 .grid-live { display: grid; grid-template-columns: 300px 400px minmax(380px, 1fr); gap: 18px; align-items: start; }
 @media (max-width: 1250px) { .grid-live { grid-template-columns: 280px 380px 1fr; } }
 @media (max-width: 1080px) { .grid-live { grid-template-columns: 250px minmax(0, 1fr); } .grid-live > :nth-child(3) { grid-column: 1 / -1; } }
-@media (max-width: 720px) { .grid-live { grid-template-columns: 1fr; } }
+@media (max-width: 720px) { .grid-live, .grid-op, .grid-2 { grid-template-columns: minmax(0, 1fr); } .grid-live > *, .grid-op > *, .grid-2 > * { min-width: 0; } .phone { width: 100%; max-width: 100%; position: static; } }
 
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .card-h { padding: 12px 14px; border-bottom: 1px solid var(--line-2); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
