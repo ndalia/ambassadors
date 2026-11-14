@@ -138,10 +138,10 @@ export default function Inspector({ ctx, snap, reload }: { ctx: Ctx; snap: any; 
               </div>
             )}
             <div className="row" style={{ gap: 6 }}>
-              <select className="btn small" value={newType} onChange={(e) => setNewType(e.target.value)}>
+              <select className="btn small" style={{ maxWidth: "40%", minWidth: 0 }} value={newType} onChange={(e) => setNewType(e.target.value)}>
                 {(ctx.config?.memory_categories || []).map((c: any) => <option key={c.key} value={c.key}>{c.label}</option>)}
               </select>
-              <input className="btn" style={{ flex: 1, textAlign: "left", fontWeight: 400 }} placeholder="Add a fact the agent should know" value={newFact} onChange={(e) => setNewFact(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addMemory()} />
+              <input className="btn" style={{ flex: 1, minWidth: 0, textAlign: "left", fontWeight: 400 }} placeholder="Add a fact the agent should know" value={newFact} onChange={(e) => setNewFact(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addMemory()} />
               <button className="btn small" onClick={addMemory}>Add</button>
             </div>
             <div className="eyebrow">Long-term memory · {snap?.memories?.length || 0} facts, scoped to {snap?.customer?.name}</div>
