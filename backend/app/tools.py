@@ -5,7 +5,7 @@ A live implementation can be registered under the same handler name without touc
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -82,6 +82,8 @@ def _availability(ctx: ToolContext, args: dict, tool: ToolDef) -> dict:
         option = {
             "id": f"{service}-{i + 1}",
             "label": label,
+            "when_text": clock.slot_phrases(when, int(slot.get("day_offset", 0)))[0],
+            "when_short": clock.slot_phrases(when, int(slot.get("day_offset", 0)))[1],
             "starts_at": when.isoformat(),
             **{k: v for k, v in slot.items() if k not in {"day_offset", "time"}},
         }
@@ -135,7 +137,9 @@ def _book(ctx: ToolContext, args: dict, tool: ToolDef) -> dict:
     ctx.db.add(record)
     if ctx.entity is not None:
         attrs = dict(ctx.entity.structured_attributes)
-        attrs["next_appointment"] = f"{service_label.capitalize()} · {option['label']} · {option.get('provider', '')}".strip(" ·")
+        starts = option.get("starts_at")
+        when_txt = datetime.fromisoformat(starts).strftime("on %a, %b %-d at %-I:%M %p") if starts else option["label"]
+        attrs["next_appointment"] = f"{service_label.capitalize()} {when_txt}" + (f" with {option['provider']}" if option.get("provider") else "")
         ctx.entity.structured_attributes = attrs
     memory.add(
         ctx.db,

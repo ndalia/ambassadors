@@ -33,21 +33,25 @@ button { cursor: pointer; }
 a { color: inherit; }
 
 .shell { min-height: 100vh; display: flex; flex-direction: column; }
-.topbar { display: flex; align-items: center; gap: 18px; padding: 12px 22px; background: var(--ink); color: #f4efe7; position: sticky; top: 0; z-index: 20; }
+.topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 22px; background: var(--ink); color: #f4efe7; position: sticky; top: 0; z-index: 20; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: -0.01em; font-size: 16px; }
 .brand img { width: 28px; height: 28px; border-radius: 7px; background: #f4efe7; padding: 3px; }
 .brand small { font-weight: 450; color: var(--gold); font-size: 12px; margin-left: 4px; letter-spacing: 0.04em; text-transform: uppercase; }
 .topbar .sel { display: flex; flex-direction: column; gap: 2px; }
 .topbar .sel label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #a9a497; }
-.topbar select { background: #2a3142; border: 1px solid #3a4256; color: #f4efe7; border-radius: 8px; padding: 5px 8px; min-width: 150px; }
+.topbar select { background: #2a3142; border: 1px solid #3a4256; color: #f4efe7; border-radius: 8px; padding: 5px 8px; min-width: 0; width: 100%; max-width: 190px; }
+.topbar .sel { min-width: 120px; flex: 0 1 170px; }
+.topbar .spacer { min-width: 0; }
+@media (max-width: 1360px) { .brand small { display: none; } }
+@media (max-width: 1180px) { .topbar .long { display: none; } }
 .topbar .spacer { flex: 1; }
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 550; white-space: nowrap; }
 .pill.dark { background: #2a3142; color: #e9e3d6; border: 1px solid #3a4256; }
 .pill.gold { background: rgba(200, 164, 109, 0.18); color: #e8cf9f; border: 1px solid rgba(200, 164, 109, 0.4); }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }
 
-.tabs { display: flex; gap: 4px; padding: 0 22px; background: var(--surface); border-bottom: 1px solid var(--line); }
-.tab { padding: 12px 14px; border: none; background: none; color: var(--ink-2); font-weight: 550; border-bottom: 2px solid transparent; display: flex; align-items: center; gap: 8px; }
+.tabs { display: flex; gap: 4px; overflow-x: auto; padding: 0 22px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.tab { white-space: nowrap; padding: 12px 14px; border: none; background: none; color: var(--ink-2); font-weight: 550; border-bottom: 2px solid transparent; display: flex; align-items: center; gap: 8px; }
 .tab.active { color: var(--ink); border-bottom-color: var(--bronze); }
 .badge { background: var(--bad); color: white; border-radius: 999px; font-size: 11px; padding: 0 7px; min-width: 18px; text-align: center; line-height: 18px; }
 
@@ -65,7 +69,8 @@ a { color: inherit; }
 .page { padding: 18px 22px 40px; flex: 1; }
 .grid-live { display: grid; grid-template-columns: 300px 400px minmax(380px, 1fr); gap: 18px; align-items: start; }
 @media (max-width: 1250px) { .grid-live { grid-template-columns: 280px 380px 1fr; } }
-@media (max-width: 1080px) { .grid-live { grid-template-columns: 1fr; } }
+@media (max-width: 1080px) { .grid-live { grid-template-columns: 250px minmax(0, 1fr); } .grid-live > :nth-child(3) { grid-column: 1 / -1; } }
+@media (max-width: 720px) { .grid-live { grid-template-columns: 1fr; } }
 
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .card-h { padding: 12px 14px; border-bottom: 1px solid var(--line-2); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -172,7 +177,9 @@ a { color: inherit; }
 .empty { text-align: center; color: var(--muted); padding: 34px 16px; }
 
 /* dashboard */
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.kpis { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1280px) { .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } .kpis > :nth-child(n + 5) { grid-column: span 1; } .kpis > :last-child { grid-column: span 1; } }
+@media (max-width: 700px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .kpi { padding: 14px; }
 .kpi .v { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; margin-top: 4px; }
 .kpi .s { font-size: 12px; color: var(--muted); }

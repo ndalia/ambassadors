@@ -65,19 +65,47 @@ def _extract_memories(db, vertical: Vertical, org, customer, entity, text) -> li
     return stored
 
 
-def _match_option(text: str, options: list[dict]) -> dict | None:
+WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+
+def _option_score(lowered: str, opt: dict, base) -> int:
+    score = 0
+    provider = str(opt.get("provider", "")).lower().split(",")[0]
+    for part in (provider.split()[-1:] if provider else []) + [str(opt.get("location", "")).lower()]:
+        if part and len(part) > 3 and part in lowered:
+            score += 3
+    starts = opt.get("starts_at")
+    if not starts:
+        return score
+    from datetime import datetime
+
+    when = datetime.fromisoformat(starts)
+    days = (when.date() - base.date()).days if base else None
+    weekday = WEEKDAYS[when.weekday()]
+    if (days == 0 and _has(lowered, "today")) or (days == 1 and _has(lowered, "tomorrow")) or _has(lowered, weekday) or _has(lowered, weekday[:3]):
+        score += 2
+    for m in re.finditer(r"(?<![\d:])(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?(?![\d:])", lowered):
+        hour, minute, ampm = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "")[:1]
+        if hour > 12 or (m.group(2) is None and not ampm and not re.search(rf"(at|@|around)\s*{m.group(0)}", lowered) and len(lowered.split()) > 3 and not re.search(r"\b(works|work|please|is fine|sounds)\b", lowered)):
+            continue
+        h24 = hour % 12 + (12 if ampm == "p" else 0)
+        if ampm:
+            hour_ok = when.hour == h24
+        else:
+            hour_ok = when.hour % 12 == hour % 12
+        if hour_ok and (m.group(2) is None or when.minute == minute):
+            score += 4
+    return score
+
+
+def _match_option(text: str, options: list[dict], base=None) -> dict | None:
     lowered = text.lower()
     for word, idx in ORDINALS.items():
         if _has(lowered, word) and idx < len(options):
             return options[idx]
-    for opt in options:
-        label = str(opt.get("label", "")).lower()
-        provider = str(opt.get("provider", "")).lower()
-        time_match = re.search(r"\d{1,2}:\d{2}", label)
-        if time_match and time_match.group(0) in lowered:
-            return opt
-        if provider and provider.split()[-1] in lowered:
-            return opt
+    scored = sorted(((_option_score(lowered, o, base), i) for i, o in enumerate(options)), reverse=True)
+    if scored and scored[0][0] >= 3 and (len(scored) == 1 or scored[0][0] > scored[1][0]):
+        return options[scored[0][1]]
     return None
 
 
@@ -110,7 +138,8 @@ def handle_customer_message(db: Session, customer: Customer, text: str, actor: s
                 ctx = dict(intervention.context or {})
                 ctx["customer_followups"] = [*ctx.get("customer_followups", []), text]
                 intervention.context = ctx
-            _reply(db, customer, reply_text, reasoning, case_id=case.id)
+            chips = ((intervention.context or {}).get("while_waiting") or {}).get("suggestions", []) if intervention else []
+            _reply(db, customer, reply_text, reasoning, case_id=case.id, suggestions=chips)
             return {"handled_by": "policy", "policy": rule.policy, "case_id": case.id}
         payload = {"issue": f"{customer.name} wrote: \"{text}\" — {rule.label.lower()} policy requires review.", "policy": rule.policy, "assigned_role": rule.assigned_role, "customer_reply": reply_text}
         new_case = engine.start_case(db, vertical=vertical, org=org, customer=customer, entity=entity, workflow_type="human_review", event_type=f"policy:{rule.policy}", payload=payload, actor="agent")
@@ -126,7 +155,7 @@ def handle_customer_message(db: Session, customer: Customer, text: str, actor: s
         approval = db.scalar(select(Approval).where(Approval.case_id == case.id, Approval.status == "pending"))
         if approval:
             options = approval.options or []
-            choice = _match_option(text, options)
+            choice = _match_option(text, options, clock.now(db))
             said_no = any(_has(lowered, w) for w in NO)
             said_yes = any(_has(lowered, w) for w in YES)
             if choice or (said_yes and not said_no and len(options) <= 1):
@@ -135,7 +164,7 @@ def handle_customer_message(db: Session, customer: Customer, text: str, actor: s
             if said_no and not said_yes:
                 engine.decide_approval(db, approval, approve=False, option_id=None, actor=customer.name)
                 return {"handled_by": "approval", "case_id": case.id}
-            _reply(db, customer, "Happy to — just tap the option you'd like above, or tell me which time works (for example \"the first one\").", {"intent": "clarify_approval", "summary": "A booking needs explicit approval; asked the customer to pick an option. Nothing was booked.", "memories_stored": stored}, case_id=case.id)
+            _reply(db, customer, "Happy to — which time works best? You can tap an option above or just tell me (for example \"tomorrow at 8\").", {"intent": "clarify_approval", "summary": "A booking needs explicit approval; asked the customer to pick an option. Nothing was booked.", "memories_stored": stored}, case_id=case.id)
             return {"handled_by": "clarify", "case_id": case.id}
 
     # Waiting on staff: acknowledge using the workflow's configured message.
@@ -162,7 +191,8 @@ def handle_customer_message(db: Session, customer: Customer, text: str, actor: s
             reasoning["summary"] = f"Recall question; retrieved {len(used)} relevant memories for {customer.name.split()[0]} only."
         else:
             reasoning["summary"] = f"Matched the '{intent.key}' intent."
-        _reply(db, customer, render(intent.reply, ns), reasoning)
+        direct = intent.memory_query and reasoning.get("memories_used") and reasoning["memories_used"][0].get("direct")
+        _reply(db, customer, ns["memory"] if direct else render(intent.reply, ns), reasoning)
         if intent.start_workflow:
             ev = next((e for e in vertical.events if e.workflow == intent.start_workflow), None)
             if ev:
@@ -198,6 +228,10 @@ def _recall(db, org, customer, entity, text) -> tuple[str, list[dict]]:
     attrs = entity.structured_attributes if entity else {}
     used: list[dict] = []
     parts: list[str] = []
+    asks_when = any(_has(lowered, w) for w in ["appointment", "recheck", "booked", "visit", "when is", "when's"])
+    booked = str(attrs.get("next_appointment") or "")
+    if entity and asks_when and booked and not booked.lower().startswith("none"):
+        return f"{attrs.get('name', 'Your')}'s next appointment: {booked}.", [{"source": "Entity record", "content": f"next_appointment: {booked}", "direct": True}]
     if entity and "next" in lowered and "appointment" in lowered:
         parts.append(f"next appointment — {attrs.get('next_appointment', 'none scheduled')}.")
         used.append({"source": "Entity record", "content": f"next_appointment: {attrs.get('next_appointment')}"})

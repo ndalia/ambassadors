@@ -384,7 +384,7 @@ def post_event(org_id: str, body: EventIn, user: DemoUser = Depends(current_user
     except KeyError:
         raise HTTPException(422, "unknown event type for this vertical")
     with engine.runner.lock:
-        result = fire_event(db, org=org, customer=customer, event_type=body.event_type, payload=body.payload, actor=user.name, override_quiet_hours=body.override_quiet_hours)
+        result = fire_event(db, org=org, customer=customer, event_type=body.event_type, payload=body.payload, actor=f"Demo console ({user.name})", override_quiet_hours=body.override_quiet_hours)
         db.commit()
     return dict(result)
 

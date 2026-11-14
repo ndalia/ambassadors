@@ -230,8 +230,8 @@ workflows:
         when: {path: ctx.check_in.label, equals: concern}
         policy: medical_concern
         assigned_role: Veterinary team
-        issue: "{customer.first_name} reports {entity.name} is \"{ctx.check_in.reply}\" — day {event.days_since} after {event.procedure}. Review and choose an administrative next step."
-        customer_message: "Thanks for letting me know. I'll share that with {entity.possessive} veterinary team so they can review it. Would you like me to help arrange a follow-up?"
+        issue: "Day-{event.days_since} check-in after {entity.possessive} {event.procedure}: {customer.first_name} replied \"{ctx.check_in.reply}\". Review and choose an administrative next step."
+        customer_message: "Thank you for telling me how {entity.name} is doing — I'm sorry {entity.pronoun}'s not fully comfortable yet. I've passed your exact words to {entity.possessive} veterinary team so a clinician can review them. Would you like me to line up a follow-up visit if they recommend one?"
         while_waiting:
           suggestions: ["Yes please, a follow-up would be great.", "Can you tell me what's wrong?"]
           acknowledge: "Will do — I've let the team know you'd like a follow-up. I'll come back with options as soon as they've reviewed {entity.possessive} notes."
@@ -263,7 +263,7 @@ workflows:
         when: {path: ctx.escalate.option, in: [recheck, urgent]}
         requested_from: customer
         action: "Book a {ctx.escalate.option_data.service_label} for {entity.name}"
-        message: "{entity.possessive_cap} veterinary team reviewed your update and recommends a {ctx.escalate.option_data.service_label}. I found these openings — the first one is the first appointment of the day, which tends to be calmer for {entity.name}. Which should I book?"
+        message: "{entity.possessive_cap} veterinary team reviewed your update and recommends a {ctx.escalate.option_data.service_label}.{ctx.escalate.note_sentence} I found these openings — the first is the first appointment of the day, which tends to be calmer for {entity.name}. Which should I book?"
         options: "{ctx.find_slots.options}"
         on_reject:
           message: "No problem — I haven't booked anything. If you'd like different times, just tell me what works and I'll ask the front desk."
@@ -279,7 +279,7 @@ workflows:
         type: tool
         tool: notify_party
         when: {path: ctx.escalate.option, in: [recheck, urgent]}
-        args: {recipient: "{entity.primary_veterinarian}", message: "{entity.name} booked for {ctx.book.appointment.label} following owner-reported discomfort after {event.procedure}."}
+        args: {recipient: "{entity.primary_veterinarian}", message: "{entity.name} booked {ctx.approve_booking.selected.when_text} following owner-reported discomfort after {event.procedure}."}
       - key: reminder
         name: Schedule appointment reminder
         type: tool
@@ -290,7 +290,7 @@ workflows:
         name: Confirm with the owner
         type: customer_message
         when: {path: ctx.escalate.option, in: [recheck, urgent]}
-        message: "You're all set — {entity.name} is booked for {ctx.book.appointment.label} with {ctx.book.appointment.provider}. I've let Dr. Patel know and I'll send you a reminder the evening before."
+        message: "You're all set — {entity.name} is booked {ctx.approve_booking.selected.when_text} with {ctx.approve_booking.selected.provider}. I've let Dr. Patel know and I'll send you a reminder the evening before."
       - key: remember_outcome
         name: Update care memory
         type: memory_update
@@ -303,6 +303,10 @@ workflows:
       - key: complete
         name: Mark case completed
         type: complete
+        outcomes:
+          - {when: {path: ctx.escalate.option, equals: recheck}, label: Recheck booked}
+          - {when: {path: ctx.escalate.option, equals: urgent}, label: Same-day visit booked}
+          - {when: {path: ctx.escalate.option, equals: monitor}, label: Home monitoring plan relayed}
 
   specialist_referral:
     name: Specialist referral
@@ -444,7 +448,7 @@ escalation:
     action: require_human
     assigned_role: Veterinary team
     keywords: [medication, meds, dose, dosage, prescription, refill, "pain medicine", "stop giving", "give him more", "give her more", "more of his", "more of her"]
-    customer_reply: "Medication questions need to go to {entity.possessive} veterinary team, so I've passed this to them and they'll reply directly. Please keep following the current instructions until you hear from them."
+    customer_reply: "Medication questions need to go to {entity.possessive} veterinary team, so I've passed this to them and I'll share their answer here as soon as they reply. Please keep following the current instructions until then."
   - policy: medical_concern
     label: Medical concern
     action: require_human
@@ -493,11 +497,11 @@ scenarios:
     event_type: post_visit_followup_due
     summary: Three days after Milo's dental procedure the agent checks in, recalls context, escalates a concern to the vet team and books a recheck once the owner approves.
     talk_track:
-      - Fire the "Post-visit follow-up due" event — the agent opens the conversation on its own.
+      - Click Start (same as firing the "Post-visit follow-up due" event) — the agent opens the conversation on its own.
       - "Reply as Sarah: \"He's eating but still seems uncomfortable.\""
       - The agent recalls the procedure and escalates to the veterinary team (Operator queue).
       - Resolve as Dr. Patel with "Book a recheck exam within 48 hours" and add a reusable learning.
-      - The agent asks Sarah to approve a time; approve the 8:00 AM slot.
+      - "The agent relays the vet's note and asks Sarah to pick a time; reply \"Tomorrow at 8 works for us\" or tap a slot."
       - Watch the booking, vet notification and reminder land; open the dashboard.
   - id: vet_referral
     name: "B · Specialist referral"
@@ -570,9 +574,9 @@ fixtures:
             - {type: owner_preferences, days_ago: 60, confidence: 0.85, source: "Conversation with Sarah", content: "Sarah prefers text messages and morning appointments."}
             - {type: appointments, entity: ent_milo, days_ago: 90, confidence: 1.0, source: "Willow PIMS (simulated)", content: "Annual wellness exam and DHPP/rabies boosters completed 90 days ago."}
           history:
-            - {sender: agent, days_ago: 6, content: "Hi Sarah — a reminder that Milo's dental procedure is Tuesday at 8:00 AM. No food after 10 PM the night before."}
+            - {sender: agent, days_ago: 6, content: "Hi Sarah — a reminder that Milo's dental procedure is in 3 days, at 8:00 AM. No food after 10 PM the night before."}
             - {sender: customer, days_ago: 6, content: "Thanks! We'll be there. He gets nervous so we'll bring his blanket."}
-            - {sender: agent, days_ago: 6, content: "Perfect — I've noted that Milo does best with his blanket and a quiet room. See you Tuesday!"}
+            - {sender: agent, days_ago: 6, content: "Perfect — I've noted that Milo does best with his blanket and a quiet room. See you then!"}
         - id: cus_daniel
           name: Daniel Ortiz
           first_name: Daniel

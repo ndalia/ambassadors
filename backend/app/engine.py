@@ -292,7 +292,7 @@ def _tool_step(db, case, row, step, ns, vertical, wf):
 def _customer_message_step(db, case, row, step, ns, vertical, wf):
     text = render(_extra(step, "message", ""), ns)
     kind = "proactive" if _extra(step, "proactive") else "text"
-    meta: dict[str, Any] = {"kind": kind, "step": row.key}
+    meta: dict[str, Any] = {"kind": kind, "step": row.key, "reasoning": {"intent": f"workflow:{row.key}", "summary": f"{wf.name} · step \"{row.name}\"" + (" (proactive outreach, consent and quiet hours checked)" if kind == "proactive" else "") + (" Waiting for the customer's reply." if _extra(step, "await_reply") else "")}}
     if _extra(step, "suggestions"):
         meta["suggestions"] = [render(s, ns) for s in _extra(step, "suggestions")]
     msg = post_message(db, case, "agent", text, **meta)
@@ -321,7 +321,11 @@ def _approval_step(db, case, row, step, ns, vertical, wf):
     db.flush()
     text = render(_extra(step, "message", action), ns)
     kind = "proactive" if _extra(step, "proactive") else "text"
-    post_message(db, case, "agent", text, kind=kind, step=row.key, approval={"id": approval.id, "action": action, "options": options, "status": "pending"})
+    suggestions = []
+    if len(options) > 1 and all(o.get("when_short") for o in options):
+        suggestions = [f"{options[0]['when_short'][0].upper()}{options[0]['when_short'][1:]} works for us", f"{options[1]['when_short'][0].upper()}{options[1]['when_short'][1:]} is better", "Not right now"]
+    reasoning = {"intent": f"approval:{row.key}", "summary": f"\"{action}\" is a consequential action, so it needs {_extra(step, 'requested_from', 'customer')} approval first. Offered {len(options)} option(s); nothing has been submitted yet."}
+    post_message(db, case, "agent", text, kind=kind, step=row.key, approval={"id": approval.id, "action": action, "options": options, "status": "pending"}, suggestions=suggestions, reasoning=reasoning)
     row.input = {"action": action, "options": options}
     row.output = {"approval_id": approval.id}
     audit.record(db, case.organization_id, "agent", "approval.requested", f"approval:{approval.id}", case_id=case.id, requested_action=action)
@@ -354,7 +358,7 @@ def _escalate(db, case, row, *, policy, assigned_role, issue, options, guidance=
     db.add(intervention)
     db.flush()
     if customer_message:
-        post_message(db, case, "agent", customer_message, kind="handoff", step=row.key, handoff={"intervention_id": intervention.id, "role": assigned_role, "status": "open"}, suggestions=(while_waiting or {}).get("suggestions", []))
+        post_message(db, case, "agent", customer_message, kind="handoff", step=row.key, handoff={"intervention_id": intervention.id, "role": assigned_role, "status": "open"}, suggestions=(while_waiting or {}).get("suggestions", []), reasoning={"intent": f"escalation:{policy}", "summary": f"Policy \"{policy.replace('_', ' ')}\" requires {assigned_role} review. The agent did not assess or advise; it routed the case to a human and will resume when they decide."})
     row.output = {"intervention_id": intervention.id}
     _set_outcome(case, escalated=True)
     audit.record(db, case.organization_id, "agent", "case.escalated", f"intervention:{intervention.id}", case_id=case.id, policy=policy)
@@ -417,7 +421,7 @@ def _memory_step(db, case, row, step, ns, vertical, wf):
                 attrs[key] = value
                 updates[key] = value
         entity.structured_attributes = attrs
-    _finish(db, row, {"memories": written, "entity_updates": updates, "summary": f"Stored {len(written)} memories, updated {len(updates)} fields"})
+    _finish(db, row, {"memories": written, "entity_updates": updates, "summary": f"Stored {len(written)} memor{'y' if len(written) == 1 else 'ies'}, updated {len(updates)} field{'' if len(updates) == 1 else 's'}"})
 
 
 def _schedule_step(db, case, row, step, ns, vertical, wf):
@@ -425,14 +429,19 @@ def _schedule_step(db, case, row, step, ns, vertical, wf):
 
 
 def _complete_step(db, case, row, step, ns, vertical, wf):
-    _finish(db, row, {"summary": wf.outcome_label})
-    _complete(db, case, wf)
+    label = wf.outcome_label
+    for rule in _extra(step, "outcomes", []) or []:
+        if condition_holds(rule.get("when"), ns):
+            label = render(rule["label"], ns)
+            break
+    _finish(db, row, {"summary": label})
+    _complete(db, case, wf, label)
 
 
-def _complete(db: Session, case: Case, wf: WorkflowDef) -> None:
+def _complete(db: Session, case: Case, wf: WorkflowDef, label: str | None = None) -> None:
     case.status = "completed"
     case.completed_at = clock.now(db)
-    _set_outcome(case, label=wf.outcome_label, success=True)
+    _set_outcome(case, label=label or wf.outcome_label, success=True)
     audit.record(db, case.organization_id, "agent", "case.completed", f"case:{case.id}", case_id=case.id)
 
 
@@ -516,7 +525,7 @@ def decide_approval(db: Session, approval: Approval, *, approve: bool, option_id
             meta = dict(msg.meta)
             meta["approval"] = {**meta["approval"], "status": approval.status, "selected": selected}
             msg.meta = meta
-    audit.record(db, case.organization_id, actor, f"approval.{approval.status}", f"approval:{approval.id}", case_id=case.id, option=(selected or {}).get("id"))
+    audit.record(db, case.organization_id, actor, f"approval.{approval.status}", f"approval:{approval.id}", case_id=case.id, option=(selected or {}).get("id"), selected=(selected or {}).get("label"), action_requested=approval.action)
     _set_ctx(case, row.key, {"status": approval.status, "selected": selected})
     _set_outcome(case, responded=True, approvals=(case.outcome or {}).get("approvals", 0) + 1)
     if approve:
@@ -569,7 +578,9 @@ def resolve_intervention(db: Session, intervention: HumanIntervention, *, option
             row.status = "skipped"
         _resume(db, case)
         return case
-    _set_ctx(case, row.key, {"option": option_key, "option_data": option, "resolution": intervention.resolution, "operator": operator_name})
+    note = (note or "").strip()
+    note_sentence = f" {operator_name}'s note: \"{note}\"" if note else ""
+    _set_ctx(case, row.key, {"option": option_key, "option_data": option, "resolution": intervention.resolution, "operator": operator_name, "note": note, "note_sentence": note_sentence})
     _finish(db, row, {**(row.output or {}), "resolution": intervention.resolution, "option": option_key, "summary": f"Resolved by {operator_name}: {option['label']}"})
     _resume(db, case)
     return case

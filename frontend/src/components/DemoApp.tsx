@@ -114,6 +114,7 @@ export default function DemoApp() {
   const chooseTab = (t: Tab) => {
     setTab(t);
     window.history.replaceState(null, "", `#${t}`);
+    window.scrollTo(0, 0);
   };
 
   const reset = async () => {
@@ -191,7 +192,7 @@ export default function DemoApp() {
         </div>
         <div className="spacer" />
         <span className="pill gold" title="All integrations are simulated; no messages leave this demo">
-          <span className="dot" /> {session.mode === "deterministic" ? "Deterministic demo mode" : `Live LLM · ${session.mode}`}
+          <span className="dot" /> {session.mode === "deterministic" ? <><span className="long">Deterministic </span>demo mode</> : `Live LLM · ${session.mode}`}
         </span>
         <span className="pill dark" title="Simulated demo clock (drives quiet hours and dates)">
           Demo clock · {fmtDay(session.simulated_time)} {fmtTime(session.simulated_time)}

@@ -78,3 +78,52 @@ def test_declining_approval_never_books(demo):
     demo.c.post(f"/api/approvals/{ap['id']}/decide", json={"approve": False}, headers=daniel)
     case = demo.snapshot("cus_daniel", admin)["focus_case"]
     assert not any(r["kind"] == "appointment" for r in case["external_records"])
+
+
+def test_free_form_slot_choice_relays_vet_note(demo):
+    admin = demo.user("veterinary", role="admin")
+    operator = demo.user("veterinary", role="operator")
+    sarah = demo.user("veterinary", customer_id=SARAH)
+    demo.c.post(f"/api/orgs/{ORG}/events", json={"customer_id": SARAH, "event_type": "post_visit_followup_due"}, headers=admin)
+    demo.c.post(f"/api/customers/{SARAH}/messages", json={"content": "He keeps pawing at his mouth and seems sore."}, headers=sarah)
+    demo.c.post(f"/api/customers/{SARAH}/messages", json={"content": "Can I give him more of his pain medicine?"}, headers=sarah)
+    snap = demo.snapshot(SARAH, admin)
+    assert snap["messages"][-1]["meta"]["suggestions"]
+    handoff = next(m for m in snap["messages"] if m["meta"].get("kind") == "handoff")
+    assert handoff["meta"]["reasoning"]["intent"].startswith("escalation:")
+    iv = next(i for i in snap["focus_case"]["interventions"] if i["status"] == "open")
+    demo.c.post(f"/api/interventions/{iv['id']}/resolve", json={"option": "recheck", "note": "No extra Carprofen, please.", "learning": ""}, headers=operator)
+    snap = demo.snapshot(SARAH, admin)
+    ask = snap["messages"][-1]
+    assert "No extra Carprofen" in ask["content"]
+    assert ask["meta"]["suggestions"][0].startswith("Tomorrow at 8")
+
+    out = demo.c.post(f"/api/customers/{SARAH}/messages", json={"content": "Tomorrow at 8 works, thanks"}, headers=sarah).json()
+    assert out["handled_by"] == "approval"
+    snap = demo.snapshot(SARAH, admin)
+    case = snap["focus_case"]
+    assert case["status"] == "completed"
+    assert case["outcome"]["label"] == "Recheck booked"
+    assert "booked tomorrow at 8:00 AM" in snap["messages"][-1]["content"]
+    demo.c.post(f"/api/customers/{SARAH}/messages", json={"content": "When is his recheck again?"}, headers=sarah)
+    assert demo.snapshot(SARAH, admin)["messages"][-1]["content"].startswith("Milo's next appointment: Recheck exam on")
+
+
+def test_slot_matching_variants():
+    from datetime import datetime
+
+    from app.agent import _match_option
+
+    base = datetime(2026, 11, 14, 10, 0)
+    opts = [
+        {"id": "a", "provider": "Dr. Priya Patel", "starts_at": "2026-11-15T08:00:00"},
+        {"id": "b", "provider": "Dr. Priya Patel", "starts_at": "2026-11-15T15:30:00"},
+        {"id": "c", "provider": "Dr. Sam Okafor", "starts_at": "2026-11-16T09:15:00"},
+    ]
+    pick = lambda t: (_match_option(t, opts, base) or {}).get("id")
+    assert pick("Tomorrow at 8 works, thanks") == "a"
+    assert pick("3:30 please") == "b"
+    assert pick("the 3:30pm one") == "b"
+    assert pick("Monday with Dr. Okafor") == "c"
+    assert pick("the second one") == "b"
+    assert pick("I have 2 dogs") is None

@@ -35,6 +35,13 @@ def set_time(db: Session, value: datetime) -> None:
     state.real_anchor = utcnow()
 
 
+def slot_phrases(when: datetime, day_offset: int) -> tuple[str, str]:
+    """Sentence forms of a slot: ('tomorrow at 8:00 AM', 'tomorrow at 8')."""
+    day = {0: "today", 1: "tomorrow"}.get(day_offset) or when.strftime("%a, %b %-d")
+    short_time = when.strftime("%-I") if when.minute == 0 else when.strftime("%-I:%M")
+    return f"{day} at {when.strftime('%-I:%M %p')}", f"{day} at {short_time}"
+
+
 def format_slot(base: datetime, day_offset: int, time: str) -> tuple[datetime, str]:
     hour, minute = (int(x) for x in time.split(":"))
     when = (base + timedelta(days=day_offset)).replace(hour=hour, minute=minute, second=0, microsecond=0)

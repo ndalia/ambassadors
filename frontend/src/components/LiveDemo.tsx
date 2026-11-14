@@ -190,7 +190,7 @@ export default function LiveDemo({ ctx, goOperator }: { ctx: Ctx; goOperator: ()
                 {org.branding.logo_initials}
               </div>
               <div className="who">
-                <b>{agentName} · {org.name}</b>
+                <b>{agentName && org.name.toLowerCase().startsWith(agentName.toLowerCase()) ? org.name : `${agentName} · ${org.name}`}</b>
                 <span>{config?.agent?.role} for {snap?.customer?.name || "…"}</span>
               </div>
               <span className="tag">{snap?.conversation?.channel?.toUpperCase() || "SMS"}</span>
