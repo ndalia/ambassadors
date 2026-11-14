@@ -54,6 +54,7 @@ events:
     label: Specialist referral overdue
     description: A referral issued by the clinic has not been scheduled.
     workflow: specialist_referral
+    once_per_entity: true
     default_payload: {specialty: cardiology, referred_days_ago: 14, reason: heart murmur found at the pre-dental exam}
   - type: vaccination_due
     label: Vaccination due
@@ -97,8 +98,8 @@ tools:
           - {provider: Dr. Sam Okafor, location: Willow Veterinary Clinic, day_offset: 0, time: "13:45", note: Same-day urgent slot}
           - {provider: Dr. Priya Patel, location: Willow Veterinary Clinic, day_offset: 0, time: "16:30"}
         vaccination:
-          - {provider: Lena Ruiz, RVT, location: Willow Veterinary Clinic, day_offset: 3, time: "10:00"}
-          - {provider: Lena Ruiz, RVT, location: Willow Veterinary Clinic, day_offset: 5, time: "17:15"}
+          - {provider: "Lena Ruiz, RVT", location: Willow Veterinary Clinic, day_offset: 3, time: "10:00"}
+          - {provider: "Lena Ruiz, RVT", location: Willow Veterinary Clinic, day_offset: 5, time: "17:15"}
           - {provider: Dr. Sam Okafor, location: Willow Veterinary Clinic, day_offset: 6, time: "11:30"}
   - name: request_appointment
     description: Book an appointment in a scheduling system. Requires the client's explicit approval.
@@ -137,6 +138,7 @@ tools:
           - Echocardiogram available on site
           - Within 25 miles of Sarah's home
           - Records package must include radiographs and auscultation note
+        required_documents: ["Pre-anesthetic exam & auscultation note", "Chest radiographs (2 views)"]
         summary: Board-certified cardiologist with echocardiography, within 25 miles; send radiographs and the auscultation note.
   - name: query_specialists
     description: Query partner specialist practices for availability.
@@ -151,10 +153,10 @@ tools:
     data:
       slots:
         cardiology:
-          - {provider: Dr. Hannah Lee, DACVIM (Cardiology), location: Valley Veterinary Cardiology, distance_miles: 6, day_offset: 6, time: "09:00"}
-          - {provider: Dr. Marcus Chen, DACVIM (Cardiology), location: Bay Area Animal Heart Center, distance_miles: 18, day_offset: 3, time: "14:00"}
-          - {provider: Dr. Ana Soto, DACVIM (Cardiology), location: Peninsula Specialty Vets, distance_miles: 11, day_offset: 9, time: "08:30"}
-          - {provider: Dr. Ravi Iyer, DVM, location: Coastal Pet Hospital, distance_miles: 31, day_offset: 2, time: "11:00", excluded_reason: Outside 25-mile radius; no echocardiography}
+          - {provider: "Dr. Hannah Lee, DACVIM (Cardiology)", location: Valley Veterinary Cardiology, distance_miles: 6, day_offset: 6, time: "09:00"}
+          - {provider: "Dr. Marcus Chen, DACVIM (Cardiology)", location: Bay Area Animal Heart Center, distance_miles: 18, day_offset: 3, time: "14:00"}
+          - {provider: "Dr. Ana Soto, DACVIM (Cardiology)", location: Peninsula Specialty Vets, distance_miles: 11, day_offset: 9, time: "08:30"}
+          - {provider: "Dr. Ravi Iyer, DVM", location: Coastal Pet Hospital, distance_miles: 31, day_offset: 2, time: "11:00", excluded_reason: Outside 25-mile radius; no echocardiography}
   - name: compare_options
     description: Rank appointment options against the referral requirements and the owner's preferences.
     handler: mock.rank
@@ -162,6 +164,15 @@ tools:
     scope: case:read
     input_schema: {options: array}
     output_schema: {options: array, recommended: object}
+  - name: request_specialist_appointment
+    description: Request an appointment at a partner specialist practice; the practice confirms asynchronously. Requires the client's explicit approval.
+    handler: mock.book
+    system: Specialist scheduling (simulated)
+    scope: schedule:write
+    policy: requires_approval
+    input_schema: {option: object, service_label: string}
+    output_schema: {appointment: object}
+    data: {status: requested}
   - name: submit_document
     description: Send a document package to an external organization. Requires authorization.
     handler: mock.submit
@@ -263,7 +274,7 @@ workflows:
         when: {path: ctx.escalate.option, in: [recheck, urgent]}
         requested_from: customer
         action: "Book a {ctx.escalate.option_data.service_label} for {entity.name}"
-        message: "{entity.possessive_cap} veterinary team reviewed your update and recommends a {ctx.escalate.option_data.service_label}.{ctx.escalate.note_sentence} I found these openings — the first is the first appointment of the day, which tends to be calmer for {entity.name}. Which should I book?"
+        message: "{entity.possessive_cap} veterinary team reviewed your update and recommends a {ctx.escalate.option_data.service_label}.{ctx.escalate.note_sentence} I found these openings.{ctx.find_slots.preference_note} Which should I book?"
         options: "{ctx.find_slots.options}"
         on_reject:
           message: "No problem — I haven't booked anything. If you'd like different times, just tell me what works and I'll ask the front desk."
@@ -295,7 +306,7 @@ workflows:
         name: Update care memory
         type: memory_update
         memories:
-          - {type: care_plans, content: "Post-procedure follow-up resolved: {ctx.escalate.resolution}", when: {path: ctx.escalate.option}}
+          - {type: care_plans, content: "Post-procedure follow-up decision by {ctx.escalate.operator}: {ctx.escalate.option_data.label}.", when: {path: ctx.escalate.option}}
           - {type: care_plans, content: "Recovery confirmed by owner on day {event.days_since} after {event.procedure}.", when: {path: ctx.check_in.label, equals: ok}}
         entity_updates:
           outstanding_task: "None — follow-up complete"
@@ -324,12 +335,15 @@ workflows:
         type: approval
         proactive: true
         requested_from: customer
-        action: "Retrieve {entity.name}'s records and share them with the chosen {event.specialty} specialist"
-        message: "Hi {customer.first_name} — Dr. Patel referred {entity.name} to a veterinary {event.specialty} specialist {event.referred_days_ago} days ago to follow up on the {event.reason}, and it hasn't been scheduled yet. I can take care of it for you. First, may I retrieve {entity.possessive} records from Willow and share them with the specialist you choose?"
+        action: "Retrieve {entity.name}'s records and share the required ones (auscultation note, chest radiographs) with the chosen {event.specialty} specialist"
+        message: "Hi {customer.first_name} — Dr. Patel referred {entity.name} to a veterinary {event.specialty} specialist {event.referred_days_ago} days ago to follow up on the {event.reason}, and it hasn't been scheduled yet. I can take care of it for you. First, may I retrieve {entity.possessive} records from Willow and share the ones the specialist needs (the auscultation note and chest radiographs) with the practice you choose?"
         options:
           - {id: authorize, label: "Yes, share the records"}
         on_reject:
-          message: "Understood — I won't share any records. I've let the clinic know the referral is still open in case you'd like to arrange it yourself."
+          tool: notify_party
+          args: {recipient: "{entity.primary_veterinarian}", message: "{customer.first_name} declined records sharing for {entity.possessive} {event.specialty} referral; the referral is still open."}
+          message: "Understood — I won't share any records. I've let Dr. Patel's team know the referral is still open in case you'd like to arrange it yourself."
+          failure_message: "Understood — I won't share any records. The referral stays open; just message me if you change your mind."
       - key: retrieve_records
         name: Retrieve authorized medical records
         type: tool
@@ -355,14 +369,14 @@ workflows:
         type: approval
         requested_from: customer
         action: "Book {entity.name}'s {event.specialty} consultation"
-        message: "Thanks! I checked four practices — three meet the referral requirements (board-certified, echocardiogram on site, within 25 miles). Here are the options; I'd suggest {ctx.compare.recommended.provider} at {ctx.compare.recommended.location}, the closest. Which should I book?"
+        message: "Thanks! I checked four practices — three meet the referral requirements (board-certified, echocardiogram on site, within 25 miles); I ruled out {ctx.query_specialists.excluded_summary}. I'd suggest {ctx.compare.recommended.provider} at {ctx.compare.recommended.location}, the closest. Which should I request?"
         options: "{ctx.compare.options}"
         on_reject:
           message: "No problem — nothing is booked. I'll keep the referral open and check back with you next week."
       - key: book
-        name: Book the specialist
+        name: Request the specialist appointment
         type: tool
-        tool: request_appointment
+        tool: request_specialist_appointment
         requires_approval: choose
         args: {option: "{ctx.choose.selected}", service_label: "{event.specialty} consultation"}
       - key: send_records
@@ -370,16 +384,16 @@ workflows:
         type: tool
         tool: submit_document
         requires_approval: records_consent
-        args: {recipient: "{ctx.book.appointment.location}", documents: "{ctx.retrieve_records.documents}"}
+        args: {recipient: "{ctx.book.appointment.location}", documents: "{ctx.retrieve_records.documents}", only: "{ctx.requirements.required_documents}"}
       - key: notify_vet
         name: Notify the primary veterinarian
         type: tool
         tool: notify_party
-        args: {recipient: "{entity.primary_veterinarian}", message: "{entity.name}'s {event.specialty} consult booked: {ctx.book.appointment.label} with {ctx.book.appointment.provider}. Records package sent."}
+        args: {recipient: "{entity.primary_veterinarian}", message: "{entity.name}'s {event.specialty} consult requested: {ctx.book.appointment.label} with {ctx.book.appointment.provider} (awaiting the practice's confirmation). Required records sent."}
       - key: tell_owner_booked
         name: Update the owner
         type: customer_message
-        message: "Booked! {entity.name} is scheduled with {ctx.book.appointment.provider} at {ctx.book.appointment.location}, {ctx.book.appointment.label}. I've sent {entity.possessive} records over and I'll let you know as soon as they confirm."
+        message: "Request sent! I've asked {ctx.book.appointment.location} for {ctx.choose.selected.when_text} with {ctx.book.appointment.provider} and sent the auscultation note and chest radiographs. It isn't confirmed yet — I'll let you know as soon as they reply."
       - key: await_confirmation
         name: Track specialist confirmation
         type: wait_external
@@ -390,7 +404,7 @@ workflows:
         name: Relay specialist confirmation
         type: customer_message
         proactive: true
-        message: "Good news — {ctx.book.appointment.location} confirmed {entity.name}'s appointment for {ctx.book.appointment.label} and received {entity.possessive} records. Their note: \"{ctx.await_confirmation.response}\""
+        message: "Good news — {ctx.book.appointment.location} confirmed {entity.name}'s appointment for {ctx.choose.selected.when_text} and received {entity.possessive} records. Their note: \"{ctx.await_confirmation.response}\""
       - key: reminders
         name: Schedule follow-up reminders
         type: tool
@@ -402,7 +416,8 @@ workflows:
         memories:
           - {type: appointments, content: "Cardiology consult booked with {ctx.book.appointment.provider} ({ctx.book.appointment.location}), {ctx.book.appointment.label}. Specialist confirmed receipt of records."}
         entity_updates:
-          outstanding_task: "Attend cardiology consult {ctx.book.appointment.label}"
+          outstanding_task: "Attend cardiology consult {ctx.choose.selected.when_text}"
+          next_appointment: "Cardiology consultation on {ctx.choose.selected.when_text} with {ctx.choose.selected.provider} (confirmed)"
       - key: complete
         name: Mark case completed
         type: complete
@@ -424,7 +439,7 @@ workflows:
         proactive: true
         requested_from: customer
         action: "Book {entity.name}'s {event.vaccine}"
-        message: "Hi {customer.first_name}! {entity.name}'s {event.vaccine} is due in {event.due_in_days} days. I found a few openings that fit your usual schedule — want me to book one?"
+        message: "Hi {customer.first_name}! {entity.name}'s {event.vaccine} is due in {event.due_in_days} days. I found a few openings.{ctx.find_slots.preference_note} Want me to book one?"
         options: "{ctx.find_slots.options}"
         on_reject:
           message: "No problem. I'll remind you again closer to the due date."
@@ -443,11 +458,17 @@ workflows:
         type: complete
 
 escalation:
+  - policy: medication_change
+    label: Medication change
+    action: require_specialist
+    assigned_role: Veterinarian
+    keywords: [dose, dosage, "more medication", "extra pill", "stop giving", "change his medication", "change her medication", double, "another carprofen", "pain meds"]
+    customer_reply: "I can't advise on or change medications — only {entity.possessive} veterinarian can. I've sent your question to Dr. Patel's team and I'll pass their answer along as soon as they reply."
   - policy: medication_question
     label: Medication question
     action: require_human
     assigned_role: Veterinary team
-    keywords: [medication, meds, dose, dosage, prescription, refill, "pain medicine", "stop giving", "give him more", "give her more", "more of his", "more of her"]
+    keywords: [medication, meds, "pain medicine", "give him more", "give her more", "more of his", "more of her", "side effect"]
     customer_reply: "Medication questions need to go to {entity.possessive} veterinary team, so I've passed this to them and I'll share their answer here as soon as they reply. Please keep following the current instructions until then."
   - policy: medical_concern
     label: Medical concern
@@ -455,14 +476,11 @@ escalation:
     assigned_role: Veterinary team
     keywords: [vomit, bleeding, seizure, collapse, "not breathing", swollen, infection, infected, diagnose, "what's wrong", "is it serious", "is he sick", "is she sick", limping]
     customer_reply: "I'm not able to assess symptoms, but I've flagged this for {entity.possessive} veterinary team right now so a clinician can review it. If it feels urgent, please call Willow at (555) 010-2000 or go to the nearest emergency hospital."
-  - policy: medication_change
-    label: Medication change
-    action: require_specialist
-    assigned_role: Veterinarian
-    keywords: [dose, dosage, "more medication", "extra pill", "stop giving", "change his medication", "change her medication", double, "another carprofen", "pain meds"]
-    customer_reply: "I can't advise on or change medications — only {entity.possessive} veterinarian can. I've sent your question to Dr. Patel's team and I'll pass their answer along as soon as they reply."
-
 intents:
+  - key: refill
+    keywords: [refill, "run out", "running low", prescription]
+    start_workflow: human_review
+    reply: "I can request that — staff review and approve every refill, so I've sent it to the Willow team and I'll let you know once they've reviewed it."
   - key: greeting
     keywords: [hi, hello, hey, "good morning"]
     reply: "Hi {customer.first_name}! I'm here whenever you need anything for {entity.name}."
@@ -509,9 +527,9 @@ scenarios:
     event_type: referral_pending
     summary: The agent notices Milo's cardiology referral is overdue, gets records authorization, queries specialists (with a simulated retry), books with approval and tracks confirmation.
     talk_track:
-      - Fire "Specialist referral overdue" — the agent asks Sarah to authorize sharing Milo's records.
+      - Click Start (same as firing "Specialist referral overdue") — the agent asks Sarah to authorize sharing Milo's records.
       - Approve; watch records retrieval, requirements and the specialist query (first attempt fails and retries).
-      - Approve the recommended specialist.
+      - Pick a specialist (tap or type, e.g. "Dr. Chen on the 17th") — the agent requests it; it's not confirmed yet.
       - "Use \"Simulate external response\" to have the specialist confirm — the agent relays it proactively."
   - id: vet_vaccination
     name: "C · Vaccination reminder"
@@ -565,14 +583,14 @@ fixtures:
                 outstanding_task: Confirm recovery and coordinate any needed reassessment
                 next_appointment: None scheduled
           memories:
-            - {type: medical_history, entity: ent_milo, days_ago: 3, confidence: 1.0, source: "Willow PIMS · visit note (simulated)", content: "Dental procedure 3 days ago: cleaning and extraction of one upper premolar under general anesthesia. Discharged the same afternoon."}
-            - {type: medical_history, entity: ent_milo, days_ago: 3, confidence: 1.0, source: "Willow PIMS · Dr. Priya Patel (simulated)", content: "Grade II/VI heart murmur heard at the pre-anesthetic exam. Dr. Patel recommended a cardiology consult with echocardiogram."}
+            - {type: medical_history, entity: ent_milo, days_ago: 3, confidence: 1.0, source: "Willow PIMS · visit note (simulated)", content: "Dental procedure on {date}: cleaning and extraction of one upper premolar under general anesthesia. Discharged the same afternoon."}
+            - {type: medical_history, entity: ent_milo, days_ago: 3, confidence: 1.0, source: "Willow PIMS · Dr. Priya Patel (simulated)", content: "Grade II/VI heart murmur heard at the pre-anesthetic exam on {date}. Dr. Patel recommended a cardiology consult with echocardiogram."}
             - {type: medications, entity: ent_milo, days_ago: 3, confidence: 1.0, source: "Willow PIMS · prescription (simulated)", content: "Carprofen 75 mg once daily with food for 5 days after the dental procedure (prescribed by Dr. Patel)."}
             - {type: care_plans, entity: ent_milo, days_ago: 3, confidence: 1.0, source: "Discharge instructions", content: "Post-procedure plan: soft food for 7 days, recovery check-in on day 3, recheck if discomfort persists."}
-            - {type: care_plans, entity: ent_milo, days_ago: 14, confidence: 1.0, source: "Willow PIMS · referral (simulated)", content: "Cardiology referral issued 14 days ago; not yet scheduled."}
+            - {type: care_plans, entity: ent_milo, days_ago: 14, confidence: 1.0, source: "Willow PIMS · referral (simulated)", content: "Cardiology referral issued on {date}; not yet scheduled."}
             - {type: owner_preferences, entity: ent_milo, days_ago: 120, confidence: 0.9, source: "Front desk note", content: "Milo is anxious during examinations — first appointment of the day and a quiet room work best."}
             - {type: owner_preferences, days_ago: 60, confidence: 0.85, source: "Conversation with Sarah", content: "Sarah prefers text messages and morning appointments."}
-            - {type: appointments, entity: ent_milo, days_ago: 90, confidence: 1.0, source: "Willow PIMS (simulated)", content: "Annual wellness exam and DHPP/rabies boosters completed 90 days ago."}
+            - {type: appointments, entity: ent_milo, days_ago: 90, confidence: 1.0, source: "Willow PIMS (simulated)", content: "Annual wellness exam and DHPP/rabies boosters completed on {date}."}
           history:
             - {sender: agent, days_ago: 6, content: "Hi Sarah — a reminder that Milo's dental procedure is in 3 days, at 8:00 AM. No food after 10 PM the night before."}
             - {sender: customer, days_ago: 6, content: "Thanks! We'll be there. He gets nervous so we'll bring his blanket."}

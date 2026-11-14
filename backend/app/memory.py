@@ -106,3 +106,46 @@ def retrieve(db: Session, org_id: str, customer_id: str, query: str, k: int = 4,
     scored = [(m, similarity(q, m.embedding or embed(m.content))) for m in for_customer(db, org_id, customer_id)]
     scored.sort(key=lambda pair: pair[1], reverse=True)
     return [(m, round(s, 3)) for m, s in scored[:k] if s >= min_score]
+
+
+def window_of(text: str) -> str | None:
+    t = text.lower()
+    if re.search(r"after\s*\d|afternoon|late[- ]day", t):
+        return "afternoon"
+    if "evening" in t:
+        return "evening"
+    if re.search(r"morning|first appointment|early", t) and not re.search(r"mornings? (no longer|don't|do not|doesn't)", t):
+        return "morning"
+    return None
+
+
+def preferences(db: Session, org_id: str, customer_id: str) -> list[Memory]:
+    mems = [m for m in for_customer(db, org_id, customer_id) if m.memory_type == "owner_preferences"]
+    mems.sort(key=lambda m: m.updated_at or m.created_at, reverse=True)
+    return mems
+
+
+def preferred_window(db: Session, org_id: str, customer_id: str) -> tuple[str | None, Memory | None]:
+    for mem in preferences(db, org_id, customer_id):
+        window = window_of(mem.content)
+        if window:
+            return window, mem
+    return None, None
+
+
+def sync_profile(db: Session, org_id: str, customer_id: str) -> None:
+    """Keep structured preference fields in line with corrected or forgotten preference memories."""
+    from .models import Customer, Entity
+
+    customer = db.get(Customer, customer_id)
+    prefs = preferences(db, org_id, customer_id)
+    window, _ = preferred_window(db, org_id, customer_id)
+    contact = dict(customer.contact_preferences or {})
+    contact["preferred_times"] = window or "any"
+    customer.contact_preferences = contact
+    for entity in db.scalars(select(Entity).where(Entity.customer_id == customer_id)):
+        own = [m for m in prefs if m.entity_id == entity.id]
+        attrs = dict(entity.structured_attributes or {})
+        if "known_preferences" in attrs:
+            attrs["known_preferences"] = own[0].content if own else "None on file"
+            entity.structured_attributes = attrs

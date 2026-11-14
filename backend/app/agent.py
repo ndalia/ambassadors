@@ -55,8 +55,10 @@ def _reply(db, customer, text, reasoning, **meta) -> Message:
 
 
 def _extract_memories(db, vertical: Vertical, org, customer, entity, text) -> list[str]:
-    lowered = text.lower()
+    lowered = text.lower().strip()
     stored = []
+    if lowered.endswith("?") or re.match(r"(what|when|where|who|why|how|which|does|do|is|are|can|could|will|would|should|remind me)\b", lowered):
+        return stored
     for rule in (vertical.model_extra or {}).get("memory_extraction", []):
         if any(_has(lowered, k) for k in rule.get("keywords", [])):
             mem = memory.add(db, org_id=org.id, customer_id=customer.id, entity_id=entity.id if entity else None, memory_type=rule["type"], content=f"{customer.name.split()[0]} said: \"{text.strip()}\"", source="Customer message", confidence=0.8)
@@ -159,10 +161,10 @@ def handle_customer_message(db: Session, customer: Customer, text: str, actor: s
             said_no = any(_has(lowered, w) for w in NO)
             said_yes = any(_has(lowered, w) for w in YES)
             if choice or (said_yes and not said_no and len(options) <= 1):
-                engine.decide_approval(db, approval, approve=True, option_id=(choice or (options[0] if options else {})).get("id"), actor=customer.name)
+                engine.decide_approval(db, approval, approve=True, option_id=(choice or (options[0] if options else {})).get("id"), actor=customer.name, customer_text=text)
                 return {"handled_by": "approval", "case_id": case.id}
             if said_no and not said_yes:
-                engine.decide_approval(db, approval, approve=False, option_id=None, actor=customer.name)
+                engine.decide_approval(db, approval, approve=False, option_id=None, actor=customer.name, customer_text=text)
                 return {"handled_by": "approval", "case_id": case.id}
             _reply(db, customer, "Happy to — which time works best? You can tap an option above or just tell me (for example \"tomorrow at 8\").", {"intent": "clarify_approval", "summary": "A booking needs explicit approval; asked the customer to pick an option. Nothing was booked.", "memories_stored": stored}, case_id=case.id)
             return {"handled_by": "clarify", "case_id": case.id}

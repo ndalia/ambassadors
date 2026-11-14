@@ -29,7 +29,6 @@ export default function Outcomes({ ctx }: { ctx: Ctx }) {
         <span className="tag warn">Simulated demo data · estimates from configured assumptions · {m.cases.live} live demo {m.cases.live === 1 ? "case" : "cases"} included</span>
       </div>
       <div className="kpis">
-        <div className="card kpi"><div className="eyebrow">Active agents</div><div className="v">{m.active_agents.toLocaleString()}</div><div className="s">one per customer</div></div>
         <div className="card kpi"><div className="eyebrow">Cases handled</div><div className="v">{m.cases.total}</div><div className="s">{m.cases.active} in progress</div></div>
         <div className="card kpi"><div className="eyebrow">Completion rate</div><div className="v">{pct(m.rates.completion)}</div><div className="s">{m.cases.completed} completed</div></div>
         <div className="card kpi"><div className="eyebrow">Customer response</div><div className="v">{pct(m.rates.response)}</div><div className="s">avg {m.avg_response_minutes} min to reply</div></div>
@@ -57,11 +56,11 @@ export default function Outcomes({ ctx }: { ctx: Ctx }) {
           <div className="card-b stack">
             <dl className="kv">
               <dt>Labor savings</dt><dd><b>{money(m.roi.labor_savings)}</b> <span className="muted small">{m.hours_saved} h × {money(a.labor_rate_per_hour)}/h</span></dd>
-              {m.roi.revenue_influenced > 0 && (<><dt>Revenue influenced</dt><dd><b>{money(m.roi.revenue_influenced)}</b> <span className="muted small">{m.appointments} × {money(a.appointment_value)}</span></dd></>)}
-              <dt>Agent cost</dt><dd>{money(m.roi.agent_cost)} <span className="muted small">{m.cases.total} cases, {m.messages} messages</span></dd>
+              {m.roi.revenue_influenced > 0 && (<><dt>Revenue influenced</dt><dd><b>{money(m.roi.revenue_influenced)}</b> <span className="muted small">{m.appointments} bookings × {money(a.appointment_value)} × {Math.round(a.booking_attribution * 100)}% attributed</span></dd></>)}
+              <dt>Agent cost</dt><dd>{money(m.roi.agent_cost)} <span className="muted small">{money(a.platform_fee_per_month)} platform fee + {money(m.roi.usage_cost)} usage ({m.cases.total} cases, {m.messages} messages)</span></dd>
               <dt>Net value</dt><dd><b style={{ fontSize: 18 }}>{money(m.roi.net_value)}</b> <span className="tag ok">net of agent cost</span></dd>
             </dl>
-            <div className="small muted">Assumptions come from the vertical config (labor rate, value per booking, agent cost per case/message) and are editable there.</div>
+            <div className="small muted">Assumptions (labor rate, booking value and attribution, platform fee, usage cost) are set in the vertical's YAML and listed under Configuration.</div>
           </div>
         </div>
       </div>

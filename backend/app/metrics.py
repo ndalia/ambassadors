@@ -35,8 +35,10 @@ def compute(db: Session, org: Organization) -> dict[str, Any]:
     messages = seeded_messages + len(live_messages)
     hours = minutes / 60
     labor = hours * float(m.get("labor_rate_per_hour", 35))
-    revenue = appointments * float(m.get("appointment_value", 0))
-    agent_cost = total * float(m.get("agent_cost_per_case", 0.4)) + messages * float(m.get("agent_cost_per_message", 0.004))
+    assumptions = {"booking_attribution": 0.3, "platform_fee_per_month": 500, **{k: v for k, v in m.items() if k != "labels"}}
+    revenue = appointments * float(m.get("appointment_value", 0)) * float(assumptions["booking_attribution"])
+    usage_cost = total * float(m.get("agent_cost_per_case", 0.4)) + messages * float(m.get("agent_cost_per_message", 0.004))
+    agent_cost = usage_cost + float(assumptions["platform_fee_per_month"])
     interventions = list(db.scalars(select(HumanIntervention).where(HumanIntervention.organization_id == org.id)))
     tool_runs = list(db.scalars(select(ToolExecution).where(ToolExecution.case_id.in_([c.id for c in live])))) if live else []
     response_minutes = [float(o["response_minutes"]) for o in out if o.get("response_minutes")]
@@ -59,7 +61,7 @@ def compute(db: Session, org: Organization) -> dict[str, Any]:
     return {
         "window_days": 30,
         "simulated": True,
-        "assumptions": {k: v for k, v in m.items() if k != "labels"},
+        "assumptions": assumptions,
         "labels": m.get("labels", {}),
         "active_agents": (org.configuration or {}).get("active_agents", 0),
         "cases": {"total": total, "live": len(live), "completed": completed, "active": sum(1 for c in live if c.status not in {"completed", "cancelled"})},
@@ -75,8 +77,8 @@ def compute(db: Session, org: Organization) -> dict[str, Any]:
             "labor_savings": round(labor),
             "revenue_influenced": round(revenue),
             "agent_cost": round(agent_cost, 2),
+            "usage_cost": round(usage_cost, 2),
             "net_value": round(labor + revenue - agent_cost),
-            "multiple": round((labor + revenue) / agent_cost, 1) if agent_cost else 0,
         },
         "daily": days,
         "workflows": workflows,

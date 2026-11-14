@@ -71,6 +71,18 @@ def fire_event(
         )
         if duplicate:
             return done("deduplicated", f"An active {definition.label.lower()} case already exists", duplicate)
+        if (definition.model_extra or {}).get("once_per_entity"):
+            finished = db.scalar(
+                select(Case).where(
+                    Case.customer_id == customer.id,
+                    Case.workflow_type == definition.workflow,
+                    Case.entity_id == (entity.id if entity else None),
+                    Case.status == "completed",
+                )
+            )
+            if finished:
+                who = (entity.structured_attributes or {}).get("name") if entity else customer.name
+                return done("deduplicated", f"{definition.label} was already handled for {who}; reset the demo to replay it", finished)
 
     limit = int(config.get("max_proactive_per_day", 0) or 0)
     if definition.proactive and limit:
@@ -102,6 +114,6 @@ def fire_event(
         workflow_type=definition.workflow,
         event_type=event_type,
         payload=data,
-        actor=actor,
+        actor=f"agent (event: {event_type})",
     )
     return done("processed", "", case)

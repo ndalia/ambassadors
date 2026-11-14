@@ -93,7 +93,8 @@ export default function LiveDemo({ ctx, goOperator }: { ctx: Ctx; goOperator: ()
   const lastMsg = snap?.messages?.[snap.messages.length - 1];
   const suggestions: string[] =
     (lastMsg?.sender === "agent" && lastMsg?.meta?.suggestions?.length ? lastMsg.meta.suggestions : null) || config?.default_suggestions || [];
-  const working = active?.status === "running";
+  const nextStep = active?.steps?.find((s: any) => s.status === "running" || s.status === "pending");
+  const working = active?.status === "running" && ["customer_message", "approval", "human_escalation"].includes(nextStep?.type);
 
   let lastDay = "";
   return (
@@ -110,7 +111,7 @@ export default function LiveDemo({ ctx, goOperator }: { ctx: Ctx; goOperator: ()
               <div key={s.id} className={`scenario ${scenarioId === s.id ? "active" : ""}`}>
                 <div className="row between">
                   <h4>{s.name}</h4>
-                  <button className="btn small primary" onClick={() => fire(s.event_type, s.id)} disabled={!!active}>
+                  <button className="btn small primary" onClick={() => fire(s.event_type, s.id)} disabled={!!active && active.workflow_type === (config?.events || []).find((e: any) => e.type === s.event_type)?.workflow}>
                     Start
                   </button>
                 </div>
@@ -155,7 +156,7 @@ export default function LiveDemo({ ctx, goOperator }: { ctx: Ctx; goOperator: ()
           </div>
         </div>
         {active && (
-          <div className="card">
+          <div className="card" style={{ order: -1 }}>
             <div className="card-h">
               <h3>Active case</h3>
               <span className={`tag ${active.status === "waiting_human" ? "bad" : active.status.startsWith("waiting") ? "warn" : "info"}`}>{STATUS_LABEL[active.status] || active.status}</span>
@@ -163,7 +164,7 @@ export default function LiveDemo({ ctx, goOperator }: { ctx: Ctx; goOperator: ()
             <div className="card-b stack">
               <div className="small">{active.objective}</div>
               <div className="small muted">
-                Step {active.progress.done} of {active.progress.total}
+                Step {Math.min(active.progress.done + 1, active.progress.total)} of {active.progress.total}
               </div>
               {active.status === "waiting_human" && (
                 <button className="btn accent" onClick={goOperator}>
@@ -226,7 +227,7 @@ export default function LiveDemo({ ctx, goOperator }: { ctx: Ctx; goOperator: ()
                               Not now
                             </button>
                           ) : (
-                            <span className={`tag ${ap.status === "approved" ? "ok" : "bad"}`}>{ap.status === "approved" ? "Approved by customer" : "Declined"}</span>
+                            <span className={`tag ${ap.status === "approved" ? "ok" : "bad"}`}>{ap.status === "approved" ? "Approved" : "Declined"}</span>
                           )}
                         </div>
                       )}

@@ -88,9 +88,22 @@ def _availability(ctx: ToolContext, args: dict, tool: ToolDef) -> dict:
             **{k: v for k, v in slot.items() if k not in {"day_offset", "time"}},
         }
         (excluded if slot.get("excluded_reason") else options).append(option)
+    options.sort(key=lambda o: o.get("starts_at", ""))
+    window, pref = memory.preferred_window(ctx.db, ctx.org.id, ctx.customer.id)
+    note = ""
+    if window:
+        def fits(o: dict) -> bool:
+            hour = int(o.get("starts_at", "T09")[11:13] or 9)
+            return {"morning": hour < 12, "afternoon": 12 <= hour < 17, "evening": hour >= 17}[window]
+        if any(fits(o) for o in options):
+            options.sort(key=lambda o: not fits(o))
+            content = pref.content if len(pref.content) <= 110 else pref.content[:107] + "…"
+            note = f" I've put {window} times first, based on this note on file: \"{content}\""
     return {
         "options": options,
+        "preference_note": note,
         "excluded": excluded,
+        "excluded_summary": "; ".join(f"{o.get('location') or o.get('provider')} ({o['excluded_reason'].lower()})" for o in excluded),
         "summary": f"{len(options)} matching openings from {tool.system}"
         + (f"; {len(excluded)} excluded" if excluded else ""),
     }
@@ -103,6 +116,7 @@ def _rank(ctx: ToolContext, args: dict, tool: ToolDef) -> dict:
     for i, o in enumerate(options):
         o["recommended"] = i == 0
     recommended = options[0] if options else None
+    options.sort(key=lambda o: o.get("starts_at", ""))
     return {
         "options": options,
         "recommended": recommended,
@@ -118,15 +132,18 @@ def _book(ctx: ToolContext, args: dict, tool: ToolDef) -> dict:
     if not option:
         raise ToolError("No approved option to book")
     service_label = args.get("service_label") or "appointment"
+    requested = tool.data.get("status") == "requested"
+    starts = option.get("starts_at")
+    when_txt = datetime.fromisoformat(starts).strftime("on %a, %b %-d at %-I:%M %p") if starts else option["label"]
     record = ExternalRecord(
         organization_id=ctx.org.id,
         customer_id=ctx.customer.id,
         case_id=ctx.case.id,
         system=option.get("location") or tool.system,
         kind="appointment",
-        status="booked",
+        status="requested" if requested else "booked",
         data={
-            "confirmation": new_id("CNF").upper().replace("CNF_", "CNF-")[:12],
+            "confirmation": new_id("REQ" if requested else "CNF").upper().replace("_", "-", 1)[:12],
             "service": service_label,
             "entity": _entity_name(ctx),
             **option,
@@ -137,9 +154,7 @@ def _book(ctx: ToolContext, args: dict, tool: ToolDef) -> dict:
     ctx.db.add(record)
     if ctx.entity is not None:
         attrs = dict(ctx.entity.structured_attributes)
-        starts = option.get("starts_at")
-        when_txt = datetime.fromisoformat(starts).strftime("on %a, %b %-d at %-I:%M %p") if starts else option["label"]
-        attrs["next_appointment"] = f"{service_label.capitalize()} {when_txt}" + (f" with {option['provider']}" if option.get("provider") else "")
+        attrs["next_appointment"] = f"{service_label.capitalize()} {when_txt}" + (f" with {option['provider']}" if option.get("provider") else "") + (" (awaiting confirmation)" if requested else "")
         ctx.entity.structured_attributes = attrs
     memory.add(
         ctx.db,
@@ -147,13 +162,14 @@ def _book(ctx: ToolContext, args: dict, tool: ToolDef) -> dict:
         customer_id=ctx.customer.id,
         entity_id=ctx.entity.id if ctx.entity else None,
         memory_type="appointments",
-        content=f"{service_label.capitalize()} booked for {option['label']} with {option.get('provider', 'the provider')} at {option.get('location', '')} (confirmation {record.data['confirmation']}).",
+        content=f"{service_label.capitalize()} {'requested (awaiting confirmation)' if requested else 'booked'} {when_txt} with {option.get('provider', 'the provider')} at {option.get('location', '')} (confirmation {record.data['confirmation']}).",
         source=f"Agent action · {tool.system}",
         confidence=1.0,
     )
     ctx.db.flush()
     appointment = {"id": record.id, "confirmation": record.data["confirmation"], **option}
-    return {"appointment": appointment, "summary": f"Booked {option['label']} with {option.get('provider')} ({record.data['confirmation']})"}
+    verb = "Requested" if requested else "Booked"
+    return {"appointment": appointment, "summary": f"{verb} {option['label']} with {option.get('provider')} (ref {record.data['confirmation']})"}
 
 
 @handler("mock.records")
@@ -189,6 +205,9 @@ def _static(ctx: ToolContext, args: dict, tool: ToolDef) -> dict:
 @handler("mock.submit")
 def _submit(ctx: ToolContext, args: dict, tool: ToolDef) -> dict:
     docs = args.get("documents") or []
+    only = args.get("only") or []
+    if only:
+        docs = [d for d in docs if (d.get("title") if isinstance(d, dict) else d) in only]
     recipient = args.get("recipient") or "recipient"
     base = clock.now(ctx.db)
     record = ExternalRecord(

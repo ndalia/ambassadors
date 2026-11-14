@@ -90,7 +90,7 @@ def _seed_vertical(db: Session, vertical, start) -> None:
             db.add(conv)
             db.flush()
             for m in c.get("memories", []):
-                mem = memory.add(db, org_id=org.id, customer_id=customer.id, entity_id=m.get("entity"), memory_type=m["type"], content=m["content"], source=m.get("source", "Seed data"), confidence=float(m.get("confidence", 0.9)))
+                mem = memory.add(db, org_id=org.id, customer_id=customer.id, entity_id=m.get("entity"), memory_type=m["type"], content=m["content"].replace("{date}", (start - timedelta(days=float(m.get("days_ago", 0)))).strftime("%b %-d")), source=m.get("source", "Seed data"), confidence=float(m.get("confidence", 0.9)))
                 when = start - timedelta(days=float(m.get("days_ago", 0)))
                 mem.created_at = mem.updated_at = when
             for i, h in enumerate(c.get("history", [])):

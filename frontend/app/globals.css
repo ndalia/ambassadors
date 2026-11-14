@@ -177,8 +177,8 @@ a { color: inherit; }
 .empty { text-align: center; color: var(--muted); padding: 34px 16px; }
 
 /* dashboard */
-.kpis { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px; }
-@media (max-width: 1280px) { .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } .kpis > :nth-child(n + 5) { grid-column: span 1; } .kpis > :last-child { grid-column: span 1; } }
+.kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1280px) { .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 700px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .kpi { padding: 14px; }
 .kpi .v { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; margin-top: 4px; }
@@ -197,3 +197,6 @@ a { color: inherit; }
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #f4efe7; padding: 10px 16px; border-radius: 10px; font-size: 13px; z-index: 50; box-shadow: var(--shadow); }
 .footer-note { font-size: 11.5px; color: var(--muted); text-align: center; padding: 10px; }
 pre.json { background: #161b26; color: #e3dfd6; border-radius: 10px; padding: 10px; font-size: 11px; overflow: auto; max-height: 300px; margin: 0; }
+
+.tool details summary { cursor: pointer; margin-top: 4px; }
+.tool pre.json { max-height: 220px; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font-size: 11px; white-space: pre-wrap; word-break: break-word; }

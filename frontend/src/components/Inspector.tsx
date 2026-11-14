@@ -13,6 +13,8 @@ export default function Inspector({ ctx, snap, reload }: { ctx: Ctx; snap: any; 
   const [editText, setEditText] = useState("");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<any[] | null>(null);
+  const [newFact, setNewFact] = useState("");
+  const [newType, setNewType] = useState("");
   const entity = snap?.entities?.[0];
   const schema = entity && ctx.config?.entity_schemas?.[entity.type];
   const focus = snap?.focus_case;
@@ -26,6 +28,14 @@ export default function Inspector({ ctx, snap, reload }: { ctx: Ctx; snap: any; 
   };
   const deleteMemory = async (id: string) => {
     await api(`/api/memories/${id}`, ctx.adminToken, { method: "DELETE" });
+    reload();
+  };
+  const addMemory = async () => {
+    if (!newFact.trim()) return;
+    const type = newType || ctx.config?.memory_categories?.[0]?.key;
+    await api(`/api/customers/${ctx.customerId}/memories`, ctx.adminToken, { method: "POST", body: JSON.stringify({ content: newFact.trim(), type, entity_id: entity?.id }) });
+    setNewFact("");
+    ctx.toast("Fact added — the agent will use it from now on");
     reload();
   };
   const search = async () => {
@@ -76,6 +86,7 @@ export default function Inspector({ ctx, snap, reload }: { ctx: Ctx; snap: any; 
                         {s.retry_count > 0 && s.status === "completed" && <span className="tag warn">retried ×{s.retry_count}</span>}
                       </div>
                       {s.output?.summary && <div className="detail">{s.output.summary}</div>}
+                      {!s.output?.summary && s.output?.message && <div className="detail">“{s.output.message}”</div>}
                       {s.error && <div className="detail" style={{ color: "var(--bad)" }}>{s.error}</div>}
                       {s.tool_executions.map((t: any) => (
                         <div key={t.id} className="tool">
@@ -86,6 +97,10 @@ export default function Inspector({ ctx, snap, reload }: { ctx: Ctx; snap: any; 
                             </span>
                           </div>
                           {t.status === "failed" && <div className="small" style={{ color: "var(--bad)" }}>{t.result.error}</div>}
+                          <details className="small">
+                            <summary className="muted">Arguments and result</summary>
+                            <pre className="json">{JSON.stringify({ arguments: t.arguments, result: t.result }, null, 2)}</pre>
+                          </details>
                           {s.input?.system && t.status === "succeeded" && <div className="small muted">{s.input.system}{s.input.approved_by ? " · authorized by customer approval" : ""}</div>}
                         </div>
                       ))}
@@ -122,6 +137,13 @@ export default function Inspector({ ctx, snap, reload }: { ctx: Ctx; snap: any; 
                 {results.length === 0 ? "No matches." : results.slice(0, 3).map((r) => <div key={r.id}>{r.score.toFixed(2)} · {r.content}</div>)}
               </div>
             )}
+            <div className="row" style={{ gap: 6 }}>
+              <select className="btn small" value={newType} onChange={(e) => setNewType(e.target.value)}>
+                {(ctx.config?.memory_categories || []).map((c: any) => <option key={c.key} value={c.key}>{c.label}</option>)}
+              </select>
+              <input className="btn" style={{ flex: 1, textAlign: "left", fontWeight: 400 }} placeholder="Add a fact the agent should know" value={newFact} onChange={(e) => setNewFact(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addMemory()} />
+              <button className="btn small" onClick={addMemory}>Add</button>
+            </div>
             <div className="eyebrow">Long-term memory · {snap?.memories?.length || 0} facts, scoped to {snap?.customer?.name}</div>
             {(snap?.memories || []).map((m: any) => (
               <div key={m.id} className="memory">
@@ -142,8 +164,10 @@ export default function Inspector({ ctx, snap, reload }: { ctx: Ctx; snap: any; 
                       <span>{fmtDay(m.updated_at)}</span>
                       <span className="conf" title={`Confidence ${Math.round(m.confidence * 100)}%`}><i style={{ width: `${m.confidence * 100}%` }} /></span>
                       <span style={{ flex: 1 }} />
+                      <span className="row" style={{ gap: 2, flexWrap: "nowrap" }}>
                       <button className="btn small ghost" onClick={() => { setEditing(m.id); setEditText(m.content); }}>Correct</button>
                       <button className="btn small ghost danger" onClick={() => deleteMemory(m.id)}>Forget</button>
+                      </span>
                     </div>
                   </>
                 )}

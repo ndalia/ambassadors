@@ -338,7 +338,10 @@ def list_memories(customer_id: str, q: str | None = None, user: DemoUser = Depen
 def add_memory(customer_id: str, body: MemoryIn, user: DemoUser = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     customer = _customer(db, user, customer_id)
     mem = memory.add(db, org_id=customer.organization_id, customer_id=customer.id, entity_id=body.entity_id, memory_type=body.type, content=body.content, source=f"Added by {user.name}", confidence=1.0)
-    audit.record(db, customer.organization_id, user.name, "memory.created", f"memory:{mem.id}")
+    audit.record(db, customer.organization_id, user.name, "memory.created", f"memory:{mem.id}", content=mem.content)
+    db.flush()
+    if mem.memory_type == "owner_preferences":
+        memory.sync_profile(db, customer.organization_id, customer.id)
     db.commit()
     return s_memory(mem)
 
@@ -348,7 +351,9 @@ def patch_memory(memory_id: str, body: MemoryPatch, user: DemoUser = Depends(cur
     mem = db.get(Memory, memory_id)
     ensure_customer(user, mem.organization_id if mem else None, mem.customer_id if mem else None)
     memory.update(db, mem, content=body.content, memory_type=body.type, source=f"Corrected by {user.name}")
-    audit.record(db, mem.organization_id, user.name, "memory.corrected", f"memory:{mem.id}")
+    audit.record(db, mem.organization_id, user.name, "memory.corrected", f"memory:{mem.id}", content=mem.content)
+    db.flush()
+    memory.sync_profile(db, mem.organization_id, mem.customer_id)
     db.commit()
     return s_memory(mem)
 
@@ -358,7 +363,10 @@ def delete_memory(memory_id: str, user: DemoUser = Depends(current_user), db: Se
     mem = db.get(Memory, memory_id)
     ensure_customer(user, mem.organization_id if mem else None, mem.customer_id if mem else None)
     audit.record(db, mem.organization_id, user.name, "memory.deleted", f"memory:{mem.id}", content=mem.content)
+    org_id, customer_id = mem.organization_id, mem.customer_id
     db.delete(mem)
+    db.flush()
+    memory.sync_profile(db, org_id, customer_id)
     db.commit()
     return {"ok": True}
 

@@ -66,7 +66,15 @@ export default function DemoApp() {
     if (TABS.some((t) => t.key === hash)) setTab(hash);
     refreshSession();
     const id = window.setInterval(refreshSession, 15000);
-    return () => window.clearInterval(id);
+    const onHash = () => {
+      const h = window.location.hash.replace("#", "") as Tab;
+      if (TABS.some((t) => t.key === h)) setTab(h);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("hashchange", onHash);
+    };
   }, [refreshSession]);
 
   const vertical = useMemo(() => session?.verticals.find((v: any) => v.id === verticalId) || session?.verticals[0], [session, verticalId]);

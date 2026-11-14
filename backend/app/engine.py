@@ -146,6 +146,8 @@ def post_message(db: Session, case_or_customer: Case | Customer, sender: str, co
     )
     db.add(msg)
     db.flush()
+    if sender == "agent":
+        audit.record(db, conv.organization_id, "agent", "message.sent", f"message:{msg.id}", case_id=meta.get("case_id"), kind=meta.get("kind"), preview=content[:90])
     return msg
 
 
@@ -276,12 +278,13 @@ def _tool_step(db, case, row, step, ns, vertical, wf):
             last_error = str(exc)
             row.retry_count = attempt
             db.add(ToolExecution(case_id=case.id, step_id=row.id, tool_name=tool.name, arguments=args, result={"error": last_error, "attempt": attempt}, execution_status="failed", mode=tool.mode, timestamp=clock.now(db)))
+            audit.record(db, org.id, "agent", "tool.failed", f"tool:{tool.name}", case_id=case.id, attempt=attempt, error=last_error)
             continue
         db.add(ToolExecution(case_id=case.id, step_id=row.id, tool_name=tool.name, arguments=args, result=result, execution_status="succeeded", mode=tool.mode, timestamp=clock.now(db)))
         _set_ctx(case, row.key, result)
         if "appointment" in result:
             _set_outcome(case, appointment=True)
-        audit.record(db, org.id, "agent", "tool.executed", f"tool:{tool.name}", case_id=case.id, attempts=attempt, scope=tool.scope)
+        audit.record(db, org.id, "agent", "tool.executed", f"tool:{tool.name}", case_id=case.id, attempts=attempt, scope=tool.scope, summary=result.get("summary", ""))
         _finish(db, row, {"summary": result.get("summary", ""), "attempts": attempt, "result": result})
         return
     row.status = "failed"
@@ -324,6 +327,8 @@ def _approval_step(db, case, row, step, ns, vertical, wf):
     suggestions = []
     if len(options) > 1 and all(o.get("when_short") for o in options):
         suggestions = [f"{options[0]['when_short'][0].upper()}{options[0]['when_short'][1:]} works for us", f"{options[1]['when_short'][0].upper()}{options[1]['when_short'][1:]} is better", "Not right now"]
+    if len(options) <= 1:
+        suggestions = ["Yes, go ahead", "Not right now"]
     reasoning = {"intent": f"approval:{row.key}", "summary": f"\"{action}\" is a consequential action, so it needs {_extra(step, 'requested_from', 'customer')} approval first. Offered {len(options)} option(s); nothing has been submitted yet."}
     post_message(db, case, "agent", text, kind=kind, step=row.key, approval={"id": approval.id, "action": action, "options": options, "status": "pending"}, suggestions=suggestions, reasoning=reasoning)
     row.input = {"action": action, "options": options}
@@ -421,6 +426,7 @@ def _memory_step(db, case, row, step, ns, vertical, wf):
                 attrs[key] = value
                 updates[key] = value
         entity.structured_attributes = attrs
+    audit.record(db, case.organization_id, "agent", "memory.updated", f"case:{case.id}", case_id=case.id, memories=len(written), fields=list(updates))
     _finish(db, row, {"memories": written, "entity_updates": updates, "summary": f"Stored {len(written)} memor{'y' if len(written) == 1 else 'ies'}, updated {len(updates)} field{'' if len(updates) == 1 else 's'}"})
 
 
@@ -502,7 +508,7 @@ def receive_customer_reply(db: Session, case: Case, text: str) -> bool:
     return True
 
 
-def decide_approval(db: Session, approval: Approval, *, approve: bool, option_id: str | None, actor: str) -> Case:
+def decide_approval(db: Session, approval: Approval, *, approve: bool, option_id: str | None, actor: str, customer_text: str | None = None) -> Case:
     if approval.status != "pending":
         raise ValueError("approval already decided")
     case = db.get(Case, approval.case_id)
@@ -525,11 +531,11 @@ def decide_approval(db: Session, approval: Approval, *, approve: bool, option_id
             meta = dict(msg.meta)
             meta["approval"] = {**meta["approval"], "status": approval.status, "selected": selected}
             msg.meta = meta
-    audit.record(db, case.organization_id, actor, f"approval.{approval.status}", f"approval:{approval.id}", case_id=case.id, option=(selected or {}).get("id"), selected=(selected or {}).get("label"), action_requested=approval.action)
+    audit.record(db, case.organization_id, actor, f"approval.{approval.status}", f"approval:{approval.id}", case_id=case.id, option=(selected or {}).get("id"), selected=(selected or {}).get("label"), action_requested=approval.action, via="chat message" if customer_text else "button", said=customer_text)
     _set_ctx(case, row.key, {"status": approval.status, "selected": selected})
     _set_outcome(case, responded=True, approvals=(case.outcome or {}).get("approvals", 0) + 1)
     if approve:
-        _finish(db, row, {**(row.output or {}), "decision": "approved", "selected": selected, "summary": f"Approved by {actor}" + (f": {selected.get('label')}" if selected else "")})
+        _finish(db, row, {**(row.output or {}), "decision": "approved", "selected": selected, "summary": f"Approved by {actor}" + (f" in chat (\"{customer_text}\")" if customer_text else "") + (f": {selected.get('label')}" if selected else "")})
         _resume(db, case)
         return case
     row.status = "rejected"
@@ -537,8 +543,25 @@ def decide_approval(db: Session, approval: Approval, *, approve: bool, option_id
     vertical = get_vertical(db.get(Organization, case.organization_id).vertical_id)
     step = {s.key: s for s in workflow_def(vertical, case.workflow_type).steps}[row.key]
     on_reject = _extra(step, "on_reject", {}) or {}
-    if on_reject.get("message"):
-        post_message(db, case, "agent", render(on_reject["message"], namespace(db, case)), step=row.key)
+    summary = f"Declined by {actor}" + (f" in chat (\"{customer_text}\")" if customer_text else "")
+    message = on_reject.get("message")
+    if on_reject.get("tool"):
+        ns = namespace(db, case)
+        tool = vertical.tool(on_reject["tool"])
+        args = render_value(on_reject.get("args", {}) or {}, ns)
+        org = db.get(Organization, case.organization_id)
+        tctx = ToolContext(db=db, vertical=vertical, org=org, customer=db.get(Customer, case.customer_id), entity=db.get(Entity, case.entity_id) if case.entity_id else None, case=case, attempt=1)
+        try:
+            result, status = execute(tctx, tool, args), "succeeded"
+            summary += f"; {result.get('summary', tool.name)}"
+        except ToolError as exc:
+            result, status = {"error": str(exc)}, "failed"
+            message = on_reject.get("failure_message", message)
+        db.add(ToolExecution(case_id=case.id, step_id=row.id, tool_name=tool.name, arguments=args, result=result, execution_status=status, mode=tool.mode, timestamp=clock.now(db)))
+        audit.record(db, org.id, "agent", f"tool.{'executed' if status == 'succeeded' else 'failed'}", f"tool:{tool.name}", case_id=case.id, summary=result.get("summary") or result.get("error"))
+    row.output = {**(row.output or {}), "decision": "rejected", "summary": summary}
+    if message:
+        post_message(db, case, "agent", render(message, namespace(db, case)), step=row.key)
     for s in steps_for(db, case.id):
         if s.status == "pending":
             s.status = "cancelled"
@@ -596,7 +619,10 @@ def simulate_external_response(db: Session, case: Case, response: str | None, ac
     record.data = {**record.data, "response": text}
     record.updated_at = clock.now(db)
     _set_ctx(case, row.key, {"response": text})
-    audit.record(db, case.organization_id, actor, "external.responded", f"external:{record.id}", case_id=case.id, simulated=True)
+    for appt in db.scalars(select(ExternalRecord).where(ExternalRecord.case_id == case.id, ExternalRecord.kind == "appointment", ExternalRecord.status == "requested")):
+        appt.status = "confirmed"
+        appt.updated_at = clock.now(db)
+    audit.record(db, case.organization_id, f"{record.system} (simulated, triggered by {actor})", "external.responded", f"external:{record.id}", case_id=case.id, simulated=True)
     _finish(db, row, {**(row.output or {}), "response": text, "summary": f"{record.system} responded"})
     _resume(db, case)
     return case

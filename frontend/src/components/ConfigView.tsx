@@ -62,9 +62,10 @@ export default function ConfigView({ ctx }: { ctx: Ctx }) {
         <div className="card">
           <div className="card-h"><h3>Safety & escalation policies</h3></div>
           <div className="card-b stack">
-            {c.escalation.map((e: any) => (
+            <div className="small muted">Checked in this order; the first match wins.</div>
+            {c.escalation.map((e: any, i: number) => (
               <div key={e.policy} className="memory">
-                <div className="row between"><b>{e.label}</b><span className="tag bad">{e.action.replace(/_/g, " ")} → {e.assigned_role}</span></div>
+                <div className="row between"><b>{i + 1}. {e.label}</b><span className="tag bad">{e.action.replace(/_/g, " ")} → {e.assigned_role}</span></div>
                 <div className="small muted">Triggers: {e.keywords.slice(0, 8).join(", ")}…</div>
               </div>
             ))}
@@ -72,6 +73,20 @@ export default function ConfigView({ ctx }: { ctx: Ctx }) {
           </div>
         </div>
       </div>
+      {c.metrics && (
+        <div className="card">
+          <div className="card-h"><h3>ROI assumptions</h3><span className="small muted">used by Enterprise outcomes</span></div>
+          <div className="card-b">
+            <dl className="kv">
+              <dt>Staff labor rate</dt><dd>${c.metrics.labor_rate_per_hour}/h</dd>
+              {c.metrics.appointment_value != null && (<><dt>Value per booking</dt><dd>${c.metrics.appointment_value}</dd></>)}
+              <dt>Bookings attributed to the agent</dt><dd>{Math.round((c.metrics.booking_attribution ?? 0.3) * 100)}%</dd>
+              <dt>Platform fee</dt><dd>${c.metrics.platform_fee_per_month ?? 500}/month</dd>
+              <dt>Usage cost</dt><dd>${c.metrics.agent_cost_per_case}/case + ${c.metrics.agent_cost_per_message}/message</dd>
+            </dl>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
