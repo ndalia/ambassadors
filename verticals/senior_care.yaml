@@ -165,7 +165,7 @@ scenarios:
     event_type: specialist_visit_due
     summary: The agent arranges an audiology visit and shuttle for Robert, excluding late-afternoon slots from memory.
     talk_track:
-      - Fire "Specialist visit needs scheduling" — note the excluded 4:30 PM slot.
+      - Click Start (fires "Specialist visit needs scheduling") — note the excluded 4:30 PM slot.
       - Approve a time as Maria; nursing is notified.
   - id: senior_update
     name: "B · Nurse-approved family update"
@@ -173,7 +173,7 @@ scenarios:
     event_type: wellbeing_note
     summary: A sensitive update waits for nursing approval before anything reaches the family.
     talk_track:
-      - Fire "Nursing well-being note"; resolve as the nursing team with the message to send.
+      - Click Start (fires "Nursing well-being note") — resolve as the nursing team with the message to send.
 
 fixtures:
   organizations:

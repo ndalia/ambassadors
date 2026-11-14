@@ -64,8 +64,8 @@ events:
   - type: medication_refill_due
     label: Medication refill due
     description: A recurring prescription is running low (staff approve all refills).
-    workflow: human_review
-    default_payload: {issue: "Prescription refill is due. Staff must review and approve any refill."}
+    workflow: medication_refill
+    default_payload: {medication: carprofen, dose: "75 mg once daily with food", refills_left: 1}
 
 tools:
   - name: get_customer_profile
@@ -306,7 +306,7 @@ workflows:
         name: Update care memory
         type: memory_update
         memories:
-          - {type: care_plans, content: "Post-procedure follow-up decision by {ctx.escalate.operator}: {ctx.escalate.option_data.label}.", when: {path: ctx.escalate.option}}
+          - {type: care_plans, content: "Post-procedure follow-up decision by {ctx.escalate.operator}: {ctx.escalate.option_data.label}.{ctx.escalate.note_sentence}", when: {path: ctx.escalate.option}}
           - {type: care_plans, content: "Recovery confirmed by owner on day {event.days_since} after {event.procedure}.", when: {path: ctx.check_in.label, equals: ok}}
         entity_updates:
           outstanding_task: "None — follow-up complete"
@@ -318,6 +318,43 @@ workflows:
           - {when: {path: ctx.escalate.option, equals: recheck}, label: Recheck booked}
           - {when: {path: ctx.escalate.option, equals: urgent}, label: Same-day visit booked}
           - {when: {path: ctx.escalate.option, equals: monitor}, label: Home monitoring plan relayed}
+
+  medication_refill:
+    name: Medication refill review
+    objective: "Get {entity.possessive} {event.medication} refill reviewed by staff and tell {customer.first_name} the outcome"
+    minutes_saved: 8
+    outcome_label: Refill reviewed by staff
+    steps:
+      - key: notify_owner
+        name: Tell the owner it's with staff
+        type: customer_message
+        message: "Hi {customer.first_name} — {entity.possessive} {event.medication} refill is due. Staff review and approve every refill, so I've sent the request to the Willow team and I'll let you know as soon as they've decided."
+      - key: escalate
+        name: Staff refill review
+        type: human_escalation
+        policy: refill_review
+        assigned_role: Pharmacy & front desk
+        issue: "Refill request for {entity.name}: {event.medication}, {event.dose}; {event.refills_left} refill left on the prescription. Approve or decline the refill."
+        guidance: Staff decide every refill. The agent only relays the decision and your note.
+        resolution_options:
+          - {key: approve, label: Approve refill (ready for pickup after 2 PM)}
+          - {key: decline, label: Decline until the vet sees the patient}
+      - key: approved_reply
+        name: Tell the owner it's approved
+        type: customer_message
+        when: {path: ctx.escalate.option, equals: approve}
+        message: "Good news — {entity.possessive} {event.medication} refill was approved by {ctx.escalate.operator}.{ctx.escalate.note_sentence} It'll be ready for pickup at the front desk after 2 PM today."
+      - key: declined_reply
+        name: Tell the owner it needs a visit
+        type: customer_message
+        when: {path: ctx.escalate.option, equals: decline}
+        message: "{ctx.escalate.operator} would like to see {entity.name} before approving another {event.medication} refill.{ctx.escalate.note_sentence} Want me to find a time for a visit?"
+      - key: complete
+        name: Mark case completed
+        type: complete
+        outcomes:
+          - {when: {path: ctx.escalate.option, equals: approve}, label: Refill approved}
+          - {when: {path: ctx.escalate.option, equals: decline}, label: Refill declined pending visit}
 
   specialist_referral:
     name: Specialist referral
@@ -479,8 +516,8 @@ escalation:
 intents:
   - key: refill
     keywords: [refill, "run out", "running low", prescription]
-    start_workflow: human_review
-    reply: "I can request that — staff review and approve every refill, so I've sent it to the Willow team and I'll let you know once they've reviewed it."
+    start_workflow: medication_refill
+    reply: "Sure — I'll request that refill for you."
   - key: greeting
     keywords: [hi, hello, hey, "good morning"]
     reply: "Hi {customer.first_name}! I'm here whenever you need anything for {entity.name}."
@@ -537,7 +574,7 @@ scenarios:
     event_type: vaccination_due
     summary: A quick preventive-care booking for Luna the cat.
     talk_track:
-      - Fire "Vaccination due" for Daniel; approve a time in the chat.
+      - Click Start (fires "Vaccination due" for Daniel) — approve a time in the chat.
 
 fixtures:
   organizations:

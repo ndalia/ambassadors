@@ -43,7 +43,7 @@ export default function Operator({ ctx, goLive }: { ctx: Ctx; goLive: () => void
       toast("Resolved — the agent is resuming the workflow");
       load();
       if (current.customer_id) ctx.setCustomerId(current.customer_id);
-      window.setTimeout(goLive, 600);
+      void goLive;
     } catch (e: any) {
       toast(e.message);
     } finally {
@@ -125,11 +125,11 @@ export default function Operator({ ctx, goLive }: { ctx: Ctx; goLive: () => void
                   ))}
                   <div className="field">
                     <label>Note for the record (relayed to the customer where the workflow does)</label>
-                    <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Mild soreness can follow an extraction; we'd like to take a look." />
+                    <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional: a short note in your words for the customer and the record." />
                   </div>
                   <div className="field">
                     <label>Reusable learning (optional · goes to admin review, never auto-applied)</label>
-                    <textarea rows={2} value={learning} onChange={(e) => setLearning(e.target.value)} placeholder="e.g. For dental patients reporting discomfort on day 3, offer a recheck within 48 hours." />
+                    <textarea rows={2} value={learning} onChange={(e) => setLearning(e.target.value)} placeholder="Optional: a rule the agent could reuse next time (an admin reviews it first)." />
                   </div>
                   <div className="row">
                     <button className="btn primary" disabled={!option || busy} onClick={resolve}>{busy ? "Resolving…" : `Resolve as ${operator.name}`}</button>
@@ -152,9 +152,10 @@ export default function Operator({ ctx, goLive }: { ctx: Ctx; goLive: () => void
               <div key={s.id} className="memory">
                 <div className="row between"><b>{s.title}</b><span className={`tag ${s.status === "approved" ? "ok" : s.status === "dismissed" ? "" : "warn"}`}>{s.status.replace("_", " ")}</span></div>
                 <div className="small">{s.content}</div>
+                {s.reviewed_by && <div className="small muted">Reviewed by {s.reviewed_by} (admin)</div>}
                 {s.status === "pending_review" && (
                   <div className="row" style={{ marginTop: 6 }}>
-                    <button className="btn small primary" onClick={() => review(s.id, "approved")}>Approve</button>
+                    <button className="btn small primary" onClick={() => review(s.id, "approved")}>Approve as admin</button>
                     <button className="btn small ghost" onClick={() => review(s.id, "dismissed")}>Dismiss</button>
                   </div>
                 )}

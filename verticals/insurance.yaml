@@ -194,7 +194,7 @@ scenarios:
     event_type: claim_document_missing
     summary: The agent unblocks a stalled auto claim by booking a partner-shop estimate with approval.
     talk_track:
-      - Fire "Claim document missing"; reply "Please book an estimate for me."
+      - Click Start (fires "Claim document missing") — reply "Please book an estimate for me."
       - Approve the closest shop; the adjuster and claim queue are updated.
   - id: ins_coverage
     name: "B · Coverage question"

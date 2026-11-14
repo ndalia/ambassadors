@@ -471,7 +471,7 @@ def external_response(case_id: str, body: ExternalIn, user: DemoUser = Depends(c
     ensure_staff(user)
     with engine.runner.lock:
         try:
-            engine.simulate_external_response(db, case, body.response, actor=f"{user.name} (simulated external system)")
+            engine.simulate_external_response(db, case, body.response, actor=f"Simulated external system (triggered by {user.name})")
         except ValueError as exc:
             raise HTTPException(409, str(exc))
         db.commit()

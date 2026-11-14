@@ -164,7 +164,7 @@ export default function LiveDemo({ ctx, goOperator }: { ctx: Ctx; goOperator: ()
             <div className="card-b stack">
               <div className="small">{active.objective}</div>
               <div className="small muted">
-                Step {Math.min(active.progress.done + 1, active.progress.total)} of {active.progress.total}
+                Step {Math.min((active.steps?.findIndex((s: any) => !["completed", "skipped", "rejected"].includes(s.status)) ?? -1) + 1 || active.progress.total, active.progress.total)} of {active.progress.total}
               </div>
               {active.status === "waiting_human" && (
                 <button className="btn accent" onClick={goOperator}>
@@ -249,6 +249,12 @@ export default function LiveDemo({ ctx, goOperator }: { ctx: Ctx; goOperator: ()
                 </div>
               )}
             </div>
+            {active?.status === "waiting_external" && (
+              <div className="notice info row between" style={{ margin: "0 12px 8px" }}>
+                <span className="small">Waiting on an outside system (simulated)</span>
+                <button className="btn small primary" onClick={external}>Simulate external response</button>
+              </div>
+            )}
             <div className="suggest">
               {suggestions.slice(0, 3).map((s) => (
                 <button key={s} onClick={() => send(s.replace(/Milo/g, entity?.attributes?.name || "Milo"))}>

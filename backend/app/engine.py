@@ -604,7 +604,7 @@ def resolve_intervention(db: Session, intervention: HumanIntervention, *, option
     note = (note or "").strip()
     note_sentence = f" {operator_name}'s note: \"{note}\"" if note else ""
     _set_ctx(case, row.key, {"option": option_key, "option_data": option, "resolution": intervention.resolution, "operator": operator_name, "note": note, "note_sentence": note_sentence})
-    _finish(db, row, {**(row.output or {}), "resolution": intervention.resolution, "option": option_key, "summary": f"Resolved by {operator_name}: {option['label']}"})
+    _finish(db, row, {**(row.output or {}), "resolution": intervention.resolution, "option": option_key, "summary": f"Resolved by {operator_name}: {option['label']}" + (f' — note: "{note}"' if note else "")})
     _resume(db, case)
     return case
 

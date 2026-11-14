@@ -91,3 +91,19 @@ def test_roi_uses_attribution_and_platform_fee(demo):
     assert "multiple" not in m["roi"]
     assert m["roi"]["revenue_influenced"] == round(m["appointments"] * a["appointment_value"] * a["booking_attribution"])
     assert m["roi"]["agent_cost"] >= a["platform_fee_per_month"]
+
+
+def test_refill_review_gives_staff_medication_context_and_relays_note(demo):
+    admin = demo.user("veterinary", role="admin")
+    operator = demo.user("veterinary", role="operator")
+    sarah = demo.user("veterinary", customer_id=SARAH)
+    demo.c.post(f"/api/customers/{SARAH}/messages", json={"content": "Can I get a refill of his carprofen?"}, headers=sarah)
+    case = demo.snapshot(SARAH, admin)["focus_case"]
+    assert case["workflow_type"] == "medication_refill"
+    iv = next(i for i in case["interventions"] if i["status"] == "open")
+    assert "carprofen" in iv["issue"].lower()
+    assert {o["key"] for o in iv["options"]} == {"approve", "decline"}
+    demo.c.post(f"/api/interventions/{iv['id']}/resolve", json={"option": "approve", "note": "Give with food.", "learning": ""}, headers=operator)
+    snap = demo.snapshot(SARAH, admin)
+    assert snap["focus_case"]["status"] == "completed"
+    assert "Give with food." in snap["messages"][-1]["content"]

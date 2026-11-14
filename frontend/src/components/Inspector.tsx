@@ -218,6 +218,7 @@ export default function Inspector({ ctx, snap, reload }: { ctx: Ctx; snap: any; 
                   </div>
                 ))}
                 <div className="eyebrow">Approvals</div>
+                {focus.approvals.length === 0 && <div className="small muted">None yet.</div>}
                 {focus.approvals.map((a: any) => (
                   <div key={a.id} className="small">
                     <span className={`tag ${a.status === "approved" ? "ok" : a.status === "pending" ? "warn" : "bad"}`}>{a.status}</span> {a.action}

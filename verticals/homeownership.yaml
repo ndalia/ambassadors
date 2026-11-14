@@ -175,7 +175,7 @@ scenarios:
     event_type: maintenance_due
     summary: The agent proactively schedules a warranty-covered furnace tune-up using known preferences.
     talk_track:
-      - Fire "Seasonal HVAC maintenance due" — the agent offers morning slots (it remembers Alex's preference).
+      - Click Start (fires "Seasonal HVAC maintenance due") — the agent offers morning slots (it remembers Alex's preference).
       - Approve a slot; watch the technician brief include the gate code and dog note from memory.
   - id: home_warranty
     name: "B · Warranty question"
@@ -183,7 +183,7 @@ scenarios:
     event_type: warranty_issue_reported
     summary: A sensor alert routes to the warranty desk; the operator's note is relayed back to the homeowner.
     talk_track:
-      - Fire "Warranty issue reported"; resolve in the Operator queue with a note.
+      - Click Start (fires "Warranty issue reported") — resolve in the Operator queue with a note.
 
 fixtures:
   organizations:
