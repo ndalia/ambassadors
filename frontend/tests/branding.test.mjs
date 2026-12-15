@@ -103,3 +103,22 @@ test("light and dark brand colours retain at least 4.5:1 foreground contrast", (
   }
   assert.equal(brandColors("invalid").accent, "#2f6b5b");
 });
+
+
+test("clinic references and agent introductions retain distinct identities", () => {
+  const present = brandPresenter(org, prospectIdentity(profile, org, "Pet Care Coordinator"));
+  assert.equal(present("I'm Willow from Willow Veterinary Clinic."), "I'm Clover from Cedar & Coast Veterinary.");
+  assert.equal(present("Retrieve records from Willow Veterinary Clinic and call Willow Veterinary Clinic at (555) 010-2000."), "Retrieve records from Cedar & Coast Veterinary and call Cedar & Coast Veterinary at (555) 010-2000.");
+  assert.equal(present("Willow Veterinary Clinic PIMS"), "Cedar & Coast Veterinary PIMS");
+});
+
+test("accent details retain contrast on light control surfaces", () => {
+  const luminance = (hex) => {
+    const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((n) => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4);
+    return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+  };
+  for (const color of ["#ffffff", "#ffff00", "#777777", "#317cff", "#2F6B5B"]) {
+    const detail = luminance(brandColors(color).detail);
+    assert.ok((luminance("#f7f4ee") + 0.05) / (detail + 0.05) >= 4.5, color);
+  }
+});

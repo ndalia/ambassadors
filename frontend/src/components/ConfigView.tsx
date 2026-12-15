@@ -15,7 +15,7 @@ export default function ConfigView({ ctx }: { ctx: Ctx }) {
       <div className="grid-2">
         <div className="card">
           <div className="card-h"><h3>Agent</h3><span className="tag">{c.agent.role}</span></div>
-          <div className="card-b">{ctx.prospectActive && <div className="small muted">Prospect persona preview · original YAML and safety policies unchanged</div>}<pre className="json" style={{ whiteSpace: "pre-wrap" }}>{ctx.prospectActive ? c.agent.system_instructions.replaceAll("{agent_name}", ctx.org.branding.agent_name).replaceAll("{org_name}", ctx.org.name) : c.agent.system_instructions}</pre></div>
+          <div className="card-b">{ctx.prospectActive && <div className="small muted">Prospect persona preview · original YAML and safety policies unchanged</div>}<pre className="json" style={{ whiteSpace: "pre-wrap" }}>{ctx.prospectActive ? c.agent.system_instructions.replaceAll("{agent_name}", () => ctx.org.branding.agent_name).replaceAll("{org_name}", () => ctx.org.name) : c.agent.system_instructions}</pre></div>
         </div>
         <div className="card">
           <div className="card-h"><h3>Entity schema & memory</h3></div>

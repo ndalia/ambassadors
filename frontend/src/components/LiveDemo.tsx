@@ -279,7 +279,7 @@ export default function LiveDemo({ ctx, goOperator }: { ctx: Ctx; goOperator: ()
       </section>
 
       <section>
-        <Inspector ctx={ctx} snap={snap} reload={load} />
+        <Inspector ctx={ctx} snap={rawSnap} reload={load} />
       </section>
     </div>
   );

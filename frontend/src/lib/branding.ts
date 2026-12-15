@@ -39,6 +39,7 @@ export function brandColors(value: string) {
   return {
     accent,
     foreground: luminance > 0.179 ? "#000000" : "#ffffff",
+    detail: luminance > 0.15 ? "#1b2130" : accent,
     soft: `#${rgb.map((n) => Math.round(n * 0.12 + 255 * 0.88).toString(16).padStart(2, "0")).join("")}`,
   };
 }

@@ -7,7 +7,8 @@ import type { Ctx } from "./DemoApp";
 const ICON: Record<string, string> = { completed: "✓", running: "•", waiting: "…", blocked: "!", failed: "!", rejected: "×", skipped: "–", cancelled: "–", pending: "" };
 const TYPE_LABEL: Record<string, string> = { tool: "Tool", customer_message: "Message", approval: "Approval", human_escalation: "Human review", wait_external: "External", memory_update: "Memory", complete: "Complete", schedule_event: "Schedule" };
 
-export default function Inspector({ ctx, snap, reload }: { ctx: Ctx; snap: any; reload: () => void }) {
+export default function Inspector({ ctx, snap: rawSnap, reload }: { ctx: Ctx; snap: any; reload: () => void }) {
+  const snap = ctx.present(rawSnap);
   const [tab, setTab] = useState<"workflow" | "memory" | "reasoning" | "records">("workflow");
   const [editing, setEditing] = useState<string>("");
   const [editText, setEditText] = useState("");
@@ -146,10 +147,11 @@ export default function Inspector({ ctx, snap, reload }: { ctx: Ctx; snap: any; 
               <button className="btn small" onClick={addMemory}>Add</button>
             </div>
             <div className="eyebrow">Long-term memory · {snap?.memories?.length || 0} facts, scoped to {snap?.customer?.name}</div>
-            {(snap?.memories || []).map((m: any) => (
+            {(rawSnap?.memories || []).map((m: any) => (
               <div key={m.id} className="memory">
                 {editing === m.id ? (
                   <div className="stack">
+                    {ctx.prospectActive && <div className="small muted">Editing the saved source fact; prospect branding is display-only.</div>}
                     <textarea rows={3} value={editText} onChange={(e) => setEditText(e.target.value)} />
                     <div className="row">
                       <button className="btn small primary" onClick={() => saveMemory(m.id)}>Save correction</button>
@@ -158,10 +160,10 @@ export default function Inspector({ ctx, snap, reload }: { ctx: Ctx; snap: any; 
                   </div>
                 ) : (
                   <>
-                    <div>{m.content}</div>
+                    <div>{ctx.present(m.content)}</div>
                     <div className="src">
                       <span className="tag">{categories[m.type] || m.type}</span>
-                      <span>{m.source}</span>
+                      <span>{ctx.present(m.source)}</span>
                       <span>{fmtDay(m.updated_at)}</span>
                       <span className="conf" title={`Confidence ${Math.round(m.confidence * 100)}%`}><i style={{ width: `${m.confidence * 100}%` }} /></span>
                       <span style={{ flex: 1 }} />

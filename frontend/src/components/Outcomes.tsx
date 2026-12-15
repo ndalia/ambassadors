@@ -39,13 +39,13 @@ export default function Outcomes({ ctx }: { ctx: Ctx }) {
       </div>
       <div className="grid-2">
         <div className="card">
-          <div className="card-h"><h3>Daily cases · last 14 days</h3><span className="small muted"><span style={{ color: "var(--accent)" }}>■</span> completed <span style={{ color: "#d8cfbf" }}>■</span> other</span></div>
+          <div className="card-h"><h3>Daily cases · last 14 days</h3><span className="small muted"><span style={{ color: "var(--accent-detail)" }}>■</span> completed <span style={{ color: "#d8cfbf" }}>■</span> other</span></div>
           <div className="card-b">
             <div className="bars">
               {m.daily.map((d: any) => (
                 <div key={d.date} className="b" title={`${d.date}: ${d.cases} cases, ${d.completed} completed`}>
                   <i style={{ height: `${((d.cases - d.completed) / max) * 130}px`, background: "#d8cfbf", borderRadius: d.completed ? "4px 4px 0 0" : undefined }} />
-                  <i style={{ height: `${(d.completed / max) * 130}px`, background: "var(--accent)", borderRadius: d.cases - d.completed ? 0 : undefined }} />
+                  <i style={{ height: `${(d.completed / max) * 130}px`, background: "var(--accent-detail)", borderRadius: d.cases - d.completed ? 0 : undefined }} />
                   <span>{d.date.slice(8)}</span>
                 </div>
               ))}

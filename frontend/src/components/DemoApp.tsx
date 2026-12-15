@@ -121,6 +121,7 @@ export default function DemoApp() {
     document.documentElement.style.setProperty("--accent", colors.accent);
     document.documentElement.style.setProperty("--accent-soft", org.branding.accent_soft || colors.soft);
     document.documentElement.style.setProperty("--accent-fg", colors.foreground);
+    document.documentElement.style.setProperty("--accent-detail", colors.detail);
     document.title = `${org.name} · Ambassadors demo`;
   }, [org]);
 
