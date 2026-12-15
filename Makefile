@@ -18,6 +18,7 @@ start: build
 
 test:
 	cd backend && .venv/bin/python -m pytest -q
+	cd frontend && npm test
 	cd frontend && npm run typecheck
 
 reset:

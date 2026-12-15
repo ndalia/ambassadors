@@ -6,6 +6,8 @@ import LiveDemo from "./LiveDemo";
 import Operator from "./Operator";
 import Outcomes from "./Outcomes";
 import ConfigView from "./ConfigView";
+import ProspectBranding from "./ProspectBranding";
+import { BRAND_STORAGE_KEY, EMPTY_BRAND, ProspectBrand, brandColors, brandPresenter, parseBrand, prospectIdentity } from "@/lib/branding";
 
 type Tab = "live" | "operator" | "outcomes" | "config";
 const TABS: { key: Tab; label: string }[] = [
@@ -27,6 +29,8 @@ export interface Ctx {
   customerToken: string;
   toast: (msg: string) => void;
   refreshSession: () => void;
+  present: <T>(value: T) => T;
+  prospectActive: boolean;
 }
 
 function read(key: string, fallback: string) {
@@ -44,6 +48,7 @@ export default function DemoApp() {
   const [toastMsg, setToastMsg] = useState("");
   const [resetting, setResetting] = useState(false);
   const [error, setError] = useState("");
+  const [brand, setBrand] = useState<ProspectBrand>({ ...EMPTY_BRAND });
 
   const toast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -60,6 +65,7 @@ export default function DemoApp() {
   }, []);
 
   useEffect(() => {
+    try { setBrand(parseBrand(window.sessionStorage.getItem(BRAND_STORAGE_KEY))); } catch {}
     setVerticalId(read("amb.vertical", "veterinary"));
     setCustomerIdState(read("amb.customer", ""));
     const hash = window.location.hash.replace("#", "") as Tab;
@@ -78,7 +84,10 @@ export default function DemoApp() {
   }, [refreshSession]);
 
   const vertical = useMemo(() => session?.verticals.find((v: any) => v.id === verticalId) || session?.verticals[0], [session, verticalId]);
-  const org = vertical?.organizations[0];
+  const verticalConfig = config?.id === vertical?.id ? config : null;
+  const originalOrg = vertical?.organizations[0];
+  const org = useMemo(() => originalOrg && prospectIdentity(brand, originalOrg, verticalConfig?.agent?.role || "personal coordinator"), [brand, originalOrg, verticalConfig]);
+  const present = useMemo(() => brandPresenter(originalOrg, org), [originalOrg, org]);
   const admin = org?.users.find((u: any) => u.role === "admin");
   const operator = org?.users.find((u: any) => u.role === "operator");
   const customers = org?.users.filter((u: any) => u.role === "customer") || [];
@@ -86,7 +95,9 @@ export default function DemoApp() {
 
   useEffect(() => {
     if (!vertical || !admin) return;
-    api(`/api/verticals/${vertical.id}`, admin.token).then(setConfig).catch(() => setConfig(null));
+    let alive = true;
+    api(`/api/verticals/${vertical.id}`, admin.token).then((value) => { if (alive) setConfig(value); }).catch(() => { if (alive) setConfig(null); });
+    return () => { alive = false; };
   }, [vertical?.id, admin?.token]);
 
   useEffect(() => {
@@ -105,9 +116,19 @@ export default function DemoApp() {
   }, [org?.id, admin?.token]);
 
   useEffect(() => {
-    if (org) document.documentElement.style.setProperty("--accent", org.branding.accent || "#2f6b5b");
-    if (org) document.documentElement.style.setProperty("--accent-soft", org.branding.accent_soft || "#e4efea");
+    if (!org) return;
+    const colors = brandColors(org.branding.accent);
+    document.documentElement.style.setProperty("--accent", colors.accent);
+    document.documentElement.style.setProperty("--accent-soft", org.branding.accent_soft || colors.soft);
+    document.documentElement.style.setProperty("--accent-fg", colors.foreground);
+    document.documentElement.style.setProperty("--accent-detail", colors.detail);
+    document.title = `${org.name} · Ambassadors demo`;
   }, [org]);
+
+  const changeBrand = (next: ProspectBrand) => {
+    setBrand(next);
+    try { window.sessionStorage.setItem(BRAND_STORAGE_KEY, JSON.stringify(next)); } catch {}
+  };
 
   const chooseVertical = (id: string) => {
     setVerticalId(id);
@@ -155,7 +176,7 @@ export default function DemoApp() {
     session,
     vertical,
     org,
-    config,
+    config: present(verticalConfig),
     adminToken: admin.token,
     operator,
     customerId: customer.customer_id,
@@ -163,6 +184,8 @@ export default function DemoApp() {
     customerToken: customer.token,
     toast,
     refreshSession,
+    present,
+    prospectActive: !!brand.company.trim(),
   };
 
   return (
@@ -209,6 +232,7 @@ export default function DemoApp() {
           {resetting ? "Resetting…" : "Reset demo"}
         </button>
       </header>
+      <ProspectBranding brand={brand} onChange={changeBrand} restore={() => changeBrand({ ...EMPTY_BRAND })} org={org} role={verticalConfig?.agent?.role || "Personal coordinator"} />
       <nav className="tabs">
         {TABS.map((t) => (
           <button key={t.key} className={`tab ${tab === t.key ? "active" : ""}`} onClick={() => chooseTab(t.key)}>

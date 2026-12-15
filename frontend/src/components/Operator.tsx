@@ -6,12 +6,14 @@ import type { Ctx } from "./DemoApp";
 
 export default function Operator({ ctx, goLive }: { ctx: Ctx; goLive: () => void }) {
   const { org, adminToken, operator, toast } = ctx;
-  const [items, setItems] = useState<any[]>([]);
+  const [rawItems, setItems] = useState<any[]>([]);
+  const items = ctx.present(rawItems);
   const [selected, setSelected] = useState<string>("");
   const [option, setOption] = useState("");
   const [note, setNote] = useState("");
   const [learning, setLearning] = useState("");
-  const [suggestions, setSuggestions] = useState<any[]>([]);
+  const [rawSuggestions, setSuggestions] = useState<any[]>([]);
+  const suggestions = ctx.present(rawSuggestions);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => {

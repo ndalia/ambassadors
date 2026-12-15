@@ -21,7 +21,20 @@ Or with Docker (PostgreSQL + app): `docker compose up --build` → http://localh
 For development with hot reload run `make backend` and `make frontend` in two terminals and open
 http://localhost:3000 (the Next.js dev server proxies `/api` to the backend on :8000).
 
-Tests: `make test` (pytest API/workflow tests + TypeScript typecheck).
+Tests: `make test` (pytest API/workflow tests, branding unit tests + TypeScript typecheck; Node.js 22.18+).
+
+## Live prospect branding (prototype)
+
+Type a company in **Make it their demo** to instantly rebrand the selected vertical. Pick a colour,
+or expand **Logo & agent** for an HTTPS logo URL and optional agent name. The generated agent keeps
+the chosen vertical's role, personality and safety rules. **Restore original** removes all overrides
+without reloading or resetting a running scenario. The profile follows vertical/tab changes and survives
+a refresh in this browser tab only; it never changes the YAML, API data, tokens or another viewer's brand.
+Messages, workflow/record text, the operator queue and outcomes activity are branded at render time;
+raw audit data and backend prompts remain original. Logos load directly in the browser (no server fetch)
+and fall back to initials if unavailable. This is a presentation prototype, not enterprise provisioning.
+
+Branding unit tests (Node.js 22.18+): `cd frontend && npm test`.
 
 ## What you can show
 
